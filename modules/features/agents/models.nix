@@ -9,7 +9,7 @@
     # Updating model IDs is a deliberate runtime choice, separate from package pins.
     config.dotfiles.agentModels = {
       claude = {
-        main = "claude-fable-5-2";
+        main = "claude-opus-5-5";
       };
 
       codex = {
