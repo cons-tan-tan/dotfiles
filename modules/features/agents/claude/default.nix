@@ -47,6 +47,9 @@ in
           env = {
             USE_BUILTIN_RIPGREP = "0";
             CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = "90";
+            # 実験的機能。プロジェクト設定では無視されるためユーザー設定に置く。
+            # 有効時に始めたセッションは、この変数を外すと resume できなくなる。
+            CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "1";
             # macOS のトラックパッドだと速すぎるのでデフォルトの 3 のまま
             CLAUDE_CODE_SCROLL_SPEED = if config.dotfiles.platform.environment == "darwin" then "3" else "6";
           };
