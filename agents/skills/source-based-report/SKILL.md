@@ -12,6 +12,10 @@ below; apply overrides to the intended deliverable.
 
 ## Sources and Inputs
 
+- In this repository, keep medical writing samples in `tmp/medical/`. Preserve
+  their original names, wording, and formats. Add files or append to a sample
+  only on request. Keep working drafts, extracts, and review logs in the system
+  temporary directory.
 - Treat reference material as evidence, case or assignment details as supplied
   facts, and writing samples as guidance for vocabulary, explanatory depth,
   structure, and length. Previous generated drafts remain subject to verification.
