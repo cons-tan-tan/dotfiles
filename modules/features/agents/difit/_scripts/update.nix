@@ -3,8 +3,7 @@
   jq,
   nix,
   nix-update,
-  perl,
-  ripgrep,
+  yq-go,
   tack,
   writeShellApplication,
 }:
@@ -15,8 +14,7 @@ writeShellApplication {
     jq
     nix
     nix-update
-    perl
-    ripgrep
+    yq-go
     tack
   ];
   text = builtins.readFile ./update.sh;

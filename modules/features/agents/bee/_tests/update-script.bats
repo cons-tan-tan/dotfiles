@@ -12,7 +12,13 @@ setup() {
   pins=.tack/pins.toml
   mkdir -p "$repo/$(dirname "$pins")" "$stubs"
   git -C "$repo" init --quiet
-  printf 'url = "github:nulab/bee/v1.0.0"\n' >"$repo/$pins"
+  cat >"$repo/$pins" <<'TOML'
+[inputs.bee-src]
+url = "github:nulab/bee/v1.0.0"
+
+[inputs.other]
+url = "github:nulab/bee/v1.0.0"
+TOML
   jq -n '{version: "2.0.0"}' >"$UPDATE_METADATA"
 
   write_bash_stub "$stubs/nix" <<'SH'
@@ -43,7 +49,8 @@ run_updater() {
 @test "bee updater pins npm dependencies and skills to the same release" {
   run_updater
   [ "$status" -eq 0 ]
-  rg -F 'github:nulab/bee/v2.0.0' "$repo/$pins"
+  [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v2.0.0 ]
+  [ "$(yq -r '.inputs.other.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
   [ "$(<"$UPDATE_CALLS")" = $'npm <install> <--prefix> <modules/features/agents/bee/_packages/bee/node> <--package-lock-only> <--ignore-scripts> <--no-audit> <--no-fund> <--save-exact> <@nulab/bee@2.0.0>\ntack <update> <bee-src>' ]
 }
 
@@ -52,7 +59,15 @@ run_updater() {
   run_updater
   [ "$status" -ne 0 ]
   [[ "$output" == *"bee: unsupported release version"* ]]
-  rg -F 'github:nulab/bee/v1.0.0' "$repo/$pins"
+  [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
+  [ ! -e "$UPDATE_CALLS" ]
+}
+
+@test "bee updater rejects a missing pin even when another pin has its URL" {
+  yq -i -o toml 'del(.inputs.bee-src)' "$repo/$pins"
+  run_updater
+  [ "$status" -ne 0 ]
+  [ "$(yq -r '.inputs.other.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
   [ ! -e "$UPDATE_CALLS" ]
 }
 
@@ -60,6 +75,6 @@ run_updater() {
   export UPDATE_NPM_STATUS=1
   run_updater
   [ "$status" -ne 0 ]
-  rg -F 'github:nulab/bee/v1.0.0' "$repo/$pins"
+  [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
   ! rg '^tack' "$UPDATE_CALLS"
 }

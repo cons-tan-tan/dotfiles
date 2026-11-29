@@ -16,7 +16,13 @@ setup() {
   local pin=modules/features/agents/difit/_packages/difit/pin.json
   mkdir -p "$repo/$(dirname "$pins")" "$repo/$(dirname "$pin")" "$stubs"
   git -C "$repo" init --quiet
-  printf 'url = "github:yoshiko-pg/difit/v1.0.0"\n' >"$repo/$pins"
+  cat >"$repo/$pins" <<'TOML'
+[inputs.difit-src]
+url = "github:yoshiko-pg/difit/v1.0.0"
+
+[inputs.other]
+url = "github:yoshiko-pg/difit/v1.0.0"
+TOML
   printf '{}\n' >"$repo/$pin"
   jq -n '{version: "2.0.0"}' >"$metadata"
 
@@ -45,6 +51,7 @@ SH
     bash -c 'cd "$1" && exec bash "$2"' _ "$repo" \
     "$DOTFILES_TEST_REPO_ROOT/modules/features/agents/difit/_scripts/update.sh"
   [ "$status" -eq 0 ]
-  rg -F 'github:yoshiko-pg/difit/v2.0.0' "$repo/$pins"
+  [ "$(yq -r '.inputs.difit-src.url' "$repo/$pins")" = github:yoshiko-pg/difit/v2.0.0 ]
+  [ "$(yq -r '.inputs.other.url' "$repo/$pins")" = github:yoshiko-pg/difit/v1.0.0 ]
   [ "$(<"$calls")" = $'tack <update> <difit-src>\nnix-update <--file> <modules/features/nixpkgs/_interface/nix-update-package-set.nix> <--version> <skip> <--override-filename> <modules/features/agents/difit/_packages/difit/pin.json> <difit>' ]
 }
