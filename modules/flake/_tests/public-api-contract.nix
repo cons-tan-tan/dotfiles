@@ -28,7 +28,6 @@ let
     "markdownlint"
     "switch"
     "textlint"
-    "update"
     "update-pins"
   ];
   expectedApps = lib.genAttrs expectedSystems (

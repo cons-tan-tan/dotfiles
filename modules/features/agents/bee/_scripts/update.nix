@@ -5,6 +5,7 @@
   nodejs_24,
   perl,
   ripgrep,
+  tack,
   writeShellApplication,
 }:
 writeShellApplication {
@@ -16,6 +17,7 @@ writeShellApplication {
     nodejs_24
     perl
     ripgrep
+    tack
   ];
   text = builtins.readFile ./update.sh;
 }

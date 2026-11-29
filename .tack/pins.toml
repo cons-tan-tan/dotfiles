@@ -1,0 +1,185 @@
+[tack]
+recomposable = true
+
+[all_follow]
+nixpkgs = ["nixpkgs-lib"]
+
+[groups.agent-browser]
+type = "fixed"
+tag = "v{version}"
+
+[groups.agent-slack]
+type = "fixed"
+tag = "v{version}"
+
+[groups.herdr]
+type = "fixed"
+tag = "v{version}"
+
+[inputs.agent-browser.agent-browser-aarch64-darwin]
+url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-arm64"
+
+[inputs.agent-browser.agent-browser-aarch64-linux]
+url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-arm64"
+
+[inputs.agent-browser.agent-browser-skill]
+url = "github:vercel-labs/agent-browser"
+type = "fetch"
+
+[inputs.agent-browser.agent-browser-x86_64-darwin]
+url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-x64"
+
+[inputs.agent-browser.agent-browser-x86_64-linux]
+url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-x64"
+
+[inputs.agent-slack.agent-slack-aarch64-darwin]
+url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-arm64"
+
+[inputs.agent-slack.agent-slack-aarch64-linux]
+url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-arm64"
+
+[inputs.agent-slack.agent-slack-skill]
+url = "github:stablyai/agent-slack"
+type = "fetch"
+
+[inputs.agent-slack.agent-slack-x86_64-darwin]
+url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-x64"
+
+[inputs.agent-slack.agent-slack-x86_64-linux]
+url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-x64"
+
+[inputs.anthropic-skills]
+url = "github:anthropics/skills"
+type = "fetch"
+
+[inputs.ast-grep-skill]
+url = "github:ast-grep/claude-skill"
+type = "fetch"
+
+[inputs.ax]
+url = "github:yusukebe/ax"
+follows = { bun2nix = "bun2nix" }
+
+# The npm release and package lock are advanced by update-pins bee.
+[inputs.bee-src]
+url = "github:nulab/bee/v1.1.1"
+type = "fetch"
+
+[inputs.brew-api]
+url = "github:BatteredBunny/brew-api"
+type = "fetch"
+
+[inputs.brew-nix]
+url = "github:BatteredBunny/brew-nix"
+follows = { brew-api = "brew-api", nix-darwin = "darwin" }
+
+[inputs.bun2nix]
+url = "github:nix-community/bun2nix"
+follows = { systems = "supported-systems", treefmt-nix = "treefmt-nix" }
+
+[inputs.codex-plugin-cc]
+url = "github:openai/codex-plugin-cc"
+type = "fetch"
+
+[inputs.darwin]
+url = "github:LnL7/nix-darwin"
+
+# The npm and pnpm hashes are advanced by update-pins difit.
+[inputs.difit-src]
+url = "github:yoshiko-pg/difit/v5.0.12"
+type = "fetch"
+
+[inputs.direnv-instant]
+url = "github:Mic92/direnv-instant"
+follows = { flake-parts = "flake-parts", treefmt-nix = "treefmt-nix" }
+
+[inputs.fast-nix-gc]
+url = "github:Mic92/fast-nix-gc"
+follows = { nix-darwin = "darwin", treefmt-nix = "treefmt-nix" }
+
+[inputs.flake-file]
+url = "github:denful/flake-file"
+
+[inputs.flake-parts]
+url = "github:hercules-ci/flake-parts"
+
+[inputs.herdr.herdr-aarch64-darwin]
+url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64"
+
+[inputs.herdr.herdr-aarch64-linux]
+url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64"
+
+[inputs.herdr.herdr-src]
+url = "github:herdrdev/herdr"
+type = "fetch"
+
+[inputs.herdr.herdr-x86_64-darwin]
+url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-x86_64"
+
+[inputs.herdr.herdr-x86_64-linux]
+url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-x86_64"
+
+[inputs.home-manager]
+url = "github:nix-community/home-manager"
+
+[inputs.hunk]
+url = "github:modem-dev/hunk"
+follows = { bun2nix = "bun2nix" }
+
+[inputs.imozuru]
+url = "github:MaryCache/imozuru"
+type = "fetch"
+
+[inputs.import-tree]
+url = "github:denful/import-tree"
+
+[inputs.improve-skill]
+url = "github:shadcn/improve"
+type = "fetch"
+
+# Preserve the upstream package graph used by the Numtide cache.
+[inputs.llm-agents]
+url = "github:numtide/llm-agents.nix"
+exclude_follow = ["*"]
+
+# Keep the upstream cabocha/crfpp build independent of root nixpkgs updates.
+[inputs.mozuku]
+url = "github:t3tra-dev/MoZuKu"
+exclude_follow = ["nixpkgs", "nixpkgs-lib"]
+
+# Use the evaluator with the Nix version selected by upstream.
+[inputs.nix-eval-jobs]
+url = "github:NixOS/nix-eval-jobs"
+exclude_follow = ["nixpkgs", "nixpkgs-lib"]
+
+[inputs.nix-index-database]
+url = "github:nix-community/nix-index-database"
+
+[inputs.nixos-wsl]
+url = "github:nix-community/NixOS-WSL/main"
+
+[inputs.nixpkgs]
+url = "github:nixos/nixpkgs/nixpkgs-unstable"
+
+[inputs.nixpkgs-lib]
+follows = "nixpkgs"
+
+[inputs.rustsec-advisory-db]
+url = "github:RustSec/advisory-db"
+type = "fetch"
+
+[inputs.supported-systems]
+url = "path:./modules/flake/_data/systems"
+type = "fetch"
+
+# Use the same build as the upstream binary cache.
+[inputs.tack]
+url = "github:manic-systems/tack"
+exclude_follow = ["*"]
+
+[inputs.treefmt-nix]
+url = "github:numtide/treefmt-nix"
+
+[inputs.yomiyasu]
+url = "github:nanaism/yomiyasu"
+type = "fetch"

@@ -1,24 +1,12 @@
 {
-  callPackage,
-  ghApiGet,
   lib,
   stdenv,
   stdenvNoCC,
-  fetchurl,
   autoPatchelfHook,
-  agentSlackSource,
-  mkPinnedAsset,
-  pin ? builtins.fromJSON (builtins.readFile ./pin.json),
+  release,
 }:
 let
-  updater = callPackage ../../_scripts/update.nix { inherit ghApiGet; };
-  version = (builtins.fromJSON (builtins.readFile "${agentSlackSource}/package.json")).version;
-  system = stdenv.hostPlatform.system;
-  pinnedAsset = mkPinnedAsset {
-    inherit pin system;
-    label = "agent-slack";
-  };
-  asset = pinnedAsset.asset;
+  inherit (release) version;
 in
 
 # Linux 版は glibc 動的リンク (interpreter /lib64/ld-linux-*.so.2) なので、
@@ -29,10 +17,7 @@ in
   pname = "agent-slack";
   inherit version;
 
-  src = fetchurl {
-    url = "https://github.com/stablyai/agent-slack/releases/download/v${version}/${asset.name}";
-    inherit (asset) hash;
-  };
+  inherit (release) src;
 
   dontUnpack = true;
 
@@ -51,7 +36,7 @@ in
   '';
 
   passthru = {
-    updateScript = lib.getExe updater;
+    inherit (release) updateScript;
     updateScriptName = "agent-slack";
     updateScriptDescription = "Update agent-slack release input and native assets";
   };
@@ -60,7 +45,7 @@ in
     description = "Slack automation CLI for AI agents";
     homepage = "https://github.com/stablyai/agent-slack";
     license = licenses.mit;
-    platforms = pinnedAsset.platforms;
+    inherit (release) platforms;
     mainProgram = "agent-slack";
     sourceProvenance = with sourceTypes; [ binaryNativeCode ];
   };

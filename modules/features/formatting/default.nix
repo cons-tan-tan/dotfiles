@@ -21,11 +21,6 @@ let
     };
 in
 {
-  flake-file.inputs.treefmt-nix = {
-    url = "github:numtide/treefmt-nix";
-    inputs.nixpkgs.follows = "nixpkgs";
-  };
-
   imports = [
     inputs.treefmt-nix.flakeModule
     ../ci/_interface/options.nix
@@ -60,6 +55,7 @@ in
           global.excludes = [
             ".direnv/**"
             ".git/**"
+            ".tack/default.nix"
             "*.lock"
             "result"
           ];

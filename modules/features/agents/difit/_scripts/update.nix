@@ -5,6 +5,7 @@
   nix-update,
   perl,
   ripgrep,
+  tack,
   writeShellApplication,
 }:
 writeShellApplication {
@@ -16,6 +17,7 @@ writeShellApplication {
     nix-update
     perl
     ripgrep
+    tack
   ];
   text = builtins.readFile ./update.sh;
 }

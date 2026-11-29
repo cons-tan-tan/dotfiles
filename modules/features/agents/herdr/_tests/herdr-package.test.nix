@@ -1,29 +1,28 @@
 let
   packageArgs = builtins.functionArgs (import ../_packages/herdr/package.nix);
-  fixturePin = {
+  fixtureRelease = {
     version = "1.2.3";
   };
   fixtureFamily = import ../_packages/herdr/default.nix {
-    ghApiGet = null;
-    herdrPin = fixturePin;
-    mkPinnedAsset = _: { };
+    release = fixtureRelease;
+    source = null;
     callPackage =
       path: args:
       if path == ../_packages/herdr/package.nix then
         {
-          package = args.herdrPin.version;
+          package = args.release.version;
           platforms = [ ];
           src = null;
-          version = args.herdrPin.version;
+          version = args.release.version;
         }
       else
         { };
   };
 in
 {
-  testHerdrFamilyForwardsPin = {
+  testHerdrFamilyForwardsRelease = {
     expr = fixtureFamily.package;
-    expected = fixturePin.version;
+    expected = fixtureRelease.version;
   };
 
   testLlmAgentsIsNotAccepted = {

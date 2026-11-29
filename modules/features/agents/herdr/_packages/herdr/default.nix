@@ -1,8 +1,7 @@
 {
   callPackage,
-  ghApiGet,
-  herdrPin ? builtins.fromJSON (builtins.readFile ./pin.json),
-  mkPinnedAsset,
+  release,
+  source,
 }:
 let
   callFamilyPart =
@@ -12,7 +11,7 @@ let
       "overrideDerivation"
     ];
   build = callPackage ./package.nix {
-    inherit ghApiGet herdrPin mkPinnedAsset;
+    inherit release source;
   };
 in
 {

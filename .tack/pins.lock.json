@@ -1,0 +1,443 @@
+{
+  "$declared": {
+    "agent-browser-aarch64-darwin": "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-arm64",
+    "agent-browser-aarch64-linux": "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-arm64",
+    "agent-browser-skill": "github:vercel-labs/agent-browser",
+    "agent-browser-x86_64-darwin": "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-x64",
+    "agent-browser-x86_64-linux": "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-x64",
+    "agent-slack-aarch64-darwin": "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-arm64",
+    "agent-slack-aarch64-linux": "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-arm64",
+    "agent-slack-skill": "github:stablyai/agent-slack",
+    "agent-slack-x86_64-darwin": "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-x64",
+    "agent-slack-x86_64-linux": "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-x64",
+    "anthropic-skills": "github:anthropics/skills",
+    "ast-grep-skill": "github:ast-grep/claude-skill",
+    "ax": "github:yusukebe/ax",
+    "bee-src": "github:nulab/bee/v1.1.1",
+    "brew-api": "github:BatteredBunny/brew-api",
+    "brew-nix": "github:BatteredBunny/brew-nix",
+    "bun2nix": "github:nix-community/bun2nix",
+    "codex-plugin-cc": "github:openai/codex-plugin-cc",
+    "darwin": "github:LnL7/nix-darwin",
+    "difit-src": "github:yoshiko-pg/difit/v5.0.12",
+    "direnv-instant": "github:Mic92/direnv-instant",
+    "fast-nix-gc": "github:Mic92/fast-nix-gc",
+    "flake-file": "github:denful/flake-file",
+    "flake-parts": "github:hercules-ci/flake-parts",
+    "herdr-aarch64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64",
+    "herdr-aarch64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64",
+    "herdr-src": "github:herdrdev/herdr",
+    "herdr-x86_64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-x86_64",
+    "herdr-x86_64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-x86_64",
+    "home-manager": "github:nix-community/home-manager",
+    "hunk": "github:modem-dev/hunk",
+    "imozuru": "github:MaryCache/imozuru",
+    "import-tree": "github:denful/import-tree",
+    "improve-skill": "github:shadcn/improve",
+    "llm-agents": "github:numtide/llm-agents.nix",
+    "mozuku": "github:t3tra-dev/MoZuKu",
+    "nix-eval-jobs": "github:NixOS/nix-eval-jobs",
+    "nix-index-database": "github:nix-community/nix-index-database",
+    "nixos-wsl": "github:nix-community/NixOS-WSL/main",
+    "nixpkgs": "github:nixos/nixpkgs/nixpkgs-unstable",
+    "rustsec-advisory-db": "github:RustSec/advisory-db",
+    "supported-systems": "path:./modules/flake/_data/systems",
+    "tack": "github:manic-systems/tack",
+    "treefmt-nix": "github:numtide/treefmt-nix",
+    "yomiyasu": "github:nanaism/yomiyasu"
+  },
+  "agent-browser-aarch64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.42.0/agent-browser-darwin-arm64",
+    "sha256": "sha256-sbKUbJXSGLA1JiSD8sYZPg8hbBVckDvMUyzkfinY5y0=",
+    "unpack": "file",
+    "tag": "v0.42.0",
+    "version": "0.42.0"
+  },
+  "agent-browser-aarch64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.42.0/agent-browser-linux-musl-arm64",
+    "sha256": "sha256-F+XGMiu7IWb443tXEfoB89vZMqvIix498FPlRAVlRBE=",
+    "unpack": "file",
+    "tag": "v0.42.0",
+    "version": "0.42.0"
+  },
+  "agent-browser-skill": {
+    "type": "github",
+    "owner": "vercel-labs",
+    "repo": "agent-browser",
+    "rev": "e7519957b9067c541825afa21a792fbe1f483047",
+    "narHash": "sha256-5NoZ78KkdGjGu6Nam/KlVy+xrgwG088XAAbbdCbZD1g=",
+    "lastModified": 1794252652,
+    "public": true,
+    "tag": "v0.42.0",
+    "version": "0.42.0"
+  },
+  "agent-browser-x86_64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.42.0/agent-browser-darwin-x64",
+    "sha256": "sha256-gCiDvDhRnlUFJfdLs+fKaSApCCvdK3wjXCYWexMMjWY=",
+    "unpack": "file",
+    "tag": "v0.42.0",
+    "version": "0.42.0"
+  },
+  "agent-browser-x86_64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.42.0/agent-browser-linux-musl-x64",
+    "sha256": "sha256-qkjSml2rQcZ5OLzS3L4qBPkKDzgZW8bgcRxUI5TsQW0=",
+    "unpack": "file",
+    "tag": "v0.42.0",
+    "version": "0.42.0"
+  },
+  "agent-slack-aarch64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/stablyai/agent-slack/releases/download/v0.10.2/agent-slack-darwin-arm64",
+    "sha256": "sha256-/5ANXHZAM7c3ZiETtOjFqVPf4mRbhwhTb0GGet1U/js=",
+    "unpack": "file",
+    "tag": "v0.10.2",
+    "version": "0.10.2"
+  },
+  "agent-slack-aarch64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/stablyai/agent-slack/releases/download/v0.10.2/agent-slack-linux-arm64",
+    "sha256": "sha256-AucaaYFqpnmy61dW/uk0kZX9co2pnmWC3GrBp29j8e4=",
+    "unpack": "file",
+    "tag": "v0.10.2",
+    "version": "0.10.2"
+  },
+  "agent-slack-skill": {
+    "type": "github",
+    "owner": "stablyai",
+    "repo": "agent-slack",
+    "rev": "adda22908cecb3fbb53be7b44b8c1e0876d6688b",
+    "narHash": "sha256-0eeI3Tvb4LWDXkXvvjUQyHB8UkQ/nksFHMBkFx8ZAqI=",
+    "lastModified": 1788505346,
+    "public": true,
+    "tag": "v0.10.2",
+    "version": "0.10.2"
+  },
+  "agent-slack-x86_64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/stablyai/agent-slack/releases/download/v0.10.2/agent-slack-darwin-x64",
+    "sha256": "sha256-eR/qchRH4VprQ3hHl+yKGcXAedais847vSpBblS++H8=",
+    "unpack": "file",
+    "tag": "v0.10.2",
+    "version": "0.10.2"
+  },
+  "agent-slack-x86_64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/stablyai/agent-slack/releases/download/v0.10.2/agent-slack-linux-x64",
+    "sha256": "sha256-rU1l1O4sg+x+ulk5UVaOi3yXIrcpcaCejK5uCQBX1IM=",
+    "unpack": "file",
+    "tag": "v0.10.2",
+    "version": "0.10.2"
+  },
+  "anthropic-skills": {
+    "type": "github",
+    "owner": "anthropics",
+    "repo": "skills",
+    "rev": "2c5958ecac7cee2b583967a2c4981d0f4a75c579",
+    "narHash": "sha256-dRCZrNarCCJFuvATgfW6qmwwVS5HGFXNVGOhbVZd7LA=",
+    "lastModified": 1794004348,
+    "public": true
+  },
+  "ast-grep-skill": {
+    "type": "github",
+    "owner": "ast-grep",
+    "repo": "claude-skill",
+    "rev": "0613dc7f82bbfb3b557380b54726b92f73358460",
+    "narHash": "sha256-HFZVX/UYsct8EMtkczBGJNr9RjjDz77zY6SHS1WlKkc=",
+    "lastModified": 1793760842,
+    "public": true
+  },
+  "ax": {
+    "type": "github",
+    "owner": "yusukebe",
+    "repo": "ax",
+    "rev": "d97681ea17be17118ba1fd8d75613fa2749bfc93",
+    "narHash": "sha256-Xn7g0ue1Wny8rqNFEBPrTlzW09rRGbdGmARmoU/CXWk=",
+    "lastModified": 1794137530,
+    "public": true
+  },
+  "bee-src": {
+    "type": "github",
+    "owner": "nulab",
+    "repo": "bee",
+    "rev": "a6e106730a1492b201fb1034acdc8851a6634535",
+    "narHash": "sha256-IdSDAT5bIPoOqoHFydD6LGkAD29SpXfD59/xVmWLjBc=",
+    "lastModified": 1787654054,
+    "public": true
+  },
+  "brew-api": {
+    "type": "github",
+    "owner": "BatteredBunny",
+    "repo": "brew-api",
+    "rev": "95ec38e253f98a883dbd57a2df518db7ab5b9da5",
+    "narHash": "sha256-5M3HvT9/vC6M+b1F+RMFnams/RnQNlgRcog/PD1O+x4=",
+    "lastModified": 1794448686,
+    "public": true
+  },
+  "brew-nix": {
+    "type": "github",
+    "owner": "BatteredBunny",
+    "repo": "brew-nix",
+    "rev": "c9d44a9d6014dd47c7ac542dccf89b607e3faa12",
+    "narHash": "sha256-h5Go3/IBRHALRrzPivujltNar/XlQ8zddcI4tHdn5Bw=",
+    "lastModified": 1792145718,
+    "public": true
+  },
+  "bun2nix": {
+    "type": "github",
+    "owner": "nix-community",
+    "repo": "bun2nix",
+    "rev": "0f2a1f0b6f42cebe3b149bf62d38754c5e0e9729",
+    "narHash": "sha256-9BMxlTxCCDAeoNLtb1a/st7udtTIJep+wpUzquA29VU=",
+    "lastModified": 1784665499,
+    "public": true
+  },
+  "codex-plugin-cc": {
+    "type": "github",
+    "owner": "openai",
+    "repo": "codex-plugin-cc",
+    "rev": "db52e28f4d9ded852ab3942cea316258ae4ef346",
+    "narHash": "sha256-S/R4kHTcIHBcG0TRX063C7ILXZZm0oMqunchPGg6ToU=",
+    "lastModified": 1783469820,
+    "public": true
+  },
+  "darwin": {
+    "type": "github",
+    "owner": "LnL7",
+    "repo": "nix-darwin",
+    "rev": "ff0e21a414d4547183396da1b44a66f2577b65e9",
+    "narHash": "sha256-+RpTlcdh9KqZ+ZiLkNSTvibQWm935EcIdBzRPCTFsrQ=",
+    "lastModified": 1793418699,
+    "public": true
+  },
+  "difit-src": {
+    "type": "github",
+    "owner": "yoshiko-pg",
+    "repo": "difit",
+    "rev": "82a765c037ec28fe7fe90ab2f1e4b5748032b4fa",
+    "narHash": "sha256-1EoC5t+8KjNmwKg5lFLig26tzCnp2byhkeGjctVdRls=",
+    "lastModified": 1787931182,
+    "public": true
+  },
+  "direnv-instant": {
+    "type": "github",
+    "owner": "Mic92",
+    "repo": "direnv-instant",
+    "rev": "2ce8a114080ce55d9dc8a0e5f96eea5fe871e776",
+    "narHash": "sha256-JAmGAzhVfrgi3DoO28Z9OvH5zHc2LwpSNHeYHdhttnY=",
+    "lastModified": 1794327458,
+    "public": true
+  },
+  "fast-nix-gc": {
+    "type": "github",
+    "owner": "Mic92",
+    "repo": "fast-nix-gc",
+    "rev": "b4471ec56911541f72f7a7b9b8fee7f42183f21b",
+    "narHash": "sha256-CNSHu5tKx//E9+ayDlfhk9C/3JVDFxiB0PKYQA37CC4=",
+    "lastModified": 1791463433,
+    "public": true
+  },
+  "flake-file": {
+    "type": "github",
+    "owner": "denful",
+    "repo": "flake-file",
+    "rev": "7b08dbc223bb1a758a515aad9653a6bf196bc772",
+    "narHash": "sha256-KdGEzlRQPHBbNPD+AChjry8eWEx0TCrGKy1Hkacj+bA=",
+    "lastModified": 1792905615,
+    "public": true
+  },
+  "flake-parts": {
+    "type": "github",
+    "owner": "hercules-ci",
+    "repo": "flake-parts",
+    "rev": "ea2630b7470978622c7689a1ff75d2b389175399",
+    "narHash": "sha256-V1h85lUaJBQoHFrB2vpXZOE0Ju1MYSnIpsehoVZYlDo=",
+    "lastModified": 1793576659,
+    "public": true
+  },
+  "herdr-aarch64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-aarch64",
+    "sha256": "sha256-+3fCIyoFqANUITgsiUOS9BdOTjihjkivPdApAVfDp+I=",
+    "unpack": "file",
+    "tag": "v0.9.5",
+    "version": "0.9.5"
+  },
+  "herdr-aarch64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64",
+    "sha256": "sha256-F9dTby2lCFlSNoDvJ53/ysjkojX05G/o2mwuxEFBiXw=",
+    "unpack": "file",
+    "tag": "v0.9.5",
+    "version": "0.9.5"
+  },
+  "herdr-src": {
+    "type": "github",
+    "owner": "herdrdev",
+    "repo": "herdr",
+    "rev": "2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01",
+    "narHash": "sha256-N7e7oCKxeCoxek6UT8Lweq16rSsQQi34QMb7C2iNpm8=",
+    "lastModified": 1791993401,
+    "public": true,
+    "tag": "v0.9.5",
+    "version": "0.9.5"
+  },
+  "herdr-x86_64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-macos-x86_64",
+    "sha256": "sha256-X7CpCOx/Z0Xj4kVziwa/rVbEY5HDkas8CVX76tAfE2k=",
+    "unpack": "file",
+    "tag": "v0.9.5",
+    "version": "0.9.5"
+  },
+  "herdr-x86_64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64",
+    "sha256": "sha256-FNnovItKngEY13wyJm921GHwm0A0LrI3UpYL2J9Zkp0=",
+    "unpack": "file",
+    "tag": "v0.9.5",
+    "version": "0.9.5"
+  },
+  "home-manager": {
+    "type": "github",
+    "owner": "nix-community",
+    "repo": "home-manager",
+    "rev": "82ce401aa350502897c3f2e85f384d61cd3b0b6d",
+    "narHash": "sha256-rkrJwLgLSHBnXfgoSKIDa+2LLGdTqynsV3GAxOTGhUU=",
+    "lastModified": 1794278858,
+    "public": true
+  },
+  "hunk": {
+    "type": "github",
+    "owner": "modem-dev",
+    "repo": "hunk",
+    "rev": "6734751d07968da0d541d7e182c5cc94c7a6b16e",
+    "narHash": "sha256-5+vx4RLbX8OMFfDeJ2m8ZrBKcToWt0GIOjpVY4MM7pc=",
+    "lastModified": 1794421724,
+    "public": true
+  },
+  "imozuru": {
+    "type": "github",
+    "owner": "MaryCache",
+    "repo": "imozuru",
+    "rev": "808407e501bc5a1e596655b0a6d62e1f3b20ba1b",
+    "narHash": "sha256-LrYzlLo4LYLmgFdQcHjlL3ALP1jbOr+oqTgoAdunWGU=",
+    "lastModified": 1793197058,
+    "public": true
+  },
+  "import-tree": {
+    "type": "github",
+    "owner": "denful",
+    "repo": "import-tree",
+    "rev": "eb1b52eaecc57f7c136d07ae8a93e724dfecac46",
+    "narHash": "sha256-ljEMTXP/rH0tOvDzc9gzwww6KcHRPRnEHzd9lK48V7s=",
+    "lastModified": 1788467110,
+    "public": true
+  },
+  "improve-skill": {
+    "type": "github",
+    "owner": "shadcn",
+    "repo": "improve",
+    "rev": "cac56e1ebd3c279aa9153616cfeac7b174ab90f9",
+    "narHash": "sha256-czQV2LzhVddiT6kz0Wf3z+hHqGBgl4Zh/qw6hN3qEQw=",
+    "lastModified": 1789212568,
+    "public": true
+  },
+  "llm-agents": {
+    "type": "github",
+    "owner": "numtide",
+    "repo": "llm-agents.nix",
+    "rev": "5330ee115c06d2b43f49e902130125eab579b22f",
+    "narHash": "sha256-b1GmfrMPoZ2ANkR0we9Q9KQN6n1e+vNyDqt1p4CNEAY=",
+    "lastModified": 1795416666,
+    "public": true
+  },
+  "mozuku": {
+    "type": "github",
+    "owner": "t3tra-dev",
+    "repo": "MoZuKu",
+    "rev": "3ab237932f307a746575b2284fb51b6a1738fb89",
+    "narHash": "sha256-JANp0CCUVxUzsPtdim9VxLjTRI6gQfcFgeWwTfskqGk=",
+    "lastModified": 1775209639,
+    "public": true
+  },
+  "nix-eval-jobs": {
+    "type": "github",
+    "owner": "NixOS",
+    "repo": "nix-eval-jobs",
+    "rev": "9f1553afabd95f9f59951f5c946e86005af7196a",
+    "narHash": "sha256-t1FbcjvTWQ1WO3hJNKN+viNXuz4BX9Pte5K4F+IJLDk=",
+    "lastModified": 1789638029,
+    "public": true
+  },
+  "nix-index-database": {
+    "type": "github",
+    "owner": "nix-community",
+    "repo": "nix-index-database",
+    "rev": "af9249ca33bc2efaae5d071e4c67ddef19dcb681",
+    "narHash": "sha256-iGNtQnUZsi+v6/4NbtYr+dsmASa6GkzXtUcTpE8F3mE=",
+    "lastModified": 1794132860,
+    "public": true
+  },
+  "nixos-wsl": {
+    "type": "github",
+    "owner": "nix-community",
+    "repo": "NixOS-WSL",
+    "rev": "05721a428830972f025a8575b1a19c418d422d1b",
+    "narHash": "sha256-ncpk0eCCyhU7M7U/PGbtwb1PXqobksBBYbJJ13abV2g=",
+    "lastModified": 1794368463,
+    "public": true
+  },
+  "nixpkgs": {
+    "type": "github",
+    "owner": "nixos",
+    "repo": "nixpkgs",
+    "rev": "f6bf1059f02576e0b913c7b49d5e4eb6dda9cc22",
+    "narHash": "sha256-IzmtpTUNYk6hfRlNwQKVxgJXHQSe1LltY+mrTUtVm8E=",
+    "lastModified": 1794158174,
+    "public": true
+  },
+  "rustsec-advisory-db": {
+    "type": "github",
+    "owner": "RustSec",
+    "repo": "advisory-db",
+    "rev": "fd6f39814c4d3c359fdbe223d0280dec4933f78f",
+    "narHash": "sha256-4DX45+UCb641JSllf/XuQsFXmqMAE/mUIVyY5G9o4Hc=",
+    "lastModified": 1794399752,
+    "public": true
+  },
+  "supported-systems": {
+    "type": "path",
+    "path": "../modules/flake/_data/systems"
+  },
+  "tack": {
+    "type": "github",
+    "owner": "manic-systems",
+    "repo": "tack",
+    "rev": "673997981720feebb3870645932b6cfe6657db9f",
+    "narHash": "sha256-iRVnAKvQh5vC76QppovlxTklJf98EA+GYEY91loasy4=",
+    "lastModified": 1795748364,
+    "public": true
+  },
+  "treefmt-nix": {
+    "type": "github",
+    "owner": "numtide",
+    "repo": "treefmt-nix",
+    "rev": "0d6d739a833ba9a9c93034862e4a7b061a062a1c",
+    "narHash": "sha256-C3alQ2MEt0zVrUSho5NUDo3jmhbff72++bfwoqT9Omo=",
+    "lastModified": 1791885023,
+    "public": true
+  },
+  "yomiyasu": {
+    "type": "github",
+    "owner": "nanaism",
+    "repo": "yomiyasu",
+    "rev": "db78b9bc5e868549b517a037df7a4d1c93edac23",
+    "narHash": "sha256-5CVfVx2cNxOdW8uKOdo3Gjs8zJrNYdBFqwR/qBg/Gpk=",
+    "lastModified": 1794443311,
+    "public": true
+  }
+}

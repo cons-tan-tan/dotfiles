@@ -7,15 +7,6 @@ let
   cleanupPolicy = import ./_data/cleanup-policy.nix;
 in
 {
-  flake-file.inputs.fast-nix-gc = {
-    url = "github:Mic92/fast-nix-gc";
-    inputs = {
-      nix-darwin.follows = "darwin";
-      nixpkgs.follows = "nixpkgs";
-      treefmt-nix.follows = "treefmt-nix";
-    };
-  };
-
   flake.modules.homeManager.nix-lifecycle =
     {
       config,

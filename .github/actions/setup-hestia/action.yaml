@@ -21,6 +21,7 @@ outputs:
     value: >-
       https://cache.numtide.com?priority=50
       https://nix-community.cachix.org
+      https://cache.manic.systems
 
 runs:
   using: composite
@@ -33,8 +34,8 @@ runs:
         enable_kvm: false
         nix_conf: |
           # Numtide can stall on CI runners; prefer the official cache first.
-          extra-substituters = https://cache.numtide.com?priority=50 https://nix-community.cachix.org
-          extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=
+          extra-substituters = https://cache.numtide.com?priority=50 https://nix-community.cachix.org https://cache.manic.systems
+          extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= cache.manic.systems-1:s6OZanN8Us8vRi0jVivP3qlMn0cYHBjBALKrNe5nH8s=
           # HTTP/2 cache transfers stalled until the 90-minute CI limit.
           http2 = false
     - name: Start Hestia
@@ -44,7 +45,7 @@ runs:
         upstream-cache-filter: ${{ inputs.upstream-cache-filter }}
         upstream-cache-key-names: >-
           ${{ inputs.upstream-cache-filter == 'true'
-              && 'cache.nixos.org-1 niks3.numtide.com-1 nix-community.cachix.org-1'
+              && 'cache.nixos.org-1 niks3.numtide.com-1 nix-community.cachix.org-1 cache.manic.systems-1'
               || '' }}
         filter-drv-closures: ${{ inputs.filter-drv-closures }}
         wait-manifest-version: ${{ inputs.wait-manifest-version }}

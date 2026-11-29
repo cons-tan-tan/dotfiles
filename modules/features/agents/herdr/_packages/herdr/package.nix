@@ -1,33 +1,15 @@
 {
-  callPackage,
-  ghApiGet,
   lib,
   stdenvNoCC,
-  fetchurl,
-  fetchFromGitHub,
-  herdrPin ? builtins.fromJSON (builtins.readFile ./pin.json),
-  mkPinnedAsset,
+  source,
+  release,
 }:
 let
-  updater = callPackage ../../_scripts/update.nix { inherit ghApiGet; };
-  system = stdenvNoCC.hostPlatform.system;
-  inherit (herdrPin) version;
-  pinnedAsset = mkPinnedAsset {
-    pin = herdrPin;
-    inherit system;
-    label = "herdr";
-  };
-  asset = pinnedAsset.asset;
-  platforms = pinnedAsset.platforms;
-  src = fetchFromGitHub {
-    owner = "herdrdev";
-    repo = "herdr";
-    rev = "v${version}";
-    hash = herdrPin.srcHash;
-  };
+  inherit (release) version;
 in
 {
-  inherit platforms src version;
+  inherit (release) platforms version;
+  src = source;
 
   # Use upstream release binaries on every supported platform so evaluation does
   # not need to import generated files from a fetched source derivation.
@@ -35,10 +17,7 @@ in
     pname = "herdr";
     inherit version;
 
-    src = fetchurl {
-      url = "https://github.com/herdrdev/herdr/releases/download/v${version}/${asset.name}";
-      inherit (asset) hash;
-    };
+    inherit (release) src;
 
     dontUnpack = true;
 
@@ -49,7 +28,7 @@ in
     '';
 
     passthru = {
-      updateScript = lib.getExe updater;
+      inherit (release) updateScript;
       updateScriptName = "herdr";
       updateScriptDescription = "Update Herdr source and native release assets";
     };
@@ -59,7 +38,7 @@ in
       homepage = "https://herdr.dev";
       changelog = "https://github.com/herdrdev/herdr/releases/tag/v${version}";
       license = lib.licenses.agpl3Plus;
-      inherit platforms;
+      inherit (release) platforms;
       mainProgram = "herdr";
     };
   };

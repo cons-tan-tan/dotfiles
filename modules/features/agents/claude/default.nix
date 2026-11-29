@@ -3,10 +3,6 @@ let
   hm = config.flake.modules.homeManager;
 in
 {
-  flake-file.inputs.codex-plugin-cc = {
-    url = "github:openai/codex-plugin-cc";
-    flake = false;
-  };
   flake.modules.homeManager.agent-claude =
     {
       config,

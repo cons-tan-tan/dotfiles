@@ -1,5 +1,6 @@
 {
   callPackage,
+  tack,
   lib,
   stdenvNoCC,
   fetchPnpmDeps,
@@ -14,7 +15,7 @@
 }:
 let
   pin = difitPin;
-  updater = callPackage ../../_scripts/update.nix { };
+  updater = callPackage ../../_scripts/update.nix { inherit tack; };
   upstreamManifest = builtins.fromJSON (builtins.readFile "${difitSource}/package.json");
   version = upstreamManifest.version;
   # npm tarballのbuild済みdistを使い、依存graphだけは同じtagで上流が検証した

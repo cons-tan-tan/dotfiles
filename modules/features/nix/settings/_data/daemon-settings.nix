@@ -15,15 +15,18 @@ in
   extraSubstituters = [
     cache.numtideSubstituter
     cache.nixCommunitySubstituter
+    cache.tackSubstituter
   ];
 
   extraTrustedSubstituters = [
     cache.numtideSubstituter
     cache.nixCommunitySubstituter
+    cache.tackSubstituter
   ];
 
   extraTrustedPublicKeys = [
     cache.numtideTrustedPublicKey
     cache.nixCommunityTrustedPublicKey
+    cache.tackTrustedPublicKey
   ];
 }

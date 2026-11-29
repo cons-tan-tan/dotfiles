@@ -86,6 +86,8 @@ cache_setting() {
   case "$name" in
     nixCommunitySubstituter) environment_name=CACHE_NIX_COMMUNITY_SUBSTITUTER ;;
     nixCommunityTrustedPublicKey) environment_name=CACHE_NIX_COMMUNITY_TRUSTED_PUBLIC_KEY ;;
+    tackSubstituter) environment_name=CACHE_TACK_SUBSTITUTER ;;
+    tackTrustedPublicKey) environment_name=CACHE_TACK_TRUSTED_PUBLIC_KEY ;;
     numtideSubstituter) environment_name=CACHE_NUMTIDE_SUBSTITUTER ;;
     numtideTrustedPublicKey) environment_name=CACHE_NUMTIDE_TRUSTED_PUBLIC_KEY ;;
     *) return 1 ;;
@@ -359,7 +361,7 @@ YAML
     and .inputs."filter-drv-closures".default == "false"
     and .inputs."wait-manifest-version".default == "0"
     and .outputs."nix-extra-substituters".value
-      == "https://cache.numtide.com?priority=50 https://nix-community.cachix.org"
+      == "https://cache.numtide.com?priority=50 https://nix-community.cachix.org https://cache.manic.systems"
     and ([.runs.steps[] | select(
       (.uses // "") | test("^nixbuild/nix-quick-install-action@")
     )] | length) == 1
@@ -518,6 +520,7 @@ YAML
   local numtide_key
   local nix_community_substituter
   local nix_community_key
+  local tack_substituter tack_key
   local expected_substituters
   local expected_keys
   local expected_hestia_key_names
@@ -525,9 +528,11 @@ YAML
   numtide_key=$(cache_setting numtideTrustedPublicKey)
   nix_community_substituter=$(cache_setting nixCommunitySubstituter)
   nix_community_key=$(cache_setting nixCommunityTrustedPublicKey)
-  expected_substituters="${numtide_substituter}?priority=50 $nix_community_substituter"
-  expected_keys="$numtide_key $nix_community_key"
-  expected_hestia_key_names="cache.nixos.org-1 ${numtide_key%%:*} ${nix_community_key%%:*}"
+  tack_substituter=$(cache_setting tackSubstituter)
+  tack_key=$(cache_setting tackTrustedPublicKey)
+  expected_substituters="${numtide_substituter}?priority=50 $nix_community_substituter $tack_substituter"
+  expected_keys="$numtide_key $nix_community_key $tack_key"
+  expected_hestia_key_names="cache.nixos.org-1 ${numtide_key%%:*} ${nix_community_key%%:*} ${tack_key%%:*}"
 
   run env \
     EXPECTED_SUBSTITUTERS="$expected_substituters" \

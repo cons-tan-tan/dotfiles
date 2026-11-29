@@ -4,13 +4,9 @@
 let
   cache = import ../_data/cache.nix;
   flakeConfig = (import ../../../../../flake.nix).nixConfig;
-  rootLock = lib.importJSON ../../../../../flake.lock;
   upstreamLock = lib.importJSON (llmAgents + "/flake.lock");
+  identity = source: { inherit (source) rev narHash; };
 
-  resolvedDirectInputs =
-    lock: rootNode: lib.mapAttrs (_name: node: lock.nodes.${node}.locked) lock.nodes.${rootNode}.inputs;
-
-  llmAgentsNode = rootLock.nodes.root.inputs.llm-agents;
 in
 {
   testFlakeNixConfigContainsSubstituters = {
@@ -19,6 +15,7 @@ in
       "https://cache.nixos.org"
       cache.numtideSubstituter
       cache.nixCommunitySubstituter
+      cache.tackSubstituter
     ];
   };
 
@@ -28,13 +25,16 @@ in
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       cache.numtideTrustedPublicKey
       cache.nixCommunityTrustedPublicKey
+      cache.tackTrustedPublicKey
     ];
   };
 
   # Nix が新しく解決する推移的 input は上流 flake.lock より先へ進み得る。
   # 上流 CI と同じ store path を保ち、Numtide cache の miss を検知する。
   testLlmAgentsInputsMatchUpstreamLock = {
-    expr = resolvedDirectInputs rootLock llmAgentsNode;
-    expected = resolvedDirectInputs upstreamLock "root";
+    expr = lib.mapAttrs (_: identity) llmAgents.inputs;
+    expected = lib.mapAttrs (
+      _: node: identity upstreamLock.nodes.${node}.locked
+    ) upstreamLock.nodes.root.inputs;
   };
 }
