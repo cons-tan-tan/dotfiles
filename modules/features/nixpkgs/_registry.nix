@@ -64,6 +64,7 @@ in
     inherit (pkgs) callPackage;
     claudeCode = pkgs.claude-code;
     herdrPlugin = herdr.agent.plugin;
+    schemaUpdateScript = tackUpdate "schemastore";
   };
   difit = pkgs.callPackage agentPackageSources.difit {
     inherit tack;

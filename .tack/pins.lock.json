@@ -41,6 +41,7 @@
     "nixos-wsl": "github:nix-community/NixOS-WSL/main",
     "nixpkgs": "github:nixos/nixpkgs/nixpkgs-unstable",
     "rustsec-advisory-db": "github:RustSec/advisory-db",
+    "schemastore": "github:SchemaStore/schemastore",
     "supported-systems": "path:./modules/flake/_data/systems",
     "tack": "github:manic-systems/tack",
     "treefmt-nix": "github:numtide/treefmt-nix",
@@ -407,6 +408,15 @@
     "rev": "fd6f39814c4d3c359fdbe223d0280dec4933f78f",
     "narHash": "sha256-4DX45+UCb641JSllf/XuQsFXmqMAE/mUIVyY5G9o4Hc=",
     "lastModified": 1794399752,
+    "public": true
+  },
+  "schemastore": {
+    "type": "github",
+    "owner": "SchemaStore",
+    "repo": "schemastore",
+    "rev": "bf7c6745505ccace5568dc0d7f4ae29647e9b41a",
+    "narHash": "sha256-RiIOn1rt+egK2iUVFKac65DPfYYIgACFvD64u9hhQKw=",
+    "lastModified": 1792426985,
     "public": true
   },
   "supported-systems": {

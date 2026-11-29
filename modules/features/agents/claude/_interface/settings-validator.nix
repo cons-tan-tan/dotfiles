@@ -1,11 +1,9 @@
 {
   pkgs,
-  schemaPin ? import ./settings-schema.nix,
+  schemastore,
 }:
 let
-  schema = pkgs.fetchurl {
-    inherit (schemaPin) url hash;
-  };
+  schema = "${schemastore}/src/schemas/json/claude-code-settings.json";
 in
 {
   inherit schema;

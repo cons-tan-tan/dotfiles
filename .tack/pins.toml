@@ -168,6 +168,10 @@ follows = "nixpkgs"
 url = "github:RustSec/advisory-db"
 type = "fetch"
 
+[inputs.schemastore]
+url = "github:SchemaStore/schemastore"
+type = "fetch"
+
 [inputs.supported-systems]
 url = "path:./modules/flake/_data/systems"
 type = "fetch"

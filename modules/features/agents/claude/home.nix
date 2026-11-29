@@ -30,7 +30,7 @@
       };
       settingsValidator = import ./_interface/settings-validator.nix {
         inherit pkgs;
-        schemaPin = import ./_interface/settings-schema.nix;
+        inherit (inputs) schemastore;
       };
       agentPackageSources = import ../base/_interface/package-sources.nix;
       commandPolicyInterface = import ../base/_interface/command-policy.nix;

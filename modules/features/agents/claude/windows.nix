@@ -1,3 +1,4 @@
+{ inputs, ... }:
 {
   flake.modules.homeManager.agent-claude =
     {
@@ -14,7 +15,7 @@
       };
       settingsValidator = import ./_interface/settings-validator.nix {
         inherit pkgs;
-        schemaPin = import ./_interface/settings-schema.nix;
+        inherit (inputs) schemastore;
       };
       raw = (pkgs.formats.json { }).generate "claude-windows-settings.json" (
         settingsLib.mkSettings { forWindows = true; }

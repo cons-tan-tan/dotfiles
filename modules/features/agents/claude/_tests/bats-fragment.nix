@@ -27,16 +27,13 @@ in
     nativeBuildInputs = [
       pkgs.coreutils
       pkgs.git
-      pkgs.jq
       testPackage
     ];
     environment = {
-      CLAUDE_UPDATE_TEST_FIXTURE = "1";
       CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
       CLAUDE_PROFILED_TEST_PACKAGE = profiledPackage;
     };
     requiredEnvironment = [
-      "CLAUDE_UPDATE_TEST_FIXTURE"
       "CLAUDE_WRAPPER_TEST_PACKAGE"
       "CLAUDE_PROFILED_TEST_PACKAGE"
     ];
@@ -45,12 +42,10 @@ in
     testFiles = [
       "modules/features/agents/claude/_tests/claude-hooks-migration.bats"
       "modules/features/agents/claude/_tests/claude-wrapper.bats"
-      "modules/features/agents/claude/_tests/update-settings-schema.bats"
     ];
     sourceFiles = [
       "modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
       "modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
-      "modules/features/agents/claude/_scripts/update-settings-schema.sh"
     ];
   };
 }
