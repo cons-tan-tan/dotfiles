@@ -1,7 +1,7 @@
 {
   callPackage,
   release,
-  source,
+  agentSource,
 }:
 let
   callFamilyPart =
@@ -10,23 +10,22 @@ let
       "override"
       "overrideDerivation"
     ];
-  build = callPackage ./package.nix {
-    inherit release source;
-  };
+  package = callPackage ./package.nix { inherit release; };
 in
 {
-  inherit (build) package;
+  inherit package;
 
   agent = callFamilyPart ./agent-artifacts.nix {
-    inherit (build) platforms src version;
+    inherit (agentSource) src version;
+    inherit (release) platforms;
   };
 
   integrations = callFamilyPart ./integrations.nix {
-    herdr = build.package;
-    inherit (build) platforms version;
+    herdr = package;
+    inherit (release) platforms version;
   };
 
   wrappedPackage = callPackage ./wrapped-package.nix {
-    herdr = build.package;
+    herdr = package;
   };
 }

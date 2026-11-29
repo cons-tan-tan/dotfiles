@@ -44,7 +44,10 @@ let
   herdr = import agentPackageSources.herdr {
     inherit (pkgs) callPackage;
     release = releaseFor "herdr";
-    source = inputs.herdr-src;
+    agentSource = {
+      src = inputs.herdr-src;
+      inherit (inputs._meta.herdr-src) version;
+    };
   };
   pi = import agentPackageSources.pi {
     inherit (pkgs) callPackage pi;

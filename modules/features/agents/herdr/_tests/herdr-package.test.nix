@@ -1,32 +1,36 @@
+{ pkgs }:
 let
-  packageArgs = builtins.functionArgs (import ../_packages/herdr/package.nix);
-  fixtureRelease = {
-    version = "1.2.3";
-  };
-  fixtureFamily = import ../_packages/herdr/default.nix {
-    release = fixtureRelease;
-    source = null;
-    callPackage =
-      path: args:
-      if path == ../_packages/herdr/package.nix then
-        {
-          package = args.release.version;
-          platforms = [ ];
-          src = null;
-          version = args.release.version;
-        }
-      else
-        { };
+  family = import ../_packages/herdr {
+    inherit (pkgs) callPackage;
+    agentSource = {
+      src = ./.;
+      version = "1.2.3";
+    };
+    release = {
+      src = ./herdr-package.test.nix;
+      version = "1.2.4";
+      platforms = [ pkgs.stdenv.hostPlatform.system ];
+      updateScript = [
+        "tack"
+        "update"
+        "herdr"
+      ];
+    };
   };
 in
 {
-  testHerdrFamilyForwardsRelease = {
-    expr = fixtureFamily.package;
-    expected = fixtureRelease.version;
-  };
-
-  testLlmAgentsIsNotAccepted = {
-    expr = builtins.hasAttr "llm-agents" packageArgs;
-    expected = false;
+  testHerdrUsesEachArtifactsOwnVersion = {
+    expr = [
+      family.package.version
+      family.agent.plugin.name
+      family.agent.skill.name
+      family.integrations.claude.name
+    ];
+    expected = [
+      "1.2.4"
+      "herdr-agent-plugin-1.2.3"
+      "herdr-agent-skill-1.2.3"
+      "herdr-claude-integration-1.2.4"
+    ];
   };
 }
