@@ -1,34 +1,15 @@
 { pkgs }:
 let
-  lock = builtins.fromJSON (builtins.readFile ../../../../flake.lock);
-  lockedRef =
-    name:
-    let
-      nodeName = lock.nodes.root.inputs.${name};
-    in
-    if builtins.isString nodeName then
-      lock.nodes.${nodeName}.original.ref or null
-    else
-      throw "${name} must be a direct root flake input";
+  lock = pkgs.lib.importJSON ../../../../.tack/pins.lock.json;
 in
 {
   testBeeSkillsMatchPackageVersion = {
-    expr = lockedRef "bee-src";
-    expected = "v${pkgs.dotfilesPackages.bee.version}";
-  };
-
-  testAgentBrowserSkillMatchesPackageVersion = {
-    expr = lockedRef "agent-browser-skill";
-    expected = "v${pkgs.dotfilesPackages.agent-browser.version}";
-  };
-
-  testAgentSlackSkillMatchesPackageVersion = {
-    expr = lockedRef "agent-slack-skill";
-    expected = "v${pkgs.dotfilesPackages.agent-slack.version}";
+    expr = lock."$declared".bee-src;
+    expected = "github:nulab/bee/v${pkgs.dotfilesPackages.bee.version}";
   };
 
   testDifitSkillMatchesPackageVersion = {
-    expr = lockedRef "difit-src";
-    expected = "v${pkgs.dotfilesPackages.difit.version}";
+    expr = lock."$declared".difit-src;
+    expected = "github:yoshiko-pg/difit/v${pkgs.dotfilesPackages.difit.version}";
   };
 }

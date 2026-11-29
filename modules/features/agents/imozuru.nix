@@ -1,10 +1,5 @@
 { inputs, ... }:
 {
-  flake-file.inputs.imozuru = {
-    url = "github:MaryCache/imozuru";
-    flake = false;
-  };
-
   flake.modules.homeManager.agent-imozuru = {
     key = "modules/features/agents/imozuru.nix#homeManager.agent-imozuru";
     imports = [
@@ -33,7 +28,7 @@
       {
         name = "imozuru";
         provenance = "external";
-        definition.root = inputs.imozuru.outPath + "/skills/imozuru";
+        definition.root = "${inputs.imozuru}/skills/imozuru";
       }
     ];
   };

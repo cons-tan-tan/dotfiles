@@ -1,11 +1,5 @@
 { inputs, ... }:
 {
-  flake-file.inputs.ax = {
-    url = "github:yusukebe/ax";
-    inputs.bun2nix.follows = "bun2nix";
-    inputs.nixpkgs.follows = "nixpkgs";
-  };
-
   flake.modules.homeManager.agent-ax = {
     key = "modules/features/agents/ax.nix#homeManager.agent-ax";
     imports = [

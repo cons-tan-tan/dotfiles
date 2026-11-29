@@ -123,7 +123,7 @@ let
           username
           ;
         advisoryDb = inputs.rustsec-advisory-db;
-        advisoryDbLastModified = inputs.rustsec-advisory-db.lastModified;
+        advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;
         flake = config.flake;
         homeManager = inputs.home-manager;
         llmAgents = inputs.llm-agents;
@@ -172,11 +172,6 @@ let
 in
 {
   imports = [ ../ci/_interface/options.nix ];
-
-  flake-file.inputs.rustsec-advisory-db = {
-    url = "github:RustSec/advisory-db";
-    flake = false;
-  };
 
   perSystem =
     { pkgs, system, ... }:

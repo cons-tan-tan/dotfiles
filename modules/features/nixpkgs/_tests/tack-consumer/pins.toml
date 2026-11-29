@@ -1,0 +1,8 @@
+[inputs.dotfiles]
+url = "path:../../../.."
+type = "fetch"
+follows = { herdr-src = "checkout", herdr-x86_64-linux = "checkout" }
+
+[inputs.checkout]
+url = "path:./tack-consumer"
+type = "fetch"

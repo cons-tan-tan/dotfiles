@@ -24,7 +24,7 @@ let
         meta = {
           inherit description;
           homepage = "https://herdr.dev";
-          license = lib.licenses.agpl3Plus;
+          inherit (herdr.meta) license;
           inherit platforms;
         };
       }

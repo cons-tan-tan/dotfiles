@@ -2,10 +2,8 @@
   callPackage,
   claudeCode,
   herdrPlugin,
+  schemaUpdateScript,
 }:
-let
-  updater = callPackage ../../_scripts/update-settings-schema.nix { };
-in
 {
   package =
     (callPackage ./wrapped-package.nix {
@@ -13,7 +11,7 @@ in
     }).overrideAttrs
       (old: {
         passthru = (old.passthru or { }) // {
-          updateScript = "${updater}/bin/update-claude-settings-schema";
+          updateScript = schemaUpdateScript;
           updateScriptName = "claude-code-settings-schema";
           updateScriptDescription = "Refresh the pinned Claude Code settings schema";
         };

@@ -12,11 +12,17 @@ setup() {
   local stubs="$BATS_TEST_TMPDIR/stubs"
   local metadata="$BATS_TEST_TMPDIR/metadata.json"
   local calls="$BATS_TEST_TMPDIR/calls"
-  local module=modules/features/agents/difit/default.nix
+  local pins=.tack/pins.toml
   local pin=modules/features/agents/difit/_packages/difit/pin.json
-  mkdir -p "$repo/$(dirname "$module")" "$repo/$(dirname "$pin")" "$stubs"
+  mkdir -p "$repo/$(dirname "$pins")" "$repo/$(dirname "$pin")" "$stubs"
   git -C "$repo" init --quiet
-  printf 'source = "github:yoshiko-pg/difit/v1.0.0";\n' >"$repo/$module"
+  cat >"$repo/$pins" <<'TOML'
+[inputs.difit-src]
+url = "github:yoshiko-pg/difit/v1.0.0"
+
+[inputs.other]
+url = "github:yoshiko-pg/difit/v1.0.0"
+TOML
   printf '{}\n' >"$repo/$pin"
   jq -n '{version: "2.0.0"}' >"$metadata"
 
@@ -25,7 +31,10 @@ if [[ ${1:-} == store ]]; then
   jq -n --arg storePath "$UPDATE_METADATA" '{storePath: $storePath}'
   exit 0
 fi
-printf 'nix' >>"$UPDATE_CALLS"
+exit 1
+SH
+  write_bash_stub "$stubs/tack" <<'SH'
+printf 'tack' >>"$UPDATE_CALLS"
 printf ' <%s>' "$@" >>"$UPDATE_CALLS"
 printf '\n' >>"$UPDATE_CALLS"
 SH
@@ -42,6 +51,7 @@ SH
     bash -c 'cd "$1" && exec bash "$2"' _ "$repo" \
     "$DOTFILES_TEST_REPO_ROOT/modules/features/agents/difit/_scripts/update.sh"
   [ "$status" -eq 0 ]
-  rg -F 'github:yoshiko-pg/difit/v2.0.0' "$repo/$module"
-  [ "$(<"$calls")" = $'nix <run> <.#write-flake>\nnix <flake> <update> <difit-src>\nnix-update <--file> <modules/features/nixpkgs/_interface/nix-update-package-set.nix> <--version> <skip> <--override-filename> <modules/features/agents/difit/_packages/difit/pin.json> <difit>' ]
+  [ "$(yq -r '.inputs.difit-src.url' "$repo/$pins")" = github:yoshiko-pg/difit/v2.0.0 ]
+  [ "$(yq -r '.inputs.other.url' "$repo/$pins")" = github:yoshiko-pg/difit/v1.0.0 ]
+  [ "$(<"$calls")" = $'tack <update> <difit-src>\nnix-update <--file> <modules/features/nixpkgs/_interface/nix-update-package-set.nix> <--version> <skip> <--override-filename> <modules/features/agents/difit/_packages/difit/pin.json> <difit>' ]
 }

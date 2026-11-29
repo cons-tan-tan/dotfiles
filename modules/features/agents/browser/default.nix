@@ -1,11 +1,5 @@
 { inputs, ... }:
 {
-  # Keep the skill source aligned with the release assets managed by updateScript.
-  flake-file.inputs.agent-browser-skill = {
-    url = "github:vercel-labs/agent-browser/v0.42.0";
-    flake = false;
-  };
-
   flake.modules.homeManager.agent-browser = {
     key = "modules/features/agents/browser/default.nix#homeManager.agent-browser";
     imports = [
@@ -18,7 +12,7 @@
         name = "agent-browser";
         provenance = "external";
         definition = {
-          root = inputs.agent-browser-skill.outPath + "/skills/agent-browser";
+          root = "${inputs.agent-browser-skill}/skills/agent-browser";
           customization.frontmatter = {
             inheritFields = [ "hidden" ];
             excludeFields = [ "allowed-tools" ];

@@ -1,11 +1,5 @@
 { inputs, ... }:
 {
-  # CLI pin と agent skill source は package-owned updateScript が揃える。
-  flake-file.inputs.difit-src = {
-    url = "github:yoshiko-pg/difit/v5.0.12";
-    flake = false;
-  };
-
   flake.modules.homeManager.agent-difit = {
     key = "modules/features/agents/difit/default.nix#homeManager.agent-difit";
     imports = [
@@ -18,7 +12,7 @@
         name = "difit";
         provenance = "external";
         definition = {
-          root = inputs.difit-src.outPath + "/skills/difit";
+          root = "${inputs.difit-src}/skills/difit";
           customization.disableAutomaticInvocation = true;
         };
       }
@@ -26,7 +20,7 @@
         name = "difit-review";
         provenance = "external";
         definition = {
-          root = inputs.difit-src.outPath + "/skills/difit-review";
+          root = "${inputs.difit-src}/skills/difit-review";
           customization.disableAutomaticInvocation = true;
         };
       }

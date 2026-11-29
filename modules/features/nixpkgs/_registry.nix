@@ -7,7 +7,33 @@
   pkgs,
 }:
 let
-  mkPinnedAsset = import ./_lib/mk-pinned-asset.nix;
+  tack = inputs.tack.packages.${hostPlatform.system}.default;
+  tackUpdate = name: [
+    (lib.getExe tack)
+    "update"
+    name
+  ];
+  pinVersion =
+    name:
+    let
+      pin = inputs._meta.${name};
+    in
+    pin.version or "0.0.0+${pin.rev or "unversioned"}";
+  releaseFor =
+    group:
+    let
+      pin = "${group}-${hostPlatform.system}";
+      # Downstream follows replace the metadata, but platform membership belongs to this pinset.
+      assets = lib.filterAttrs (_: meta: meta.group or null == group && meta.type == "fixed") (
+        builtins.intersectAttrs inputs._meta (import ../../../.tack)._meta
+      );
+    in
+    {
+      src = inputs.${pin};
+      version = pinVersion pin;
+      platforms = map (lib.removePrefix "${group}-") (builtins.attrNames assets);
+      updateScript = tackUpdate group;
+    };
   agentPackageSources = import ../agents/_interface/package-sources.nix;
   ciPackageSources = import ../ci/_interface/package-sources.nix;
   networkPackageSources = import ../network/_interface/package-sources.nix;
@@ -24,7 +50,11 @@ let
   };
   herdr = import agentPackageSources.herdr {
     inherit (pkgs) callPackage;
-    inherit ghApiGet mkPinnedAsset;
+    release = releaseFor "herdr";
+    agentSource = {
+      src = inputs.herdr-src;
+      version = pinVersion "herdr-src";
+    };
   };
   pi = import agentPackageSources.pi {
     inherit (pkgs) callPackage pi;
@@ -33,20 +63,21 @@ in
 {
   agent-browser = pkgs.callPackage agentPackageSources.browser {
     agentBrowserSource = inputs.agent-browser-skill;
-    inherit ghApiGet mkPinnedAsset;
+    release = releaseFor "agent-browser";
   };
   agent-command-guard = pkgs.callPackage agentPackageSources.commandGuard { };
   agent-slack = pkgs.callPackage agentPackageSources.slack {
-    agentSlackSource = inputs.agent-slack-skill;
-    inherit ghApiGet mkPinnedAsset;
+    release = releaseFor "agent-slack";
   };
-  bee = pkgs.callPackage agentPackageSources.bee { };
+  bee = pkgs.callPackage agentPackageSources.bee { inherit tack; };
   claude-code = import agentPackageSources.claudeCode {
     inherit (pkgs) callPackage;
     claudeCode = pkgs.claude-code;
     herdrPlugin = herdr.agent.plugin;
+    schemaUpdateScript = tackUpdate "schemastore";
   };
   difit = pkgs.callPackage agentPackageSources.difit {
+    inherit tack;
     difitSource = inputs.difit-src;
   };
   curl-fetch = safeFetch.curlFetch;

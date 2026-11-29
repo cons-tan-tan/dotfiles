@@ -1,5 +1,6 @@
 {
   flake,
+  inputs,
   pkgs,
 }:
 let
@@ -35,6 +36,7 @@ let
     (callPackage ../_packages/nix-mutation-test { })
     reuse
     shellcheck
+    inputs.tack.packages.${system}.default
     sops
     yq-go
   ];

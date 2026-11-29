@@ -10,15 +10,15 @@ let
 in
 {
   frontend-design = {
-    root = anthropic-skills.outPath + "/skills/frontend-design";
+    root = "${anthropic-skills}/skills/frontend-design";
   };
 
   improve = {
-    root = improve-skill.outPath + "/skills/improve";
+    root = "${improve-skill}/skills/improve";
   };
 
   yomiyasu = {
-    root = yomiyasu.outPath + "/skills/yomiyasu";
+    root = "${yomiyasu}/skills/yomiyasu";
     # Keep command permissions in the shared agent policy.
     customization.frontmatter.excludeFields = [ "allowed-tools" ];
   };

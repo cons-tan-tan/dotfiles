@@ -18,7 +18,6 @@ let
   modulesRoot = repoRoot + "/modules";
   testDiscovery = import ../_lib/test-discovery.nix { inherit lib; };
   composeUniqueChecks = import ../_lib/compose.nix { inherit ciCheck lib; };
-  cacheSettings = (import ../../nix/settings/_interface).cache;
   currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
   testContext = {
     inherit
@@ -58,7 +57,6 @@ let
   };
   bats = import ./bats {
     inherit
-      cacheSettings
       ciCheck
       lib
       pkgs

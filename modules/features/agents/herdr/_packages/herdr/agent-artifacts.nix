@@ -17,7 +17,7 @@ let
     };
     homepage = "https://herdr.dev";
     repository = "https://github.com/herdrdev/herdr";
-    license = "AGPL-3.0-or-later";
+    license = lib.licenses.asl20.spdxId;
     keywords = [
       "herdr"
       "terminal"
@@ -57,7 +57,7 @@ let
         meta = {
           description = "Herdr skill packaged as a Claude Code and Codex local plugin";
           homepage = "https://herdr.dev";
-          license = lib.licenses.agpl3Plus;
+          license = lib.licenses.asl20;
           inherit platforms;
         };
       }
@@ -78,7 +78,7 @@ in
         meta = {
           description = "Herdr agent skill without plugin metadata";
           homepage = "https://herdr.dev";
-          license = lib.licenses.agpl3Plus;
+          license = lib.licenses.asl20;
           inherit platforms;
         };
       }

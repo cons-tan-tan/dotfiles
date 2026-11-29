@@ -3,8 +3,8 @@
   jq,
   nix,
   nodejs_24,
-  perl,
-  ripgrep,
+  yq-go,
+  tack,
   writeShellApplication,
 }:
 writeShellApplication {
@@ -14,8 +14,8 @@ writeShellApplication {
     jq
     nix
     nodejs_24
-    perl
-    ripgrep
+    yq-go
+    tack
   ];
   text = builtins.readFile ./update.sh;
 }

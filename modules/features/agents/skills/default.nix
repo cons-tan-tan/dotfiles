@@ -21,19 +21,6 @@ let
     }) definitions;
 in
 {
-  flake-file.inputs.anthropic-skills = {
-    url = "github:anthropics/skills";
-    flake = false;
-  };
-  flake-file.inputs.improve-skill = {
-    url = "github:shadcn/improve";
-    flake = false;
-  };
-  flake-file.inputs.yomiyasu = {
-    url = "github:nanaism/yomiyasu";
-    flake = false;
-  };
-
   flake.modules.homeManager.agent-skills-external = {
     key = "modules/features/agents/skills/default.nix#homeManager.agent-skills-external";
     dotfiles.agentSkillContributions = entries "external" externalDefinitions;

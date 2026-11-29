@@ -1,33 +1,19 @@
 {
-  callPackage,
-  ghApiGet,
   lib,
   stdenvNoCC,
-  fetchurl,
   makeBinaryWrapper,
   chromium,
   agentBrowserSource,
-  mkPinnedAsset,
-  pin ? builtins.fromJSON (builtins.readFile ./pin.json),
+  release,
 }:
 let
-  updater = callPackage ../../_scripts/update.nix { inherit ghApiGet; };
-  version = (builtins.fromJSON (builtins.readFile "${agentBrowserSource}/package.json")).version;
-  system = stdenvNoCC.hostPlatform.system;
-  pinnedAsset = mkPinnedAsset {
-    inherit pin system;
-    label = "agent-browser";
-  };
-  asset = pinnedAsset.asset;
+  inherit (release) version;
 in
 stdenvNoCC.mkDerivation {
   pname = "agent-browser";
   inherit version;
 
-  src = fetchurl {
-    url = "https://github.com/vercel-labs/agent-browser/releases/download/v${version}/${asset.name}";
-    inherit (asset) hash;
-  };
+  inherit (release) src;
 
   dontUnpack = true;
 
@@ -48,7 +34,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   passthru = {
-    updateScript = lib.getExe updater;
+    inherit (release) updateScript;
     updateScriptName = "agent-browser";
     updateScriptDescription = "Update agent-browser release input and native assets";
   };
@@ -58,7 +44,7 @@ stdenvNoCC.mkDerivation {
     homepage = "https://github.com/vercel-labs/agent-browser";
     changelog = "https://github.com/vercel-labs/agent-browser/releases/tag/v${version}";
     license = lib.licenses.asl20;
-    platforms = pinnedAsset.platforms;
+    inherit (release) platforms;
     mainProgram = "agent-browser";
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
   };

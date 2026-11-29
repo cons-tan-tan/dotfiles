@@ -1,6 +1,6 @@
 {
   perSystem =
-    { pkgs, ... }:
+    { inputs', pkgs, ... }:
     let
       nixMutationTest = pkgs.callPackage ./_packages/nix-mutation-test { };
     in
@@ -14,6 +14,7 @@
             nixMutationTest
             reuse
             shellcheck
+            inputs'.tack.packages.default
             sops
             yq-go
           ];

@@ -1,6 +1,6 @@
 { username }:
 let
-  cache = import ../_data/cache.nix;
+  cache = import ../_interface;
 in
 {
   # Let the daemon recover before a fast build can exhaust the filesystem;
@@ -12,18 +12,7 @@ in
     username
   ];
 
-  extraSubstituters = [
-    cache.numtideSubstituter
-    cache.nixCommunitySubstituter
-  ];
-
-  extraTrustedSubstituters = [
-    cache.numtideSubstituter
-    cache.nixCommunitySubstituter
-  ];
-
-  extraTrustedPublicKeys = [
-    cache.numtideTrustedPublicKey
-    cache.nixCommunityTrustedPublicKey
-  ];
+  extraSubstituters = cache.substituters;
+  extraTrustedSubstituters = cache.substituters;
+  extraTrustedPublicKeys = cache.trustedPublicKeys;
 }

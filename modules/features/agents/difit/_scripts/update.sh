@@ -5,9 +5,7 @@ set -euo pipefail
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-repository=yoshiko-pg/difit
-input_name=difit-src
-module_path=modules/features/agents/difit/default.nix
+pins_path=.tack/pins.toml
 pin_path=modules/features/agents/difit/_packages/difit/pin.json
 package_set=modules/features/nixpkgs/_interface/nix-update-package-set.nix
 
@@ -18,16 +16,12 @@ if [[ ${#version} -gt 128 || ! $version =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?(
   printf 'difit: unsupported release version: %s\n' "$version" >&2
   exit 1
 fi
-old_url=$(rg -o --no-filename "github:${repository}/v[^\"]+" "$module_path")
-[[ $(rg -F -c "$old_url" "$module_path") == 1 ]] || {
-  printf 'difit: expected one authoritative input URL\n' >&2
-  exit 1
-}
-OLD_URL=$old_url NEW_URL="github:${repository}/v${version}" \
-  perl -0pi -e 's/\Q$ENV{OLD_URL}\E/$ENV{NEW_URL}/g' "$module_path"
-
-nix run .#write-flake
-nix flake update "$input_name"
+old_url=$(yq -er '.inputs.difit-src.url | select(test("^github:yoshiko-pg/difit/v.+$"))' "$pins_path")
+new_url="github:yoshiko-pg/difit/v${version}"
+if [[ $old_url != "$new_url" ]]; then
+  URL=$new_url yq -i -o toml '.inputs.difit-src.url = strenv(URL)' "$pins_path"
+fi
+tack update difit-src
 nix-update \
   --file "$package_set" \
   --version skip \

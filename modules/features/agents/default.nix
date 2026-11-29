@@ -1,7 +1,5 @@
 { config, ... }:
 {
-  flake-file.inputs.llm-agents.url = "github:numtide/llm-agents.nix";
-
   flake.modules.homeManager.agents-default = {
     key = "modules/features/agents/default.nix#homeManager.agents-default";
     imports = [

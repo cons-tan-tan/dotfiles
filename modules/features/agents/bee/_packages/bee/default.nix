@@ -1,5 +1,6 @@
 {
   callPackage,
+  tack,
   importNpmLock,
   lib,
   makeWrapper,
@@ -19,7 +20,7 @@ let
       inherit version;
     };
   };
-  updater = callPackage ../../_scripts/update.nix { };
+  updater = callPackage ../../_scripts/update.nix { inherit tack; };
 in
 assert lib.assertMsg (
   lock.packages."node_modules/@nulab/bee".version == version

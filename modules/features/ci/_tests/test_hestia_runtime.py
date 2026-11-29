@@ -41,12 +41,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(
             command([]),
             [
-                "nix",
-                "run",
-                "nix-eval-jobs#nix-eval-jobs",
-                "--inputs-from",
-                ".",
-                "--",
+                "nix-eval-jobs",
                 "--workers",
                 "1",
                 "--max-memory-size",

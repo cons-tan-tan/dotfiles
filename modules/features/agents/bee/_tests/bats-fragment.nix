@@ -6,8 +6,8 @@
       coreutils
       git
       jq
-      perl
       ripgrep
+      yq-go
     ];
     environment.BEE_UPDATE_TEST_FIXTURE = "1";
     requiredEnvironment = [ "BEE_UPDATE_TEST_FIXTURE" ];

@@ -32,6 +32,11 @@ jobs:
         with:
           filter-drv-closures: "true"
       - wait: checkout
+      - name: Build the pinned evaluator for the Ubuntu runner
+        shell: bash
+        run: |
+          evaluator=$(nix build --no-link --print-out-paths --file .tack nix-eval-jobs.packages.x86_64-linux.nix-eval-jobs)
+          echo "$evaluator/bin" >> "$GITHUB_PATH"
       - name: Evaluate Hestia matrix
         id: hestia-matrix
         uses: Mic92/hestia/matrix@v3.1.0

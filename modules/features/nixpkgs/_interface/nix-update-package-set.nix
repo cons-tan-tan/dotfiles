@@ -3,8 +3,7 @@
   ...
 }:
 let
-  repoRoot = ../../../..;
-  flake = builtins.getAttr "getFlake" builtins (toString repoRoot);
+  inputs = import ../../../../.tack;
   inherit (import ./.) mkPkgs;
 in
-(mkPkgs { inputs = flake.inputs; } system).dotfilesPackages
+(mkPkgs { inherit inputs; } system).dotfilesPackages
