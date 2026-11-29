@@ -3,7 +3,7 @@
   ...
 }:
 let
-  cache = import ./_data/cache.nix;
+  cache = import ./_interface;
   mkAppSet = import ./_interface/app-set.nix;
   mkSettings = import ./_interface/custom-settings.nix;
   appsFor =
@@ -22,18 +22,11 @@ let
 in
 {
   flake-file.nixConfig = {
-    extra-substituters = [
-      "https://cache.nixos.org"
-      cache.numtideSubstituter
-      cache.nixCommunitySubstituter
-      cache.tackSubstituter
-    ];
+    extra-substituters = [ "https://cache.nixos.org" ] ++ cache.substituters;
     extra-trusted-public-keys = [
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-      cache.numtideTrustedPublicKey
-      cache.nixCommunityTrustedPublicKey
-      cache.tackTrustedPublicKey
-    ];
+    ]
+    ++ cache.trustedPublicKeys;
   };
 
   flake.modules.nixos.nix-settings-wsl =

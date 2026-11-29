@@ -2,31 +2,23 @@
 
 # 生成された flake.nix の nixConfig が module authority と一致することを検証する。
 let
-  cache = import ../_data/cache.nix;
+  cache = import ../_interface;
   flakeConfig = (import ../../../../../flake.nix).nixConfig;
   upstreamLock = lib.importJSON (llmAgents + "/flake.lock");
   identity = source: { inherit (source) rev narHash; };
-
 in
 {
   testFlakeNixConfigContainsSubstituters = {
     expr = flakeConfig.extra-substituters;
-    expected = [
-      "https://cache.nixos.org"
-      cache.numtideSubstituter
-      cache.nixCommunitySubstituter
-      cache.tackSubstituter
-    ];
+    expected = [ "https://cache.nixos.org" ] ++ cache.substituters;
   };
 
   testFlakeNixConfigContainsKeys = {
     expr = flakeConfig.extra-trusted-public-keys;
     expected = [
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-      cache.numtideTrustedPublicKey
-      cache.nixCommunityTrustedPublicKey
-      cache.tackTrustedPublicKey
-    ];
+    ]
+    ++ cache.trustedPublicKeys;
   };
 
   # Nix が新しく解決する推移的 input は上流 flake.lock より先へ進み得る。

@@ -1,5 +1,4 @@
 {
-  cacheSettings,
   ciCheck,
   lib,
   pkgs,
@@ -12,7 +11,6 @@ let
   featuresRoot = ../../..;
   descriptorContext = {
     inherit
-      cacheSettings
       ciCheck
       lib
       pkgs

@@ -15,6 +15,7 @@ in
   testFiles = [ "modules/features/ci/_tests/workflow-policy.bats" ];
   sourceFiles = workflowFiles ++ [
     ".github/actions/setup-hestia/action.yaml"
+    "modules/features/nix/settings/_interface/caches.json"
     "modules/flake/_data/systems/default.nix"
   ];
   initializeGit = false;

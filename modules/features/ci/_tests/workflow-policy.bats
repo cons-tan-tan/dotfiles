@@ -9,7 +9,7 @@ setup() {
   HESTIA_WORKFLOW="$WORKFLOW_DIR/hestia-system.yaml"
   CACHE_GC_WORKFLOW="$WORKFLOW_DIR/gc.yaml"
   HESTIA_SETUP_ACTION="$REPO_ROOT/.github/actions/setup-hestia/action.yaml"
-  CACHE_SETTINGS="$REPO_ROOT/modules/features/nix/settings/_data/cache.nix"
+  CACHE_SETTINGS="$REPO_ROOT/modules/features/nix/settings/_interface/caches.json"
   SUPPORTED_SYSTEMS="$REPO_ROOT/modules/flake/_data/systems/default.nix"
 }
 
@@ -78,26 +78,6 @@ check_universal_workflow_policy() {
   done
 
   ((checkout_count > 0))
-}
-
-cache_setting() {
-  local name=$1
-  local environment_name
-  case "$name" in
-    nixCommunitySubstituter) environment_name=CACHE_NIX_COMMUNITY_SUBSTITUTER ;;
-    nixCommunityTrustedPublicKey) environment_name=CACHE_NIX_COMMUNITY_TRUSTED_PUBLIC_KEY ;;
-    tackSubstituter) environment_name=CACHE_TACK_SUBSTITUTER ;;
-    tackTrustedPublicKey) environment_name=CACHE_TACK_TRUSTED_PUBLIC_KEY ;;
-    numtideSubstituter) environment_name=CACHE_NUMTIDE_SUBSTITUTER ;;
-    numtideTrustedPublicKey) environment_name=CACHE_NUMTIDE_TRUSTED_PUBLIC_KEY ;;
-    *) return 1 ;;
-  esac
-
-  if [[ -n "${!environment_name:-}" ]]; then
-    printf '%s\n' "${!environment_name}"
-  else
-    sed -n "s/^[[:space:]]*$name = \"\([^\"]*\)\";.*/\1/p" "$CACHE_SETTINGS"
-  fi
 }
 
 @test "all discovered workflows follow the universal policy" {
@@ -360,8 +340,6 @@ YAML
     and .inputs."upstream-cache-filter".default == "true"
     and .inputs."filter-drv-closures".default == "false"
     and .inputs."wait-manifest-version".default == "0"
-    and .outputs."nix-extra-substituters".value
-      == "https://cache.numtide.com?priority=50 https://nix-community.cachix.org https://cache.manic.systems"
     and ([.runs.steps[] | select(
       (.uses // "") | test("^nixbuild/nix-quick-install-action@")
     )] | length) == 1
@@ -516,23 +494,10 @@ YAML
 }
 
 @test "system lane keeps public substituters" {
-  local numtide_substituter
-  local numtide_key
-  local nix_community_substituter
-  local nix_community_key
-  local tack_substituter tack_key
-  local expected_substituters
-  local expected_keys
-  local expected_hestia_key_names
-  numtide_substituter=$(cache_setting numtideSubstituter)
-  numtide_key=$(cache_setting numtideTrustedPublicKey)
-  nix_community_substituter=$(cache_setting nixCommunitySubstituter)
-  nix_community_key=$(cache_setting nixCommunityTrustedPublicKey)
-  tack_substituter=$(cache_setting tackSubstituter)
-  tack_key=$(cache_setting tackTrustedPublicKey)
-  expected_substituters="${numtide_substituter}?priority=50 $nix_community_substituter $tack_substituter"
-  expected_keys="$numtide_key $nix_community_key $tack_key"
-  expected_hestia_key_names="cache.nixos.org-1 ${numtide_key%%:*} ${nix_community_key%%:*} ${tack_key%%:*}"
+  local expected_substituters expected_keys expected_hestia_key_names
+  expected_substituters=$(jq -r 'map(if .ciPriority then "\(.url)?priority=\(.ciPriority)" else .url end) | join(" ")' "$CACHE_SETTINGS")
+  expected_keys=$(jq -r 'map(.publicKey) | join(" ")' "$CACHE_SETTINGS")
+  expected_hestia_key_names=$(jq -r '["cache.nixos.org-1", (.[] | .publicKey | split(":")[0])] | join(" ")' "$CACHE_SETTINGS")
 
   run env \
     EXPECTED_SUBSTITUTERS="$expected_substituters" \

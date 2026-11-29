@@ -1,3 +1,7 @@
+let
+  caches = builtins.fromJSON (builtins.readFile ./caches.json);
+in
 {
-  cache = import ../_data/cache.nix;
+  substituters = map (cache: cache.url) caches;
+  trustedPublicKeys = map (cache: cache.publicKey) caches;
 }
