@@ -25,7 +25,7 @@ stdenvNoCC.mkDerivation {
     description = "Terminal workspace manager for AI coding agents";
     homepage = "https://herdr.dev";
     changelog = "https://github.com/herdrdev/herdr/releases/tag/v${release.version}";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.asl20;
     inherit (release) platforms;
     mainProgram = "herdr";
   };
