@@ -13,17 +13,24 @@ let
     "update"
     name
   ];
+  pinVersion =
+    name:
+    let
+      pin = inputs._meta.${name};
+    in
+    pin.version or "0.0.0+${pin.rev or "unversioned"}";
   releaseFor =
     group:
     let
       pin = "${group}-${hostPlatform.system}";
-      assets = lib.filterAttrs (
-        _: meta: meta.group or null == group && meta.type == "fixed"
-      ) inputs._meta;
+      # Downstream follows replace the metadata, but platform membership belongs to this pinset.
+      assets = lib.filterAttrs (_: meta: meta.group or null == group && meta.type == "fixed") (
+        builtins.intersectAttrs inputs._meta (import ../../../.tack)._meta
+      );
     in
     {
       src = inputs.${pin};
-      inherit (inputs._meta.${pin}) version;
+      version = pinVersion pin;
       platforms = map (lib.removePrefix "${group}-") (builtins.attrNames assets);
       updateScript = tackUpdate group;
     };
@@ -46,7 +53,7 @@ let
     release = releaseFor "herdr";
     agentSource = {
       src = inputs.herdr-src;
-      inherit (inputs._meta.herdr-src) version;
+      version = pinVersion "herdr-src";
     };
   };
   pi = import agentPackageSources.pi {

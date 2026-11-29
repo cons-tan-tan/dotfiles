@@ -1,0 +1,14 @@
+{
+  "$declared": {
+    "checkout": "path:./tack-consumer",
+    "dotfiles": "path:../../../.."
+  },
+  "checkout": {
+    "type": "path",
+    "path": "."
+  },
+  "dotfiles": {
+    "type": "path",
+    "path": "../../../../.."
+  }
+}

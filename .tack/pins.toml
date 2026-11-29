@@ -16,36 +16,47 @@ tag = "v{version}"
 type = "fixed"
 tag = "v{version}"
 
-[inputs.agent-browser.agent-browser-aarch64-darwin]
+# Keep grouped pins at the top level so downstream Tack projects can follow them.
+[inputs.agent-browser-aarch64-darwin]
+group = "agent-browser"
 url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-arm64"
 
-[inputs.agent-browser.agent-browser-aarch64-linux]
+[inputs.agent-browser-aarch64-linux]
+group = "agent-browser"
 url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-arm64"
 
-[inputs.agent-browser.agent-browser-skill]
+[inputs.agent-browser-skill]
+group = "agent-browser"
 url = "github:vercel-labs/agent-browser"
 type = "fetch"
 
-[inputs.agent-browser.agent-browser-x86_64-darwin]
+[inputs.agent-browser-x86_64-darwin]
+group = "agent-browser"
 url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-darwin-x64"
 
-[inputs.agent-browser.agent-browser-x86_64-linux]
+[inputs.agent-browser-x86_64-linux]
+group = "agent-browser"
 url = "https://github.com/vercel-labs/agent-browser/releases/download/{tag}/agent-browser-linux-musl-x64"
 
-[inputs.agent-slack.agent-slack-aarch64-darwin]
+[inputs.agent-slack-aarch64-darwin]
+group = "agent-slack"
 url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-arm64"
 
-[inputs.agent-slack.agent-slack-aarch64-linux]
+[inputs.agent-slack-aarch64-linux]
+group = "agent-slack"
 url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-arm64"
 
-[inputs.agent-slack.agent-slack-skill]
+[inputs.agent-slack-skill]
+group = "agent-slack"
 url = "github:stablyai/agent-slack"
 type = "fetch"
 
-[inputs.agent-slack.agent-slack-x86_64-darwin]
+[inputs.agent-slack-x86_64-darwin]
+group = "agent-slack"
 url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-darwin-x64"
 
-[inputs.agent-slack.agent-slack-x86_64-linux]
+[inputs.agent-slack-x86_64-linux]
+group = "agent-slack"
 url = "https://github.com/stablyai/agent-slack/releases/download/{tag}/agent-slack-linux-x64"
 
 [inputs.anthropic-skills]
@@ -103,20 +114,25 @@ url = "github:denful/flake-file"
 [inputs.flake-parts]
 url = "github:hercules-ci/flake-parts"
 
-[inputs.herdr.herdr-aarch64-darwin]
+[inputs.herdr-aarch64-darwin]
+group = "herdr"
 url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64"
 
-[inputs.herdr.herdr-aarch64-linux]
+[inputs.herdr-aarch64-linux]
+group = "herdr"
 url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64"
 
-[inputs.herdr.herdr-src]
+[inputs.herdr-src]
+group = "herdr"
 url = "github:herdrdev/herdr"
 type = "fetch"
 
-[inputs.herdr.herdr-x86_64-darwin]
+[inputs.herdr-x86_64-darwin]
+group = "herdr"
 url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-x86_64"
 
-[inputs.herdr.herdr-x86_64-linux]
+[inputs.herdr-x86_64-linux]
+group = "herdr"
 url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-x86_64"
 
 [inputs.home-manager]
