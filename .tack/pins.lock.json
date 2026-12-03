@@ -13,7 +13,7 @@
     "anthropic-skills": "github:anthropics/skills",
     "ast-grep-skill": "github:ast-grep/claude-skill",
     "ax": "github:yusukebe/ax",
-    "bee-src": "github:nulab/bee/v1.1.1",
+    "bee-src": "github:nulab/bee/v1.2.0",
     "brew-api": "github:BatteredBunny/brew-api",
     "brew-nix": "github:BatteredBunny/brew-nix",
     "bun2nix": "github:nix-community/bun2nix",
@@ -164,9 +164,13 @@
     "type": "github",
     "owner": "nulab",
     "repo": "bee",
-    "rev": "a6e106730a1492b201fb1034acdc8851a6634535",
-    "narHash": "sha256-IdSDAT5bIPoOqoHFydD6LGkAD29SpXfD59/xVmWLjBc=",
-    "lastModified": 1787654054,
+    "rev": "4fa6aab684647e144970aaadaadbb22945a5541e",
+    "narHash": "sha256-LKtCtuPsdpTnALG27Sg/vinlei6oC1DT/RvcCCZX7vk=",
+    "lastModified": 1796013358,
+    "archive": {
+      "hash": "sha256-QxTmLZ+aA+UBlNRB0whR3+sFYfQcdCDKKvh82XiV3eA=",
+      "outHash": "sha256-+wsObScAcAFZLpEoyMa3+wKw4u+Fan3q6sYqc/ANcIY="
+    },
     "public": true
   },
   "brew-api": {
