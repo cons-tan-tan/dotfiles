@@ -1,0 +1,15 @@
+--- a/shellfirm/build.rs
++++ b/shellfirm/build.rs
+@@ -342,9 +342,8 @@
+             let min_len = c.iter().map(|l| l.chars().count()).min().unwrap_or(0);
+             (min_len, std::cmp::Reverse(c.len()))
+         })
+-        .map(|mut lits| {
+-            lits.sort();
+-            lits.dedup();
+-            Req { lits, exact: false }
++        .map(|lits| Req {
++            lits: minimize(lits),
++            exact: false,
+         })
+ }
