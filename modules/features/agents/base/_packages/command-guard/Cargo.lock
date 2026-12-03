@@ -694,9 +694,9 @@ checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
 
 [[package]]
 name = "shellfirm"
-version = "0.4.1"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bf95027326388081525d7a164767f54e50f3ee16295dbbd32d70b63125f2ead"
+checksum = "cf6445916418a551e2d0bf141a61c4d02218ee7c950f77e6b7a6ffb8ae035a51"
 dependencies = [
  "aho-corasick",
  "console",

@@ -1,6 +1,6 @@
 Third-party license notices for packages embedded in the @actions/languageserver bundle.
 
-Upstream source revision: b71ac284fc6a7382c22ecbf3e0009a6ae216823b
+Upstream source revision: 8e5973b4c9a14ebd526a44799823ac168dbcd291
 This file is generated from a verified esbuild metafile and the upstream package-lock.json.
 Do not edit it manually.
 

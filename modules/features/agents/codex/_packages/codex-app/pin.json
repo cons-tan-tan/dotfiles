@@ -1,8 +1,8 @@
 {
-  "version": "26.1106.51428",
+  "version": "26.1123.92249",
   "appcast": "https://persistent.oaistatic.com/codex-app-prod/appcast.xml",
-  "url": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-26.1106.51428.zip",
-  "hash": "sha256-lZrarQqLjNAmXKGlODWvYYJ+Lq9ln9K9rXzjm3EvJXw=",
+  "url": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-26.1123.92249.zip",
+  "hash": "sha256-pn5XIrDsCmyOaVpPMdZXYdz2G0AJq/O6SAI7XQiTxHU=",
   "appName": "ChatGPT.app",
   "bundleIdentifier": "com.openai.codex",
   "displayName": "ChatGPT"

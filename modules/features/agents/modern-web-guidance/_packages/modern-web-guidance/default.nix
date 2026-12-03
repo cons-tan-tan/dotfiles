@@ -8,13 +8,13 @@
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "modern-web-guidance";
-  version = "1.0.0";
+  version = "1.0.3";
 
   # The npm archive bundles the CLI, search data, guides, and matching skill.
   # Keeping one source avoids independently updated skill-version identifiers.
   src = fetchurl {
     url = "https://registry.npmjs.org/modern-web-guidance/-/modern-web-guidance-${finalAttrs.version}.tgz";
-    hash = "sha256-vXqmI60QcQqa1meP28wLiQyQPFT9ar/BJv9C3gHw5Xc=";
+    hash = "sha256-7dAu5G27zE41fFr1pWIm9Ak6Fw3Zt0/1vCUiYCSpubU=";
   };
 
   nativeBuildInputs = [ makeWrapper ];

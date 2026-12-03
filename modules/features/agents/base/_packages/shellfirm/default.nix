@@ -25,9 +25,14 @@ rustPlatform.buildRustPackage rec {
 
   cargoLock.lockFile = ./Cargo.lock;
 
-  # Ratatui 0.29 pins lru 0.12, which cannot receive the fixes for
-  # RUSTSEC-2026-0002 and RUSTSEC-2026-0253. Update the TUI crates together.
-  patches = [ ./ratatui-0.30.patch ];
+  patches = [
+    # Ratatui 0.29 pins lru 0.12, which cannot receive the fixes for
+    # RUSTSEC-2026-0002 and RUSTSEC-2026-0253. Update the TUI crates together.
+    ./ratatui-0.30.patch
+    # With regex-syntax 0.8.12, alternation branches can retain a shared prefix.
+    # Minimize each inexact literal set before the combined set hits MAX_LITS.
+    ./minimize-prefilter-literals.patch
+  ];
 
   # Keep the release source while advancing vulnerable transitive dependencies
   # in the repository-owned lockfile. cargoSetup validates this copy against
