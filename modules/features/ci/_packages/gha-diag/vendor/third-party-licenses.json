@@ -1,12 +1,12 @@
 {
   "schemaVersion": "gha-diag-node-licenses-v2",
-  "upstreamRevision": "b71ac284fc6a7382c22ecbf3e0009a6ae216823b",
-  "packageLockSha256": "6ecdfc48babc82a7646255fe4786345f6064b195bf4b5feab92f9182081ff837",
-  "bundleSha256": "4eaad6f2b7826d1ef27e6e61f9ffd8256f341f7c6c10f75f176904e2c2ced0b5",
+  "upstreamRevision": "8e5973b4c9a14ebd526a44799823ac168dbcd291",
+  "packageLockSha256": "3ab46fe40301f907986c6244c6beb0a63ffd0fdc86c5694da6dca9bf064eb0d7",
+  "bundleSha256": "fa44475d8be2a6ab3a4c8e232e45c81dd97d3d46bafae4208cf6d03c08b219ee",
   "reproduction": {
     "byteForByte": true,
     "esbuildVersion": "0.27.1",
-    "metafileSha256": "111e5271ff3badd750dd3ab996589a7af15a133bb02f0bfdd4f9e22308a12a00"
+    "metafileSha256": "1656acf84f0f8721b028cf4d8265339fbab8a29b0bba1a8872f7d5c5f1077507"
   },
   "internalPackages": [
     "@actions/expressions",
