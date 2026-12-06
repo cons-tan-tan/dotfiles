@@ -31,9 +31,8 @@ let
     }
   );
 in
-# Windows 11 on Arm transparently emulates user-mode x64 applications. Using
-# pkgsCross.ucrt64 keeps one mature Windows target for both WSL architectures.
-pkgsCross.ucrt64.rustPlatform.buildRustPackage (
+# Windows 11 on Arm emulates x64 applications, so both WSL hosts use the same Windows target.
+pkgsCross.mingw-ucrt-x86_64.rustPlatform.buildRustPackage (
   common
   // {
     doCheck = false;
