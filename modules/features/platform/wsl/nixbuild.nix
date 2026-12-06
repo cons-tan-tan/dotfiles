@@ -25,11 +25,11 @@
       # Home Manager configuration. nixbuild.net recommends keepalives
       # and the legacy "throughput" QoS value, but OpenSSH 10.1+ ignores
       # that value. Leave DSCP marking to the OS explicitly instead.
-      programs.ssh.extraConfig = ''
-        Host eu.nixbuild.net
-            PubkeyAcceptedAlgorithms ssh-ed25519
-            ServerAliveInterval 60
-            IPQoS none
-      '';
+      programs.ssh.hosts."eu.nixbuild.net" = {
+        order = 100;
+        PubkeyAcceptedAlgorithms = "ssh-ed25519";
+        ServerAliveInterval = 60;
+        IPQoS = "none";
+      };
     };
 }
