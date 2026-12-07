@@ -1,8 +1,17 @@
 {
   flake.modules.homeManager.agent-herdr =
-    { pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       key = "modules/features/agents/herdr/home.nix#homeManager.agent-herdr";
+
+      home.packages = lib.optional (config.dotfiles.platform.environment == "wsl") (
+        pkgs.callPackage ./_packages/core.nix { }
+      );
 
       programs.herdr = {
         enable = true;
