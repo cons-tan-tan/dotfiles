@@ -1,0 +1,24 @@
+--- a/shellfirm/src/bin/cmd/init.rs
++++ b/shellfirm/src/bin/cmd/init.rs
+@@ -3204,3 +3204,3 @@
+     local __sf_err
+-    __sf_err=$("${BASH:-bash}" --norc --noprofile -O extglob -n -c "$1" 2>&1 >/dev/null)
++    __sf_err=$(LC_ALL=C "${BASH:-bash}" --norc --noprofile -O extglob -n -c "$1" 2>&1 >/dev/null)
+     case $__sf_err in
+@@ -3214,3 +3214,3 @@
+         # still open (a backslash in a comment would leave it complete).
+-        __sf_err=$("${BASH:-bash}" --norc --noprofile -O extglob -n -c "${1%\\}" 2>&1 >/dev/null)
++        __sf_err=$(LC_ALL=C "${BASH:-bash}" --norc --noprofile -O extglob -n -c "${1%\\}" 2>&1 >/dev/null)
+         [[ $__sf_err == *"unexpected end of file"* || $__sf_err == *"unexpected EOF"* ]] && return 0
+--- a/shellfirm/src/bin/cmd/snapshots/shellfirm__cmd__init__tests__hook_bash.snap
++++ b/shellfirm/src/bin/cmd/snapshots/shellfirm__cmd__init__tests__hook_bash.snap
+@@ -1325,3 +1325,3 @@
+     local __sf_err
+-    __sf_err=$("${BASH:-bash}" --norc --noprofile -O extglob -n -c "$1" 2>&1 >/dev/null)
++    __sf_err=$(LC_ALL=C "${BASH:-bash}" --norc --noprofile -O extglob -n -c "$1" 2>&1 >/dev/null)
+     case $__sf_err in
+@@ -1335,3 +1335,3 @@
+         # still open (a backslash in a comment would leave it complete).
+-        __sf_err=$("${BASH:-bash}" --norc --noprofile -O extglob -n -c "${1%\\}" 2>&1 >/dev/null)
++        __sf_err=$(LC_ALL=C "${BASH:-bash}" --norc --noprofile -O extglob -n -c "${1%\\}" 2>&1 >/dev/null)
+         [[ $__sf_err == *"unexpected end of file"* || $__sf_err == *"unexpected EOF"* ]] && return 0

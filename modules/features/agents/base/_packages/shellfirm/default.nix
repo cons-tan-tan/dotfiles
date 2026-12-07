@@ -32,6 +32,9 @@ rustPlatform.buildRustPackage rec {
     # With regex-syntax 0.8.12, alternation branches can retain a shared prefix.
     # Minimize each inexact literal set before the combined set hits MAX_LITS.
     ./minimize-prefilter-literals.patch
+    ./sigterm-timeout-test.patch
+    # The Bash hook matches English parser diagnostics to detect incomplete input.
+    ./bash-diagnostic-locale.patch
   ];
 
   # Keep the release source while advancing vulnerable transitive dependencies
