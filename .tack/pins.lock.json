@@ -26,6 +26,7 @@
     "flake-parts": "github:hercules-ci/flake-parts",
     "herdr-aarch64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64",
     "herdr-aarch64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64",
+    "herdr-agent-resume": "github:mikhailsal/herdr-agent-resume",
     "herdr-src": "github:herdrdev/herdr",
     "herdr-x86_64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-x86_64",
     "herdr-x86_64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-x86_64",
@@ -290,6 +291,19 @@
     "unpack": "file",
     "tag": "v0.9.5",
     "version": "0.9.5"
+  },
+  "herdr-agent-resume": {
+    "type": "github",
+    "owner": "mikhailsal",
+    "repo": "herdr-agent-resume",
+    "rev": "6aa09beab913b19115ee8debe298c39884c0dbe2",
+    "narHash": "sha256-ByBIPIqdgsg22ilvbQVYyMu9YBBgwoZTlc2pVIpTQNg=",
+    "lastModified": 1796526104,
+    "archive": {
+      "hash": "sha256-MqmQNRZ6qNslD+9lsPjQd9oMTfxSDmAzRM7IY3lG/eY=",
+      "outHash": "sha256-kFtZcQq6ThL2SScQvzl1R+8RtmsOzxbrcSE0FBplVaQ="
+    },
+    "public": true
   },
   "herdr-src": {
     "type": "github",

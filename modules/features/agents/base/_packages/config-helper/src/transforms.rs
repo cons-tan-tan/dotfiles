@@ -137,7 +137,7 @@ pub fn codex_append_command_hook(
     command: &str,
     timeout: u64,
 ) -> Result<Value> {
-    if !matches!(event, "SessionStart" | "PreToolUse") {
+    if !matches!(event, "SessionStart" | "UserPromptSubmit" | "PreToolUse") {
         return Err(shape_error(format!(
             "unsupported managed Codex hook event {event}"
         )));
