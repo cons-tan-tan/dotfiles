@@ -26,6 +26,7 @@
         inherit lib pkgs;
       };
       herdrHookCommand = herdrSettings.mkSessionHookCommand herdrHookPath;
+      resumeHook = herdrSettings.mkResumeHookCommand config.xdg.dataHome "codex";
 
       commitProfiles = config.dotfiles.agentSkills.commitProfiles;
       codex = pkgs.dotfilesPackages.codex.mkWrappedPackage { inherit commitProfiles; };
@@ -71,22 +72,38 @@
               > "$out"
           '';
 
-      managedHookManifest = jsonFormat.generate "codex-managed-hook-manifest.json" [
-        {
-          eventName = "sessionStart";
-          handlerType = "command";
-          matcher = null;
-          command = herdrHookCommand;
-          timeoutSec = 10;
-        }
-        {
-          eventName = "preToolUse";
-          handlerType = "command";
-          matcher = "Bash";
-          command = guardHook.command;
-          timeoutSec = 10;
-        }
-      ];
+      managedHookManifest = jsonFormat.generate "codex-managed-hook-manifest.json" (
+        [
+          {
+            eventName = "sessionStart";
+            handlerType = "command";
+            matcher = null;
+            command = herdrHookCommand;
+            timeoutSec = 10;
+          }
+          {
+            eventName = "preToolUse";
+            handlerType = "command";
+            matcher = "Bash";
+            command = guardHook.command;
+            timeoutSec = 10;
+          }
+        ]
+        ++ lib.optionals (config.dotfiles.platform.environment == "wsl") (
+          lib.mapAttrsToList
+            (eventName: hook: {
+              inherit eventName;
+              handlerType = "command";
+              matcher = null;
+              command = resumeHook hook;
+              timeoutSec = 10;
+            })
+            {
+              sessionStart = "SessionStart";
+              userPromptSubmit = "UserPromptSubmit";
+            }
+        )
+      );
 
       hooksConfig = pkgs.callPackage ./_packages/hooks-config.nix {
         inherit

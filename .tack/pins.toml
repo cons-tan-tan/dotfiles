@@ -122,6 +122,10 @@ url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aar
 group = "herdr"
 url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64"
 
+[inputs.herdr-agent-resume]
+url = "github:mikhailsal/herdr-agent-resume"
+type = "fetch"
+
 [inputs.herdr-src]
 group = "herdr"
 url = "github:herdrdev/herdr"

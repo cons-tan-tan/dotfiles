@@ -9,6 +9,7 @@
       forWindows ? false,
       wslUserProfile ? null,
       guardCommand ? null,
+      resumeHook ? null,
     }:
     let
       commandPermissions =
@@ -42,18 +43,34 @@
           }
           // lib.optionalAttrs (commandPermissions ? ask) { inherit (commandPermissions) ask; }
         );
-      hooks.PreToolUse = lib.optionals (!forWindows && guardCommand != null) [
-        {
-          matcher = "Bash";
-          hooks = [
+      hooks =
+        lib.optionalAttrs (resumeHook != null) (
+          lib.genAttrs [ "SessionStart" "UserPromptSubmit" ] (event: [
             {
-              type = "command";
-              command = guardCommand;
-              timeout = 10;
+              hooks = [
+                {
+                  type = "command";
+                  command = resumeHook event;
+                  timeout = 10;
+                }
+              ];
+            }
+          ])
+        )
+        // {
+          PreToolUse = lib.optionals (!forWindows && guardCommand != null) [
+            {
+              matcher = "Bash";
+              hooks = [
+                {
+                  type = "command";
+                  command = guardCommand;
+                  timeout = 10;
+                }
+              ];
             }
           ];
-        }
-      ];
+        };
       "$schema" = "https://json.schemastore.org/claude-code-settings.json";
     };
 }

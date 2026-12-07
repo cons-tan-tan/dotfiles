@@ -46,6 +46,11 @@
         settingsLib.mkSettings {
           wslUserProfile = if platform.environment == "wsl" then platform.windows.homedir else null;
           guardCommand = guardHook.command;
+          resumeHook =
+            if platform.environment == "wsl" then
+              herdrSettings.mkResumeHookCommand config.xdg.dataHome "claude"
+            else
+              null;
         }
       );
 

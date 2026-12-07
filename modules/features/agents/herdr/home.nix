@@ -1,8 +1,21 @@
+{ inputs, ... }:
 {
   flake.modules.homeManager.agent-herdr =
-    { pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       key = "modules/features/agents/herdr/home.nix#homeManager.agent-herdr";
+
+      home.packages = lib.optional (config.dotfiles.platform.environment == "wsl") (
+        pkgs.callPackage ./_packages/core.nix { }
+      );
+      xdg.dataFile."herdr-agent-resume" = lib.mkIf (config.dotfiles.platform.environment == "wsl") {
+        source = pkgs.callPackage ./_packages/resume-hooks.nix { src = inputs.herdr-agent-resume; };
+      };
 
       programs.herdr = {
         enable = true;

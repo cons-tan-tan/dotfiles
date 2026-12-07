@@ -126,6 +126,7 @@ fn validate_spec(spec: &HookSpec) -> Result<()> {
 pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {
     match event_name {
         "sessionStart" => Ok("SessionStart"),
+        "userPromptSubmit" => Ok("UserPromptSubmit"),
         "preToolUse" => Ok("PreToolUse"),
         _ => Err(AppError::new(format!(
             "agent-config-helper: unsupported managed hook event: {event_name}"
@@ -136,6 +137,7 @@ pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {
 fn state_event_name(event_name: &str) -> Result<&'static str> {
     match event_name {
         "sessionStart" => Ok("session_start"),
+        "userPromptSubmit" => Ok("user_prompt_submit"),
         "preToolUse" => Ok("pre_tool_use"),
         _ => Err(AppError::new(format!(
             "agent-config-helper: unsupported managed hook event: {event_name}"
