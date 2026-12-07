@@ -90,16 +90,18 @@
           }
         ]
         ++ lib.optionals (config.dotfiles.platform.environment == "wsl") (
-          lib.mapAttrsToList (eventName: hook: {
-            inherit eventName;
-            handlerType = "command";
-            matcher = null;
-            command = resumeHook hook;
-            timeoutSec = 10;
-          }) {
-            sessionStart = "SessionStart";
-            userPromptSubmit = "UserPromptSubmit";
-          }
+          lib.mapAttrsToList
+            (eventName: hook: {
+              inherit eventName;
+              handlerType = "command";
+              matcher = null;
+              command = resumeHook hook;
+              timeoutSec = 10;
+            })
+            {
+              sessionStart = "SessionStart";
+              userPromptSubmit = "UserPromptSubmit";
+            }
         )
       );
 
