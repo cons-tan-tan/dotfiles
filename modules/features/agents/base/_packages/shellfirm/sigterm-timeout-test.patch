@@ -1,0 +1,26 @@
+--- a/shellfirm/src/env.rs
++++ b/shellfirm/src/env.rs
+@@ -692,12 +692,15 @@
+     fn a_timeout_sends_sigterm_before_sigkill() {
+-        let (t, _) = script("x", "");
+-        let mark = t.root.join("got-term");
+-        let body = format!(
+-            "trap 'touch {}; exit 0' TERM\nwhile :; do sleep 0.01; done",
+-            mark.display()
++        // A freshly written executable can take longer than 150 ms to start on Darwin.
++        // Run the script in an existing shell and record TERM with a shell builtin.
++        let (out, output) = run_cancellable_command(
++            "sh",
++            &[
++                "-c",
++                "trap 'echo term; exit 0' TERM; echo ready; while :; do sleep 1; done",
++            ],
++            2000,
++            &AtomicBool::new(false),
+         );
+-        let (_t, slow) = script("slow", &body);
+-        let (out, _) = run_cancellable_command(&slow, &[], 150, &AtomicBool::new(false));
+         assert_eq!(out, CommandOutcome::TimedOut);
+-        assert!(mark.exists(), "the command was not given SIGTERM first");
++        assert_eq!(output.as_deref(), Some("ready\nterm\n"));
+     }
