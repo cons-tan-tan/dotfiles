@@ -4,7 +4,7 @@
     key = "modules/features/platform/darwin/default.nix#darwin.platform-darwin";
     imports = [
       config.flake.modules.darwin.platform-homebrew
-      config.flake.modules.darwin.input-methods-azookey
+      config.flake.modules.darwin.input-methods-mozkey
       config.flake.modules.darwin.media-fiji
       config.flake.modules.darwin.network-tailscale
       config.flake.modules.darwin.platform-darwin-scroll-reverser
