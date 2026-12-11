@@ -3,6 +3,7 @@
   flake.modules.homeManager.platform-wsl = {
     key = "modules/features/platform/wsl/default.nix#homeManager.platform-wsl";
     imports = [
+      config.flake.modules.homeManager.development-kache
       config.flake.modules.homeManager.platform-context
       config.flake.modules.homeManager.nix-lifecycle-wsl
       config.flake.modules.homeManager.platform-wsl-open
