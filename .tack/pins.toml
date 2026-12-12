@@ -126,6 +126,12 @@ url = "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aar
 url = "github:mikhailsal/herdr-agent-resume"
 type = "fetch"
 
+# OSC 7 fallback for protected foreground processes (herdrdev/herdr-core#386).
+[inputs.herdr-core-src]
+url = "github:herdrdev/herdr-core?rev=1bd90b3cad7b7f6d36c9df1f4bef9d3060334391"
+type = "fetch"
+submodules = true
+
 [inputs.herdr-src]
 group = "herdr"
 url = "github:herdrdev/herdr"
