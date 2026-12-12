@@ -27,6 +27,7 @@
     "herdr-aarch64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64",
     "herdr-aarch64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64",
     "herdr-agent-resume": "github:mikhailsal/herdr-agent-resume",
+    "herdr-core-src": "github:herdrdev/herdr-core?rev=1bd90b3cad7b7f6d36c9df1f4bef9d3060334391",
     "herdr-src": "github:herdrdev/herdr",
     "herdr-x86_64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-x86_64",
     "herdr-x86_64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-x86_64",
@@ -304,6 +305,15 @@
       "outHash": "sha256-kFtZcQq6ThL2SScQvzl1R+8RtmsOzxbrcSE0FBplVaQ="
     },
     "public": true
+  },
+  "herdr-core-src": {
+    "type": "git",
+    "url": "https://github.com/herdrdev/herdr-core.git",
+    "ref": "HEAD",
+    "rev": "1bd90b3cad7b7f6d36c9df1f4bef9d3060334391",
+    "narHash": "sha256-ntdJ+zKC4ZA22+N3nj1HXyAACIgIJLvjiA1ZWrq6OwY=",
+    "lastModified": 1797006951,
+    "submodules": true
   },
   "herdr-src": {
     "type": "github",
