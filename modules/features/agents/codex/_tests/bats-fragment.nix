@@ -11,9 +11,6 @@ let
   testPackage = pkgs.callPackage ../_packages/codex/wrapped-package.nix {
     codex = codexFixture;
   };
-  profiledPackage = testPackage.override {
-    commitProfiles = import ../../skills/_tests/commit-profiles-fixture.nix { inherit pkgs; };
-  };
   hooksConfig = pkgs.callPackage ../_packages/hooks-config.nix {
     agentConfigHelper = pkgs.callPackage agentPackageSources.configHelper { };
     codex = pkgs.writeShellApplication {
@@ -79,7 +76,6 @@ in
     environment = {
       CODEX_UPDATE_TEST_FIXTURE = "1";
       CODEX_WRAPPER_TEST_PACKAGE = testPackage;
-      CODEX_PROFILED_TEST_PACKAGE = profiledPackage;
       CODEX_CONFIG_RECONCILE_TEST_PACKAGE = hooksConfig.reconcile;
       CODEX_HOOK_STATE_TEST_GENERATOR = hooksConfig.generateState;
       CODEX_HOOK_STATE_TEST_PAYLOAD = hooksConfig.mergePayload;
@@ -87,7 +83,6 @@ in
     requiredEnvironment = [
       "CODEX_UPDATE_TEST_FIXTURE"
       "CODEX_WRAPPER_TEST_PACKAGE"
-      "CODEX_PROFILED_TEST_PACKAGE"
       "CODEX_CONFIG_RECONCILE_TEST_PACKAGE"
       "CODEX_HOOK_STATE_TEST_GENERATOR"
       "CODEX_HOOK_STATE_TEST_PAYLOAD"

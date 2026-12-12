@@ -1,47 +1,9 @@
-profile_cwd=$PWD
-case "${1:-}" in
---cwd)
-  [[ $# == 2 ]] || {
-    printf 'agent-skill-profile: expected --cwd DIRECTORY\n' >&2
-    exit 2
-  }
-  profile_cwd=$2
-  ;;
---codex)
-  shift
-  # Only directory options affect selection. Keep prompt text and option values opaque.
-  while (($#)); do
-    case "$1" in
-    --) break ;;
-    -C | --cd)
-      [[ $# -ge 2 ]] || {
-        printf 'agent-skill-profile: missing directory for %s\n' "$1" >&2
-        exit 2
-      }
-      profile_cwd=$2
-      shift
-      ;;
-    --cd=*) profile_cwd=${1#--cd=} ;;
-    -C?*) profile_cwd=${1#-C} ;;
-    -c | --config | -p | --profile | -m | --model | -i | --image | -s | --sandbox | -a | --ask-for-approval | --enable | --disable | --add-dir | --local-provider | --remote | --remote-auth-token-env)
-      [[ $# -ge 2 ]] || {
-        printf 'agent-skill-profile: missing value for %s\n' "$1" >&2
-        exit 2
-      }
-      shift
-      ;;
-    esac
-    shift
-  done
-  ;;
-"") ;;
-*)
-  printf 'agent-skill-profile: expected --cwd DIRECTORY or --codex ARGS...\n' >&2
+if [[ $# != 2 || $1 != --cwd || -z $2 ]]; then
+  printf 'agent-skill-profile: expected --cwd DIRECTORY\n' >&2
   exit 2
-  ;;
-esac
+fi
 
-CDPATH='' cd -P -- "$profile_cwd"
+CDPATH='' cd -P -- "$2"
 profile_candidates=("$PWD")
 # A linked worktree can live outside ghq; the first entry is the main checkout.
 if IFS= read -r -d '' profile_worktree < <(git worktree list --porcelain -z 2>/dev/null) && [[ $profile_worktree == 'worktree '* ]]; then

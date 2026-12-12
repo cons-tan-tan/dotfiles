@@ -14,11 +14,5 @@ in
     };
   });
 
-  mkWrappedPackage =
-    {
-      commitProfiles ? null,
-    }:
-    callPackage ./wrapped-package.nix {
-      inherit codex commitProfiles;
-    };
+  mkWrappedPackage = { }: callPackage ./wrapped-package.nix { inherit codex; };
 }

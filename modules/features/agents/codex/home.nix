@@ -26,10 +26,9 @@
         inherit lib pkgs;
       };
       herdrHookCommand = herdrSettings.mkSessionHookCommand herdrHookPath;
-      resumeHook = herdrSettings.mkResumeHookCommand config.xdg.dataHome "codex";
 
       commitProfiles = config.dotfiles.agentSkills.commitProfiles;
-      codex = pkgs.dotfilesPackages.codex.mkWrappedPackage { inherit commitProfiles; };
+      codex = pkgs.dotfilesPackages.codex.mkWrappedPackage { };
       agentPackageSources = import ../base/_interface/package-sources.nix;
       agentConfigHelper = pkgs.callPackage agentPackageSources.configHelper { };
 
@@ -89,20 +88,15 @@
             timeoutSec = 10;
           }
         ]
-        ++ lib.optionals (config.dotfiles.platform.environment == "wsl") (
-          lib.mapAttrsToList
-            (eventName: hook: {
-              inherit eventName;
-              handlerType = "command";
-              matcher = null;
-              command = resumeHook hook;
-              timeoutSec = 10;
-            })
-            {
-              sessionStart = "SessionStart";
-              userPromptSubmit = "UserPromptSubmit";
-            }
-        )
+        # CLI overrides disable OSC 7577. SessionStart also sees the restored cwd
+        # when the terminal launches the native binary directly.
+        ++ lib.optional (commitProfiles != null) {
+          eventName = "sessionStart";
+          handlerType = "command";
+          matcher = null;
+          command = lib.getExe commitProfiles.codexHook;
+          timeoutSec = 10;
+        }
       );
 
       hooksConfig = pkgs.callPackage ./_packages/hooks-config.nix {
@@ -148,19 +142,9 @@
       # files, so link the directory without recursive expansion.
       home.file.".codex/skills/herdr".source = pkgs.dotfilesPackages.herdr.agent.skill;
 
-      # Keep both artifacts immutable; only the enabled path changes per process.
-      home.file.".codex/skills/commit-profiles/standard/commit" = lib.mkIf (commitProfiles != null) {
-        source = commitProfiles.standard;
+      home.file.".codex/skills/commit" = lib.mkIf (commitProfiles != null) {
+        source = commitProfiles.codexSkill;
       };
-      home.file.".codex/skills/commit-profiles/fine-grained/commit" = lib.mkIf (commitProfiles != null) {
-        source = commitProfiles.fineGrained;
-      };
-      dotfiles.codex.settings.skills.config = lib.optionals (commitProfiles != null) [
-        {
-          path = "${commitProfiles.fineGrained}/SKILL.md";
-          enabled = false;
-        }
-      ];
 
       # Keep config.toml writable for Codex's runtime-owned settings. Run the
       # entire transaction through HM's dry-run boundary, after linkGeneration

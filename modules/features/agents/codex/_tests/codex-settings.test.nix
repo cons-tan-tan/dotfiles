@@ -29,6 +29,17 @@ in
     expected = [ ];
   };
 
+  testSingleCommitSkillUsesSessionPolicy = {
+    expr = lib.mapAttrs (_: file: toString file.source) (
+      lib.filterAttrs (
+        path: _: lib.hasPrefix ".codex/skills/" path && lib.hasSuffix "/commit" path
+      ) home.home.file
+    );
+    expected = {
+      ".codex/skills/commit" = toString home.dotfiles.agentSkills.commitProfiles.codexSkill;
+    };
+  };
+
   testDisabledPluginSkillRulesUseUniqueQualifiedNames = {
     expr = {
       unique = builtins.length disabledSkillNames == builtins.length (lib.unique disabledSkillNames);
