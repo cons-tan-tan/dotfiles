@@ -1,25 +1,24 @@
-{ lib }:
 let
-  overlayFor =
-    version:
-    (import ../_interface/overlays.nix).llmAgents {
-      llm-agents.packages.test-system = {
+  overlay = (import ../_interface/overlays.nix).llmAgents {
+    packages = {
+      "test-system" = {
         ccusage = "selected-ccusage";
         claude-code = "selected-claude-code";
-        codex = { inherit version; };
+        codex = "selected-codex";
         ignored = "selected-ignored";
         pi = "selected-pi";
       };
-      llm-agents.packages.other-system = throw "unexpected host system";
-      llm-agents-codex.packages.test-system.codex = "pinned-codex";
+      "other-system" = {
+        ccusage = "other-ccusage";
+        claude-code = "other-claude-code";
+        codex = "other-codex";
+        pi = "other-pi";
+      };
     };
-  resultFor =
-    version:
-    overlayFor version { } {
-      inherit lib;
-      stdenv.hostPlatform.system = "test-system";
-    };
-  result = resultFor "0.175.0";
+  };
+  result = overlay { marker = "final"; } {
+    stdenv.hostPlatform.system = "test-system";
+  };
 in
 {
   testLlmAgentsOnlyExposeBridgedPackages = {
@@ -37,16 +36,8 @@ in
     expected = {
       ccusage = "selected-ccusage";
       claude-code = "selected-claude-code";
-      codex = "pinned-codex";
+      codex = "selected-codex";
       pi = "selected-pi";
     };
-  };
-
-  testCodexReturnsToSharedPinWhenItCatchesUp = {
-    expr = builtins.all (version: (resultFor version).codex == { inherit version; }) [
-      "0.177.1"
-      "0.178.0"
-    ];
-    expected = true;
   };
 }

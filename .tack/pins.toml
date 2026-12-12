@@ -162,11 +162,6 @@ type = "fetch"
 url = "github:numtide/llm-agents.nix"
 exclude_follow = ["*"]
 
-# Reuse Numtide's binary cache until the shared pin includes GPT-6.3 support.
-[inputs.llm-agents-codex]
-url = "github:numtide/llm-agents.nix/68c23db85d450066e3709036aeebeea9f1167d37"
-exclude_follow = ["*"]
-
 # Keep the upstream cabocha/crfpp build independent of root nixpkgs updates.
 [inputs.mozuku]
 url = "github:t3tra-dev/MoZuKu"

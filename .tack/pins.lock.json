@@ -36,7 +36,6 @@
     "import-tree": "github:denful/import-tree",
     "improve-skill": "github:shadcn/improve",
     "llm-agents": "github:numtide/llm-agents.nix",
-    "llm-agents-codex": "github:numtide/llm-agents.nix/68c23db85d450066e3709036aeebeea9f1167d37",
     "mozuku": "github:t3tra-dev/MoZuKu",
     "nix-eval-jobs": "github:NixOS/nix-eval-jobs",
     "nix-index-database": "github:nix-community/nix-index-database",
@@ -386,18 +385,9 @@
     "type": "github",
     "owner": "numtide",
     "repo": "llm-agents.nix",
-    "rev": "557a17f7b72887c309f03487a8085bbf349127ba",
-    "narHash": "sha256-dE6W3rHyIkn/oT5z7aujEVHrGqbpWGHxXKN9x2GoFXk=",
-    "lastModified": 1796121528,
-    "public": true
-  },
-  "llm-agents-codex": {
-    "type": "github",
-    "owner": "numtide",
-    "repo": "llm-agents.nix",
-    "rev": "68c23db85d450066e3709036aeebeea9f1167d37",
-    "narHash": "sha256-ZjVk8SqytuFTu3Sy7lVa8SESvM7Vx2wS2LQk2D83iaA=",
-    "lastModified": 1797057347,
+    "rev": "58a16a31ac76f5b75393c8351f836236ea570650",
+    "narHash": "sha256-/B+y7dI1eHfbuZ7MEiYqpQCgeBhGR4QiaCD9+ceXsrM=",
+    "lastModified": 1797070823,
     "public": true
   },
   "mozuku": {
