@@ -15,7 +15,7 @@ let
     }
     {
       name = "llm-agents";
-      value = llmAgentsOverlay inputs.llm-agents;
+      value = llmAgentsOverlay { inherit (inputs) llm-agents llm-agents-codex; };
     }
     {
       name = "local-packages";
