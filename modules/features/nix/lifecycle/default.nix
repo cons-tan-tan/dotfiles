@@ -34,6 +34,11 @@ in
 
       programs.nh = {
         enable = true;
+        # An existing terminal can inherit __HM_SESS_VARS_SOURCED without
+        # the new flake variable, even when starting another login shell.
+        package = pkgs.callPackage ./_packages/nh {
+          inherit (config.programs.nh) osFlake homeFlake darwinFlake;
+        };
         clean = {
           # WSL owns cleanup outside Home Manager; Darwin leaves it disabled.
           enable = enableUserCleanup;

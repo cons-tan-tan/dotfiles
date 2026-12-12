@@ -37,14 +37,26 @@ sudo nix run .#nixosConfigurations.wsl.config.system.build.tarballBuilder
 wsl --install --from-file .\nixos.wsl --name NixOS
 ```
 
-必要なら初回起動後に`passwd`でパスワードを設定する。以後は通常のclone先で`nix run .#switch`を使い、`apply-nix-settings`は実行しない。Windows on Armの構成名は`wsl-aarch64`。
+必要なら初回起動後に`passwd`でパスワードを設定する。通常のclone先で`nix run .#switch`を実行する。`apply-nix-settings`は実行しない。Windows on Armの構成名は`wsl-aarch64`。
 
 ## 日常操作
 
+初回の適用後はどのディレクトリからでも`nh`で通常のclone先の構成を使える。適用前にパッケージの差分を確認したいときは`switch`に`--ask`を付ける。
+
+| 環境 | ビルドのみ | ビルドして適用 |
+| --- | --- | --- |
+| NixOS-WSL | `nh os build` | `nh os switch` |
+| Linux・Ubuntu WSL（Home Manager） | `nh home build` | `nh home switch` |
+| macOS | `nh darwin build` | `nh darwin switch` |
+
+`nh os build`は実行したディレクトリに`result`を残す。Home ManagerとmacOSでもリンクを残すには`build`に`--out-link result`を付ける。
+
+別の作業ツリーを使うときは、そのルートで`nix run .#build`か`nix run .#switch`を実行する。Ubuntu WSLでシステムの自動クリーンアップ用タイマーも更新するときは、引数を付けずに`nix run .#switch`を実行する。
+
+### 入力の更新と関連コマンド
+
 | コマンド | 内容 |
 | --- | --- |
-| `nix run .#switch` | ホスト構成をビルドして適用 |
-| `nix run .#build` | ホスト構成を適用せずビルドのみ |
 | `nix develop -c tack update` | Tack で管理する入力をまとめて更新 |
 | `nix run .#update-pins -- --list` | packageごとのupstream同期対象を表示 |
 | `nix run .#write-flake` | flake の説明やキャッシュ設定を変更した後に `flake.nix` を再生成 |

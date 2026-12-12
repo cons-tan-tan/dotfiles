@@ -4,6 +4,11 @@
   username,
 }:
 let
+  nhWithDefaults = pkgs.callPackage ../_packages/nh {
+    osFlake = ".#wsl";
+    homeFlake = ".#user@linux";
+    darwinFlake = ".#mac";
+  };
   cleanupSystemd =
     if pkgs.stdenv.hostPlatform.isLinux then
       pkgs.callPackage ../_packages/cleanup-systemd {
@@ -71,12 +76,14 @@ in
       NH_CLEAN_GROWTH_RUNNER_BIN = lib.getExe cleanGrowthRunnerContract;
       NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN = lib.getExe cleanGrowthTimeoutRunnerContract;
       NH_CLEANUP_SYSTEMD_PACKAGE = lib.optionalString pkgs.stdenv.hostPlatform.isLinux cleanupSystemd;
+      NH_DEFAULTS_BIN = lib.getExe nhWithDefaults;
       NH_RESULT_ROOT_PRUNER_BIN = lib.getExe resultRootPruner;
       NIX_STORE_GROWTH_CHECKER_BIN = lib.getExe storeGrowthChecker;
     };
     requiredEnvironment = [
       "NH_CLEAN_GROWTH_RUNNER_BIN"
       "NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN"
+      "NH_DEFAULTS_BIN"
       "NH_RESULT_ROOT_PRUNER_BIN"
       "NIX_STORE_GROWTH_CHECKER_BIN"
     ]
@@ -86,6 +93,7 @@ in
     testFiles = [
       "modules/features/nix/lifecycle/_tests/nh-clean-growth-runner.bats"
       "modules/features/nix/lifecycle/_tests/nh-cleanup-systemd.bats"
+      "modules/features/nix/lifecycle/_tests/nh-defaults.bats"
       "modules/features/nix/lifecycle/_tests/nh-result-root-pruner.bats"
       "modules/features/nix/lifecycle/_tests/nix-store-growth-checker.bats"
     ];
