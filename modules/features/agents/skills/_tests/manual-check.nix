@@ -133,7 +133,7 @@ in
       }
       ''
         python ${./check-commit-profiles.py} ${payload.localSkillsRoot}/commit \
-          ${profiles.standard} ${profiles.fineGrained} ${profiles.artifacts}
+          ${profiles.standard} ${profiles.fineGrained} ${profiles.codexSkill} ${profiles.artifacts}
         node --experimental-strip-types ${../../pi/_tests/commit-skill-loader.test.mjs} \
           ${piLoader} ${pkgs.lib.getExe profiles.selector}
         touch "$out"

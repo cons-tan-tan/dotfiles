@@ -67,40 +67,19 @@ teardown() {
   [ "$output" = fine-grained ]
 }
 
-@test "uses Codex directory options while preserving option values and prompt separators" {
-  cd "$OTHER"
-  for flag in -C --cd; do
-    run "$SELECTOR" --codex exec "$flag" "$TARGET/src" -c 'model="example"' 'prompt with spaces'
-    [ "$status" -eq 0 ]
-    [ "$output" = fine-grained ]
-  done
-  run "$SELECTOR" --codex "--cd=$TARGET" -- --cd "$OTHER"
-  [ "$status" -eq 0 ]
-  [ "$output" = fine-grained ]
-  run "$SELECTOR" --codex "-C$TARGET" -C "$OTHER"
-  [ "$status" -eq 0 ]
-  [ "$output" = standard ]
-  run "$SELECTOR" --codex -c -C -- --cd "$TARGET"
-  [ "$status" -eq 0 ]
-  [ "$output" = standard ]
-}
-
-@test "resolves relative Codex directories from the invocation directory" {
+@test "resolves relative directories from the invocation directory, ignoring CDPATH" {
   cd "$TARGET"
-  run "$SELECTOR" --codex -C ../project/src
-  [ "$status" -eq 0 ]
-  [ "$output" = fine-grained ]
   mkdir -p "$TEST_TMPDIR/elsewhere/src"
   export CDPATH="$TEST_TMPDIR/elsewhere"
-  run "$SELECTOR" --codex -C src
+  run "$SELECTOR" --cwd src
   [ "$status" -eq 0 ]
   [ "$output" = fine-grained ]
 }
 
 @test "reports missing and invalid directory arguments" {
-  run "$SELECTOR" --codex --cd
+  run "$SELECTOR" --cwd
   [ "$status" -eq 2 ]
-  [[ $output == *'missing directory for --cd'* ]]
+  [[ $output == *'expected --cwd DIRECTORY'* ]]
   run "$SELECTOR" --cwd "$TEST_TMPDIR/missing"
   [ "$status" -ne 0 ]
   [[ $output == *missing* ]]
@@ -117,4 +96,33 @@ teardown() {
   [ "$(cat "$TEST_TMPDIR/target.result")" = fine-grained ]
   [ "$(cat "$TEST_TMPDIR/other.result")" = standard ]
   cmp "$GIT_CONFIG_GLOBAL" "$TEST_TMPDIR/config.before"
+}
+
+@test "Codex SessionStart uses the reported cwd and sends only its grouping policy" {
+  require_nix_fixture CODEX_COMMIT_CONTEXT_TEST_HOOK "Codex commit context"
+  cd "$OTHER"
+  run "$CODEX_COMMIT_CONTEXT_TEST_HOOK" <<<"$(jq -cn --arg cwd "$TARGET/src" \
+    '{hook_event_name:"SessionStart", cwd:$cwd, source:"startup"}')"
+  [ "$status" -eq 0 ]
+  jq -e '.hookSpecificOutput |
+    .hookEventName == "SessionStart" and
+    (.additionalContext | contains("prefer more commits") and
+      (contains("smallest independently revertible units") or contains("git status") | not))' <<<"$output"
+
+  cd "$TARGET"
+  run "$CODEX_COMMIT_CONTEXT_TEST_HOOK" <<<"$(jq -cn --arg cwd "$OTHER" \
+    '{hook_event_name:"SessionStart", cwd:$cwd, source:"resume"}')"
+  [ "$status" -eq 0 ]
+  jq -e '.hookSpecificOutput.additionalContext |
+    contains("smallest independently revertible units") and
+    (contains("prefer more commits") or contains("git status") | not)' <<<"$output"
+}
+
+@test "Codex commit context rejects missing cwd and unrelated events without guessing a policy" {
+  require_nix_fixture CODEX_COMMIT_CONTEXT_TEST_HOOK "Codex commit context"
+  for input in '{"hook_event_name":"SessionStart"}' '{"hook_event_name":"UserPromptSubmit","cwd":"/"}'; do
+    run "$CODEX_COMMIT_CONTEXT_TEST_HOOK" <<<"$input"
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+  done
 }
