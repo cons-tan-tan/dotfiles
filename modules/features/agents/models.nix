@@ -13,7 +13,7 @@
       };
 
       codex = {
-        model = "gpt-6.2-astra";
+        model = "gpt-6.3-astra";
         reasoningEffort = "xhigh";
       };
 

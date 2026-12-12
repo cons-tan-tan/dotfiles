@@ -15,7 +15,7 @@ in
       inherit (settings) model model_reasoning_effort;
     };
     expected = {
-      model = "gpt-6.2-astra";
+      model = "gpt-6.3-astra";
       model_reasoning_effort = "xhigh";
     };
   };
