@@ -126,10 +126,15 @@ let
             linger = true;
             extraGroups = [ "docker" ];
           };
-          home-manager.users.${username}.imports = [
-            hm.wsl
-            (homeIdentity target.contexts.nixosWsl)
-          ];
+          home-manager.users.${username} = {
+            imports = [
+              hm.wsl
+              (homeIdentity target.contexts.nixosWsl)
+            ];
+            # WSL supplies the Windows hostname. Rebuild the checkout, not the
+            # deployed snapshot used by the dotfiles registry on NixOS.
+            programs.nh.osFlake = "${linuxSource}#${target.nixosWsl}";
+          };
         })
       ];
     };
@@ -144,6 +149,8 @@ let
         (if environment == "wsl" then hm.standalone-wsl else hm.linux)
         (homeIdentity context)
         ({ config, ... }: {
+          programs.nh.homeFlake = "${linuxSource}#${context.outputName}";
+          home.backupFileExtension = "hm-backup";
           nixpkgs.config.allowUnfreePredicate =
             package: lib.elem (lib.getName package) config.dotfiles.unfreePackages;
         })
@@ -198,10 +205,13 @@ in
               home = darwinHomedir;
               shell = pkgs.zsh;
             };
-            home-manager.users.${username}.imports = [
-              hm.darwin
-              (homeIdentity darwinTarget.contexts.darwin)
-            ];
+            home-manager.users.${username} = {
+              imports = [
+                hm.darwin
+                (homeIdentity darwinTarget.contexts.darwin)
+              ];
+              programs.nh.darwinFlake = "${darwinSource}#${darwinTarget.darwin}";
+            };
           })
         ];
       };
