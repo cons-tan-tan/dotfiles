@@ -1,5 +1,5 @@
 _: {
-  flake.modules.homeManager.platform-darwin = { pkgs, ... }: {
+  flake.modules.homeManager.platform-darwin = { config, pkgs, ... }: {
     key = "modules/features/platform/darwin/colima.nix#homeManager.platform-darwin";
 
     home.packages = [ pkgs.docker-client ];
@@ -7,6 +7,9 @@ _: {
     services.colima = {
       enable = true;
       profiles.default = {
+        isService = true;
+        isActive = true;
+        logFile = "${config.home.homeDirectory}/Library/Logs/colima.log";
         # Manual `colima start` writes back to the profile.
         mutableSettings = true;
         settings = {
