@@ -18,7 +18,12 @@
           pkgs.herdr-desktop
           pkgs.herdr-core
         ]
-        ++ lib.optional isWsl (pkgs.callPackage ./_packages/core.nix { src = inputs.herdr-core-src; });
+        ++ lib.optional isWsl (
+          pkgs.callPackage ./_packages/core.nix {
+            src = inputs.herdr-core-src;
+            wslPatch = inputs.herdr-core-wsl-patch;
+          }
+        );
       xdg.dataFile."herdr-agent-resume" = lib.mkIf isWsl {
         source = pkgs.callPackage ./_packages/resume-hooks.nix { src = inputs.herdr-agent-resume; };
       };

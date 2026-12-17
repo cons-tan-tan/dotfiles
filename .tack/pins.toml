@@ -132,6 +132,12 @@ url = "github:herdrdev/herdr-core?rev=1bd90b3cad7b7f6d36c9df1f4bef9d3060334391"
 type = "fetch"
 submodules = true
 
+# Using tack patch for herdrdev/herdr-core#598 would require materializing
+# the patched tree before a fresh checkout could evaluate the WSL configuration.
+[inputs.herdr-core-wsl-patch]
+url = "https://github.com/herdrdev/herdr-core/compare/659a754703124dea701df9d4a2b9b3852006723f...f80f732b794035e82ecdb2669fc733e769b3dac7.diff"
+type = "fixed"
+
 [inputs.herdr-src]
 group = "herdr"
 url = "github:herdrdev/herdr"
