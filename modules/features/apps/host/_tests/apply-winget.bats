@@ -1,25 +1,14 @@
 #!/usr/bin/env bats
-# apply-winget 本体の WSL / WinGet 検出分岐を fixture で検証する。
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/apps/host/_scripts/apply-winget.sh"
-  BASH_BIN="$(command -v bash)"
-  WORK="$(mktemp -d)"
-  WINDOWS_HOME="$WORK/mnt/d/Users/O'Brien home"
-  STUB_DIR="$WORK/stub"
-  EMPTY_PATH="$WORK/empty-path"
-  WINGET_ARGS_FILE="$WORK/winget.args"
-  WSLPATH_ARGS_FILE="$WORK/wslpath.args"
-  WINDOWS_CONFIG_PATH="D:\\Users\\O'Brien home\\.config\\dev.winget"
-
-  mkdir -p "$WINDOWS_HOME" "$STUB_DIR" "$EMPTY_PATH"
-}
-
-teardown() {
-  rm -rf "$WORK"
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/apps/host/_scripts/apply-winget.sh"
+  WINDOWS_HOME="$BATS_TEST_TMPDIR/mnt/d/Users/O'Brien home"
+  export WINGET_ARGS_FILE="$BATS_TEST_TMPDIR/winget.args"
+  export WSLPATH_ARGS_FILE="$BATS_TEST_TMPDIR/wslpath.args"
+  export WINDOWS_CONFIG_PATH="D:\\Users\\O'Brien home\\.config\\dev.winget"
 }
 
 create_windows_config() {
@@ -27,61 +16,26 @@ create_windows_config() {
   : > "$WINDOWS_HOME/.config/dev.winget"
 }
 
-create_winget_stub() {
-  cat > "$STUB_DIR/winget.exe" <<'EOS'
-#!/bin/sh
-: "${APPLY_WINGET_ARGS_FILE:?}"
-printf '%s\n' "$@" > "$APPLY_WINGET_ARGS_FILE"
-EOS
-  chmod +x "$STUB_DIR/winget.exe"
-}
-
-create_wslpath_stub() {
-  cat > "$STUB_DIR/wslpath" <<'EOS'
-#!/bin/sh
-: "${APPLY_WINGET_WSLPATH_ARGS_FILE:?}"
-printf '%s\n' "$#" "$@" > "$APPLY_WINGET_WSLPATH_ARGS_FILE"
-if [ "${APPLY_WINGET_WSLPATH_STATUS:-0}" -ne 0 ]; then
-  exit "$APPLY_WINGET_WSLPATH_STATUS"
-fi
-printf '%s\n' "${APPLY_WINGET_WSLPATH_OUTPUT:-}"
-EOS
-  chmod +x "$STUB_DIR/wslpath"
+create_winget_stubs() {
+  write_bash_stub "$BATS_TEST_TMPDIR/winget.exe" <<'STUB'
+printf '%s\n' "$@" >"$WINGET_ARGS_FILE"
+STUB
+  write_bash_stub "$BATS_TEST_TMPDIR/wslpath" <<'STUB'
+printf '%s\n' "$#" "$@" >"$WSLPATH_ARGS_FILE"
+printf '%s\n' "$WINDOWS_CONFIG_PATH"
+exit "${WSLPATH_STATUS:-0}"
+STUB
 }
 
 run_apply_winget() {
-  local wsl_mode=$1
-  local path_value=$2
-  shift 2
-
-  if [ "$wsl_mode" = "wsl" ]; then
-    run env WSL_DISTRO_NAME=Ubuntu \
-      PATH="$path_value" \
-      APPLY_WINGET_WINDOWS_HOMEDIR="$WINDOWS_HOME" \
-      APPLY_WINGET_ARGS_FILE="$WINGET_ARGS_FILE" \
-      APPLY_WINGET_WSLPATH_ARGS_FILE="$WSLPATH_ARGS_FILE" \
-      APPLY_WINGET_WSLPATH_OUTPUT="$WINDOWS_CONFIG_PATH" \
-      "$BASH_BIN" -eu -o pipefail "$SCRIPT" "$@"
-  else
-    run env -u WSL_DISTRO_NAME \
-      PATH="$path_value" \
-      APPLY_WINGET_WINDOWS_HOMEDIR="$WINDOWS_HOME" \
-      APPLY_WINGET_ARGS_FILE="$WINGET_ARGS_FILE" \
-      APPLY_WINGET_WSLPATH_ARGS_FILE="$WSLPATH_ARGS_FILE" \
-      APPLY_WINGET_WSLPATH_OUTPUT="$WINDOWS_CONFIG_PATH" \
-      "$BASH_BIN" -eu -o pipefail "$SCRIPT" "$@"
-  fi
+  run env -u WSL_DISTRO_NAME -u WSL_INTEROP \
+    PATH="$BATS_TEST_TMPDIR" \
+    APPLY_WINGET_WINDOWS_HOMEDIR="$WINDOWS_HOME" \
+    "$(command -v bash)" "$SCRIPT" "$@"
 }
 
-@test "fails outside WSL" {
-  run_apply_winget non-wsl "$EMPTY_PATH"
-
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"apply-winget: not running under WSL"* ]]
-}
-
-@test "fails under WSL when WinGet config has not been generated" {
-  run_apply_winget wsl "$EMPTY_PATH"
+@test "fails when WinGet config has not been generated" {
+  run_apply_winget
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"Run 'nix run .#switch' first"* ]]
@@ -90,18 +44,17 @@ run_apply_winget() {
 @test "fails when winget.exe is not in PATH" {
   create_windows_config
 
-  run_apply_winget wsl "$EMPTY_PATH"
+  run_apply_winget
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"apply-winget: winget.exe not found"* ]]
 }
 
-@test "execs winget.exe configure when Windows home path contains a space" {
+@test "runs winget.exe without WSL session variables and preserves spaces in the path" {
   create_windows_config
-  create_winget_stub
-  create_wslpath_stub
+  create_winget_stubs
 
-  run_apply_winget wsl "$STUB_DIR" --verbose "name with space"
+  run_apply_winget --verbose "name with space"
 
   [ "$status" -eq 0 ]
   expected=$(printf '%s\n' \
@@ -122,16 +75,9 @@ run_apply_winget() {
 
 @test "does not invoke winget.exe when wslpath conversion fails" {
   create_windows_config
-  create_winget_stub
-  create_wslpath_stub
+  create_winget_stubs
 
-  run env WSL_DISTRO_NAME=Ubuntu \
-    PATH="$STUB_DIR" \
-    APPLY_WINGET_WINDOWS_HOMEDIR="$WINDOWS_HOME" \
-    APPLY_WINGET_ARGS_FILE="$WINGET_ARGS_FILE" \
-    APPLY_WINGET_WSLPATH_ARGS_FILE="$WSLPATH_ARGS_FILE" \
-    APPLY_WINGET_WSLPATH_STATUS=23 \
-    "$BASH_BIN" -eu -o pipefail "$SCRIPT"
+  WSLPATH_STATUS=23 run_apply_winget
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"failed to convert"* ]]
@@ -140,16 +86,9 @@ run_apply_winget() {
 
 @test "does not invoke winget.exe when wslpath returns an empty path" {
   create_windows_config
-  create_winget_stub
-  create_wslpath_stub
+  create_winget_stubs
 
-  run env WSL_DISTRO_NAME=Ubuntu \
-    PATH="$STUB_DIR" \
-    APPLY_WINGET_WINDOWS_HOMEDIR="$WINDOWS_HOME" \
-    APPLY_WINGET_ARGS_FILE="$WINGET_ARGS_FILE" \
-    APPLY_WINGET_WSLPATH_ARGS_FILE="$WSLPATH_ARGS_FILE" \
-    APPLY_WINGET_WSLPATH_OUTPUT= \
-    "$BASH_BIN" -eu -o pipefail "$SCRIPT"
+  WINDOWS_CONFIG_PATH= run_apply_winget
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"returned an empty Windows path"* ]]
@@ -157,9 +96,7 @@ run_apply_winget() {
 }
 
 @test "Nix public app pins the Windows home and owner script" {
-  if [[ -z ${APPLY_WINGET_PUBLIC_BIN:-} ]]; then
-    skip "APPLY_WINGET_PUBLIC_BIN is only available in Linux Nix checks"
-  fi
+  require_nix_fixture APPLY_WINGET_PUBLIC_BIN "Linux apply-winget app"
 
   local public_script
   public_script="$(readlink -f "$APPLY_WINGET_PUBLIC_BIN")"
