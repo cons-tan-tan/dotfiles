@@ -30,10 +30,9 @@ herdr-core.overrideAttrs (prev: {
     "--test"
     "foreground"
   ];
-  preCheck = ''
-    export HC_TEST_TMPDIR="$TMPDIR"
-  '';
   env = prev.env // {
+    # CI's TMPDIR makes the fake holder's Unix socket path exceed SUN_LEN.
+    HC_TEST_TMPDIR = "/tmp";
     CARGO_PROFILE_RELEASE_LTO = "thin";
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
   };
