@@ -175,7 +175,7 @@ fn command_output_with_timeout(
 fn spawn_limited_reader(reader: impl Read + Send + 'static) -> mpsc::Receiver<io::Result<Vec<u8>>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let _ = sender.send(read_limited(reader));
+        let _ = sender.send(read_limited(reader, MAX_NODE_INSPECTION_OUTPUT_BYTES));
     });
     receiver
 }
@@ -192,11 +192,9 @@ fn receive_limited_output(
         .map_err(|error| format!("cannot read {description} {stream}: {error}"))
 }
 
-fn read_limited(reader: impl Read) -> io::Result<Vec<u8>> {
+fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader
-        .take(MAX_NODE_INSPECTION_OUTPUT_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -568,7 +566,7 @@ fn requested_yaml(root: &Path, raw_uri: &str) -> Option<(PathBuf, Vec<u8>)> {
     if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
         return None;
     }
-    let bytes = fs::read(&path).ok()?;
+    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_READ_FILE_BYTES).ok()?;
     Some((path, bytes))
 }
 
@@ -719,6 +717,12 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limited_reads_keep_one_overflow_byte() {
+        assert_eq!(read_limited(&b"abc"[..], 3).unwrap(), b"abc");
+        assert_eq!(read_limited(&b"abcdef"[..], 3).unwrap(), b"abcd");
+    }
 
     #[test]
     fn repeated_reads_must_describe_the_same_yaml_contents() {
