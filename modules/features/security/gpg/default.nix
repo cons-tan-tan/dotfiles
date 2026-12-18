@@ -3,72 +3,71 @@ let
   inherit (import ./_data/gpg.nix) cacheTtl sshKeygrips;
 in
 {
-  flake.modules.homeManager.security-gpg = {
-    key = "modules/features/security/gpg/default.nix#homeManager.security-gpg";
-    imports = [
-      ({ pkgs, ... }: {
-        programs.gpg = {
-          enable = true;
-          package = pkgs.gnupg;
-        };
-        services.gpg-agent = {
-          enable = true;
-          enableSshSupport = true;
-          defaultCacheTtl = cacheTtl;
-          maxCacheTtl = cacheTtl;
-          sshKeys = sshKeygrips;
-        };
-      })
+  flake.modules.homeManager.security-gpg =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      windowsDir = "AppData/Roaming/gnupg";
+      agent = pkgs.writeText "windows-gpg-agent.conf" ''
+        default-cache-ttl ${toString cacheTtl}
+        max-cache-ttl ${toString cacheTtl}
+        enable-ssh-support
+        pinentry-program C:/Program Files/Gpg4win/bin/pinentry.exe
+      '';
+      gpgConfig = pkgs.writeText "windows-gpg.conf" ''
+        use-agent
+      '';
+      sshcontrol = pkgs.writeText "windows-sshcontrol" (lib.concatStringsSep "\n" sshKeygrips);
+    in
+    {
+      key = "modules/features/security/gpg/default.nix#homeManager.security-gpg";
+      programs.gpg = {
+        enable = true;
+        package = pkgs.gnupg;
+      };
+      services.gpg-agent = {
+        enable = true;
+        enableSshSupport = true;
+        defaultCacheTtl = cacheTtl;
+        maxCacheTtl = cacheTtl;
+        sshKeys = sshKeygrips;
+      };
 
-      ({ config, lib, ... }: {
-        config = lib.mkIf config.dotfiles.platform.windows.enable (
-          let
-            pkgs = config._module.args.pkgs;
-            agent = pkgs.writeText "windows-gpg-agent.conf" ''
-              default-cache-ttl ${toString cacheTtl}
-              max-cache-ttl ${toString cacheTtl}
-              enable-ssh-support
-              pinentry-program C:/Program Files/Gpg4win/bin/pinentry.exe
-            '';
-            gpgConfig = pkgs.writeText "windows-gpg.conf" ''
-              use-agent
-            '';
-            sshcontrol = pkgs.writeText "windows-sshcontrol" (lib.concatStringsSep "\n" sshKeygrips);
-          in
-          {
-            dotfiles.windows.deployments.gpg = {
-              directories = [ "AppData/Roaming/gnupg" ];
-              files = [
-                {
-                  source = toString agent;
-                  destination = "AppData/Roaming/gnupg/gpg-agent.conf";
-                }
-                {
-                  source = toString gpgConfig;
-                  destination = "AppData/Roaming/gnupg/gpg.conf";
-                }
-                {
-                  source = toString sshcontrol;
-                  destination = "AppData/Roaming/gnupg/sshcontrol";
-                }
-              ];
-            };
-          }
-        );
-      })
-
-    ];
-    dotfiles.cliTools = [
-      {
-        id = "gpg4win";
-        winget = {
-          packageId = "GnuPG.Gpg4win";
-          elevated = true;
-          description = "Gpg4win";
+      dotfiles.windows.deployments = lib.mkIf config.dotfiles.platform.windows.enable {
+        gpg = {
+          directories = [ windowsDir ];
+          files = [
+            {
+              source = toString agent;
+              destination = "${windowsDir}/gpg-agent.conf";
+            }
+            {
+              source = toString gpgConfig;
+              destination = "${windowsDir}/gpg.conf";
+            }
+            {
+              source = toString sshcontrol;
+              destination = "${windowsDir}/sshcontrol";
+            }
+          ];
         };
-      }
-    ];
-  };
+      };
+
+      dotfiles.cliTools = [
+        {
+          id = "gpg4win";
+          winget = {
+            packageId = "GnuPG.Gpg4win";
+            elevated = true;
+            description = "Gpg4win";
+          };
+        }
+      ];
+    };
 
   flake.modules.homeManager.security-gpg-linux = {
     key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-linux";
