@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -6,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::hook_state::HooksListResponse;
-use crate::process::{ManagedProcess, OutputEvent, ReceiveError, ShutdownReport};
+use crate::process::{ManagedProcess, OutputEvent, ShutdownReport};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -77,32 +78,22 @@ fn read_response<T: DeserializeOwned>(
 ) -> Result<T> {
     let deadline = Instant::now() + timeout;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(AppError::new(format!(
-                "agent-config-helper: timed out waiting for codex app-server response {request_id}"
-            )));
-        }
-
-        let event = match process.receive(remaining) {
-            Ok(event) => event,
-            Err(ReceiveError::Timeout) => {
+        let frame = match process.receive_until(deadline) {
+            Ok(OutputEvent::Frame(frame)) => frame,
+            Err(RecvTimeoutError::Timeout) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: timed out waiting for codex app-server response {request_id}"
                 )));
             }
-            Err(ReceiveError::Disconnected) => return eof_error(process, request_id),
-        };
-
-        let frame = match event {
-            OutputEvent::Frame(frame) => frame,
-            OutputEvent::FrameTooLarge => {
+            Err(RecvTimeoutError::Disconnected) | Ok(OutputEvent::Eof) => {
+                return eof_error(process, request_id);
+            }
+            Ok(OutputEvent::FrameTooLarge) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: codex app-server response exceeded the frame limit while waiting for {request_id}"
                 )));
             }
-            OutputEvent::Eof => return eof_error(process, request_id),
-            OutputEvent::ReadError(error) => {
+            Ok(OutputEvent::ReadError(error)) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: cannot read codex app-server response: {error}"
                 )));

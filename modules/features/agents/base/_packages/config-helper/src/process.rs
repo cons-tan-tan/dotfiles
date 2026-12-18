@@ -25,12 +25,6 @@ pub(crate) enum OutputEvent {
     ReadError(String),
 }
 
-#[derive(Debug)]
-pub(crate) enum ReceiveError {
-    Timeout,
-    Disconnected,
-}
-
 pub(crate) struct ShutdownReport {
     pub status: ExitStatus,
     pub terminated_by_client: bool,
@@ -110,18 +104,19 @@ impl ManagedProcess {
         })
     }
 
-    pub(crate) fn receive(
+    pub(crate) fn receive_until(
         &self,
-        timeout: Duration,
-    ) -> std::result::Result<OutputEvent, ReceiveError> {
-        let Some(events) = self.stdout_events.as_ref() else {
-            return Err(ReceiveError::Disconnected);
-        };
-        match events.recv_timeout(timeout) {
-            Ok(event) => Ok(event),
-            Err(RecvTimeoutError::Timeout) => Err(ReceiveError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(ReceiveError::Disconnected),
+        deadline: Instant,
+    ) -> std::result::Result<OutputEvent, RecvTimeoutError> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        // A queued frame must not extend the deadline for the whole response.
+        if remaining.is_zero() {
+            return Err(RecvTimeoutError::Timeout);
         }
+        self.stdout_events
+            .as_ref()
+            .ok_or(RecvTimeoutError::Disconnected)?
+            .recv_timeout(remaining)
     }
 
     pub(crate) fn try_status(&mut self) -> Result<Option<ExitStatus>> {
