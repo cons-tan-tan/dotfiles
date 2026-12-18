@@ -216,6 +216,18 @@ run_license_generator() {
   [[ "$output" == *"has no LICENSE, COPYING, or NOTICE"* ]]
 }
 
+@test "license generator rejects a bundle input linked outside the source tree" {
+  make_license_fixture
+  local input="$LICENSE_SOURCE/node_modules/example/index.js"
+  mv "$input" "$BATS_TEST_TMPDIR/outside.js"
+  ln -s "$BATS_TEST_TMPDIR/outside.js" "$input"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bundle input resolves outside source tree: ../node_modules/example/index.js"* ]]
+}
+
 @test "license generator rejects a bundle reproduction mismatch" {
   make_license_fixture
   printf '%s\n' '// changed' >>"$LICENSE_REBUILT_BUNDLE"
