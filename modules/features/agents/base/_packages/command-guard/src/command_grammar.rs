@@ -88,6 +88,18 @@ pub(crate) fn classify_with_boundary(
     Ok((canonical, boundary))
 }
 
+pub(crate) fn long_option(value: &str) -> Option<(&str, Option<&str>)> {
+    value.starts_with("--").then(|| {
+        value
+            .split_once('=')
+            .map_or((value, None), |(option, arg)| (option, Some(arg)))
+    })
+}
+
+pub(crate) fn is_terminal_option(grammar: &CommandGrammar, option: &str) -> bool {
+    grammar.terminal_options.iter().any(|known| known == option)
+}
+
 fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<TerminalScan> {
     let mut index = 0;
     let mut ambiguity = None;
@@ -103,24 +115,25 @@ fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<Term
         if value == "--" {
             break;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, false), |(name, _)| (name, true));
-            let option = format!("--{name}");
-            if grammar.terminal_options.contains(&option) {
+        if let Some((option, attached)) = long_option(value) {
+            if is_terminal_option(grammar, option) {
                 return Ok(ambiguity.map_or(TerminalScan::Safe, TerminalScan::Ambiguous));
             }
-            if let Some(arity) = grammar.options.get(&option).copied() {
-                let Some(next) =
-                    consume_terminal_option_values(words, index, arity, attached, &option)?
+            if let Some(arity) = grammar.options.get(option).copied() {
+                let Some(next) = consume_terminal_option_values(
+                    words,
+                    index,
+                    arity,
+                    attached.is_some(),
+                    option,
+                )?
                 else {
                     return Ok(TerminalScan::Absent);
                 };
                 index = next;
                 continue;
             }
-            if is_option_selector(grammar, &option) && !attached {
+            if is_option_selector(grammar, option) && attached.is_none() {
                 index += 1;
                 continue;
             }
@@ -135,7 +148,7 @@ fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<Term
             let mut consumed_to = index + 1;
             while let Some((_offset, name)) = chars.next() {
                 let option = format!("-{name}");
-                if grammar.terminal_options.contains(&option) {
+                if is_terminal_option(grammar, &option) {
                     return Ok(ambiguity.map_or(TerminalScan::Safe, TerminalScan::Ambiguous));
                 }
                 if let Some(arity) = grammar.options.get(&option).copied() {
@@ -200,24 +213,20 @@ fn scan_stage(
             index += 1;
             continue;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, false), |(name, _)| (name, true));
-            let option = format!("--{name}");
+        if let Some((option, attached)) = long_option(value) {
             if stage.selector == SelectorKind::Option
-                && let Some(token) = stage.aliases.get(&option)
+                && let Some(token) = stage.aliases.get(option)
             {
                 record_option_selector(&mut option_selector, token, index)?;
                 index += 1;
                 continue;
             }
-            if grammar.terminal_options.contains(&option) {
+            if is_terminal_option(grammar, option) {
                 index += 1;
                 continue;
             }
-            if let Some(arity) = grammar.options.get(&option).copied() {
-                index = consume_option_values(words, index, arity, attached, &option)?;
+            if let Some(arity) = grammar.options.get(option).copied() {
+                index = consume_option_values(words, index, arity, attached.is_some(), option)?;
                 continue;
             }
             match stage.unknown_option {
@@ -257,7 +266,7 @@ fn scan_stage(
                     record_option_selector(&mut option_selector, token, index)?;
                     continue;
                 }
-                if grammar.terminal_options.contains(&option) {
+                if is_terminal_option(grammar, &option) {
                     continue;
                 }
                 if let Some(arity) = grammar.options.get(&option).copied() {
@@ -352,15 +361,12 @@ pub(crate) fn skip_known_option(
         .get(option_index)
         .and_then(Word::static_value)
         .ok_or_else(|| GuardError::Policy("a command option is dynamic".to_owned()))?;
-    if let Some(long) = value.strip_prefix("--") {
-        let (name, attached) = long
-            .split_once('=')
-            .map_or((long, false), |(name, _)| (name, true));
-        let option = format!("--{name}");
-        let Some(arity) = grammar.options.get(&option).copied() else {
+    if let Some((option, attached)) = long_option(value) {
+        let Some(arity) = grammar.options.get(option).copied() else {
             return Ok(None);
         };
-        return consume_option_values(words, option_index, arity, attached, &option).map(Some);
+        return consume_option_values(words, option_index, arity, attached.is_some(), option)
+            .map(Some);
     }
     if !value.starts_with('-') || value == "-" {
         return Ok(None);
@@ -399,11 +405,7 @@ fn nix_command_boundary(
         if matches!(value, "-c" | "--command") {
             return Ok(Some(index));
         }
-        if grammar
-            .terminal_options
-            .iter()
-            .any(|option| option == value)
-        {
+        if is_terminal_option(grammar, value) {
             return Ok(None);
         }
         if let Some(next) = skip_known_option(words, index, grammar)? {

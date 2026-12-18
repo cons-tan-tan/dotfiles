@@ -1430,27 +1430,23 @@ fn unwrap_fd(words: &[Word], grammar: &CommandGrammar) -> Result<Vec<SimpleComma
         if value == "--" {
             break;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, None), |(name, value)| (name, Some(value)));
-            let option = format!("--{name}");
-            if let Some(mode) = fd_execution_option(&option) {
+        if let Some((option, attached)) = command_grammar::long_option(value) {
+            if let Some(mode) = fd_execution_option(option) {
                 let (command, next_index) = fd_command(words, index + 1, attached, mode)?;
                 commands.push(command);
                 index = next_index;
                 continue;
             }
-            if grammar.terminal_options.contains(&option) {
+            if command_grammar::is_terminal_option(grammar, option) {
                 return Ok(Vec::new());
             }
             let arity = grammar
                 .options
-                .get(&option)
+                .get(option)
                 .copied()
                 .ok_or_else(|| GuardError::Policy(format!("unsupported fd option {option}")))?;
             let remaining = arity.saturating_sub(usize::from(attached.is_some()));
-            require_fd_option_values(words, index, remaining, &option)?;
+            require_fd_option_values(words, index, remaining, option)?;
             index += 1 + remaining;
             continue;
         }
@@ -1468,7 +1464,7 @@ fn unwrap_fd(words: &[Word], grammar: &CommandGrammar) -> Result<Vec<SimpleComma
                     consumed_words = 0;
                     break;
                 }
-                if grammar.terminal_options.contains(&option) {
+                if command_grammar::is_terminal_option(grammar, &option) {
                     return Ok(Vec::new());
                 }
                 let arity =
