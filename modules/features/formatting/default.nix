@@ -5,20 +5,6 @@
 }:
 let
   ciCheck = import ../ci/_interface/check.nix { inherit lib; };
-  appsFor =
-    { pkgs, self', ... }:
-    import ./_interface/app-set.nix {
-      formatter = self'.formatter;
-      inherit pkgs;
-    };
-  checkProducer =
-    { config, ... }:
-    ciCheck.mkBuildProducer {
-      owner = "formatting checks";
-      entries.treefmt = ciCheck.buildEntry (ciCheck.targets.linux "repo-quality") (
-        config.treefmt.build.check config.treefmt.projectRoot
-      );
-    };
 in
 {
   imports = [
@@ -34,8 +20,16 @@ in
       ...
     }:
     let
-      appSet = appsFor { inherit pkgs self'; };
-      producer = checkProducer { inherit config; };
+      appSet = import ./_interface/app-set.nix {
+        inherit pkgs;
+        inherit (self') formatter;
+      };
+      producer = ciCheck.mkBuildProducer {
+        owner = "formatting checks";
+        entries.treefmt = ciCheck.buildEntry (ciCheck.targets.linux "repo-quality") (
+          config.treefmt.build.check config.treefmt.projectRoot
+        );
+      };
     in
     {
       treefmt = {
