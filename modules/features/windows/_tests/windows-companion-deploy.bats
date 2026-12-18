@@ -7,20 +7,15 @@ setup() {
   require_nix_fixture WINDOWS_COMPANION_DEPLOY_TEST_BIN "Windows companion deployment package"
 
   # On macOS the default temporary directory can be under the /var symlink.
-  local test_root
-  test_root=$(realpath -- "$BATS_TEST_TMPDIR")
-  WORK="$test_root/work"
-  WINDOWS_COMPANION_DEPLOY_TEST_ROOT="$test_root/windows-companion-test/Users"
-  ROOT="$WINDOWS_COMPANION_DEPLOY_TEST_ROOT/test-user"
+  WORK=$(realpath -- "$BATS_TEST_TMPDIR")
+  export WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX="$WORK/Users"
+  export WINDOWS_COMPANION_DEPLOY_MV_STATE="$WORK/mv-state"
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_STATE="$WORK/rsync-state"
+  ROOT="$WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX/test-user"
   SOURCE="$WORK/source"
   MANIFEST="$WORK/manifest.json"
-  MV_STATE="$WORK/mv-state"
-  RSYNC_STATE="$WORK/rsync-state"
 
   mkdir -p "$ROOT" "$SOURCE"
-  export WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX="$WINDOWS_COMPANION_DEPLOY_TEST_ROOT"
-  export WINDOWS_COMPANION_DEPLOY_MV_STATE="$MV_STATE"
-  export WINDOWS_COMPANION_DEPLOY_RSYNC_STATE="$RSYNC_STATE"
   unset WINDOWS_COMPANION_DEPLOY_MV_FAIL_AT
   unset WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_BEFORE_AT
   unset WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_AFTER_AT
@@ -248,8 +243,8 @@ assert_tree_restored() {
 
 @test "rejects a Windows home reached through a symlinked parent" {
   local actual_prefix="$WORK/actual/Users"
-  local linked_prefix="$WINDOWS_COMPANION_DEPLOY_TEST_ROOT"
-  mkdir -p "$actual_prefix/test-user" "$(dirname "$linked_prefix")"
+  local linked_prefix="$WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX"
+  mkdir -p "$actual_prefix/test-user"
   rm -rf "$linked_prefix"
   ln -s "$actual_prefix" "$linked_prefix"
   ROOT="$linked_prefix/test-user"
