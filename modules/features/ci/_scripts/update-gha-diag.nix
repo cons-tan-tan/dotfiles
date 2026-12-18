@@ -1,5 +1,6 @@
 {
   coreutils,
+  diffutils,
   gitMinimal,
   gnugrep,
   gnutar,
@@ -15,6 +16,7 @@ writeShellApplication {
   name = "update-gha-diag";
   runtimeInputs = [
     coreutils
+    diffutils
     gitMinimal
     gnugrep
     gnutar
