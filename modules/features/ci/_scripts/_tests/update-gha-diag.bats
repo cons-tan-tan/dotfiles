@@ -130,9 +130,7 @@ JS
 JSON
 }
 
-@test "license generator records exact metafile packages and notices" {
-  make_license_fixture
-
+run_license_generator() {
   run node "$LICENSE_GENERATOR" \
     "$LICENSE_SOURCE" \
     "$LICENSE_BUNDLE" \
@@ -140,16 +138,26 @@ JSON
     "$LICENSE_METAFILE" \
     "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
     "$BATS_TEST_TMPDIR/inventory.json"
+}
+
+@test "license generator records exact metafile packages and notices" {
+  make_license_fixture
+
+  run_license_generator
 
   [ "$status" -eq 0 ]
   grep -Fq 'Package: example@1.2.3' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
   grep -Fq 'Package: nested@4.5.6' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
   grep -Fq 'NOTICES AND INFORMATION' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
-  [ "$(jq -r '.packages | length' "$BATS_TEST_TMPDIR/inventory.json")" -eq 2 ]
-  [ "$(jq -r '.upstreamRevision' "$BATS_TEST_TMPDIR/inventory.json")" = "$LICENSE_REVISION" ]
-  [ "$(jq -r '.schemaVersion' "$BATS_TEST_TMPDIR/inventory.json")" = 'gha-diag-node-licenses-v2' ]
-  [ "$(jq -r '.reproduction.byteForByte' "$BATS_TEST_TMPDIR/inventory.json")" = true ]
-  [ "$(jq -r '.packages[] | select(.name == "example") | .bytesInOutput' "$BATS_TEST_TMPDIR/inventory.json")" -eq 10 ]
+  jq -e --arg revision "$LICENSE_REVISION" '
+    .schemaVersion == "gha-diag-node-licenses-v2"
+    and .upstreamRevision == $revision
+    and .reproduction.byteForByte == true
+    and [.packages[] | [.name, .version, .lockPath, .inputCount, .bytesInOutput]] == [
+      ["example", "1.2.3", "node_modules/example", 1, 10],
+      ["nested", "4.5.6", "languageserver/node_modules/outer/node_modules/nested", 1, 20]
+    ]
+  ' "$BATS_TEST_TMPDIR/inventory.json"
 }
 
 @test "license generator rejects a license outside the reviewed set" {
@@ -160,13 +168,7 @@ JSON
   mv "$BATS_TEST_TMPDIR/package.json" \
     "$LICENSE_SOURCE/node_modules/example/package.json"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"unreviewed license"* ]]
@@ -177,13 +179,7 @@ JSON
   rm "$LICENSE_SOURCE/node_modules/example/LICENSE"
   rm "$LICENSE_SOURCE/node_modules/example/thirdpartynotices.txt"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"has no LICENSE, COPYING, or NOTICE"* ]]
@@ -193,13 +189,7 @@ JSON
   make_license_fixture
   printf '%s\n' '// changed' >>"$LICENSE_REBUILT_BUNDLE"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"does not byte-for-byte match"* ]]
