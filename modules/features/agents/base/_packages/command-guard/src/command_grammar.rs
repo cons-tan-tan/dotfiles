@@ -36,8 +36,17 @@ pub fn classify(
     words: &[Word],
     grammars: &BTreeMap<String, CommandGrammar>,
 ) -> Result<Classification> {
-    let Some(grammar) = grammars.get(executable) else {
-        return Ok(Classification::NotApplicable);
+    Ok(classify_with_boundary(executable, words, grammars.get(executable))?.0)
+}
+
+/// The boundary is the index of the launcher's -c or --command in the original words.
+pub(crate) fn classify_with_boundary(
+    executable: &str,
+    words: &[Word],
+    grammar: Option<&CommandGrammar>,
+) -> Result<(Classification, Option<usize>)> {
+    let Some(grammar) = grammar else {
+        return Ok((Classification::NotApplicable, None));
     };
 
     let mut path = Vec::new();
@@ -57,54 +66,35 @@ pub fn classify(
             StageMatch::Stop => break,
         }
     }
-    let terminal_words = terminal_scan_words(executable, words, grammar, &path, &selector_indices)?;
-    let terminal = scan_terminal_option(terminal_words, grammar)?;
+    let boundary = match (
+        executable,
+        path.first().map(String::as_str),
+        selector_indices.first(),
+    ) {
+        ("nix", Some("develop" | "shell"), Some(index)) => {
+            nix_command_boundary(words, index + 1, grammar)?
+        }
+        _ => None,
+    };
+    let outer = &words[1..boundary.unwrap_or(words.len())];
+    let terminal = scan_terminal_option(outer, grammar)?;
     if matches!(terminal, TerminalScan::Safe) {
-        return Ok(Classification::Terminal);
+        return Ok((Classification::Terminal, None));
     }
-
     if path.is_empty() {
-        return Ok(Classification::NotApplicable);
+        return Ok((Classification::NotApplicable, None));
     }
     if let TerminalScan::Ambiguous(reason) = terminal {
         return Err(GuardError::Policy(reason));
     }
-    Ok(Classification::Canonical {
+    let canonical = Classification::Canonical {
         words: std::iter::once(executable.to_owned())
             .chain(path)
             .map(Some)
             .collect(),
         selector_indices,
-    })
-}
-
-fn terminal_scan_words<'a>(
-    executable: &str,
-    words: &'a [Word],
-    grammar: &CommandGrammar,
-    path: &[String],
-    selector_indices: &[usize],
-) -> Result<&'a [Word]> {
-    if executable != "nix"
-        || !path
-            .first()
-            .is_some_and(|subcommand| matches!(subcommand.as_str(), "develop" | "shell"))
-    {
-        return Ok(&words[1..]);
-    }
-    let Some(argument_start) = selector_indices.first().map(|index| index + 1) else {
-        return Ok(&words[1..]);
     };
-    let Some(boundary) = find_option_boundary(
-        &words[argument_start..],
-        grammar,
-        &["-c", "--command"],
-        "nix shell argument before --command",
-    )?
-    else {
-        return Ok(&words[1..]);
-    };
-    Ok(&words[1..argument_start + boundary])
+    Ok((canonical, boundary))
 }
 
 fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<TerminalScan> {
@@ -410,18 +400,17 @@ pub(crate) fn skip_known_option(
     Ok(Some(option_index + 1))
 }
 
-pub(crate) fn find_option_boundary(
+fn nix_command_boundary(
     words: &[Word],
+    mut index: usize,
     grammar: &CommandGrammar,
-    boundaries: &[&str],
-    context: &str,
 ) -> Result<Option<usize>> {
-    let mut index = 0;
+    let context = "nix shell argument before --command";
     while let Some(word) = words.get(index) {
         let value = word
             .static_value()
             .ok_or_else(|| GuardError::Policy(format!("{context} follows a dynamic argument")))?;
-        if boundaries.contains(&value) {
+        if matches!(value, "-c" | "--command") {
             return Ok(Some(index));
         }
         if grammar

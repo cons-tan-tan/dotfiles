@@ -322,8 +322,9 @@ fn assess_simple(
         immediate: &nested_functions,
         deferred: scopes.deferred,
     };
-    let classification =
-        command_grammar::classify(basename, &command.words, &validated.policy.command_grammars)?;
+    let grammar = validated.policy.command_grammars.get(basename);
+    let (classification, command_boundary) =
+        command_grammar::classify_with_boundary(basename, &command.words, grammar)?;
 
     // nix-shell is also a launcher, so its outer policy must be assessed before
     // returning to inspect a --run/--command payload. Function resolution must
@@ -331,14 +332,7 @@ fn assess_simple(
     if basename == "nix-shell" && !matches!(&classification, Classification::Terminal) {
         let normalized = normalized_words(command)?;
         add_exact_findings(&normalized, validated, findings);
-        add_semantic_findings(
-            command,
-            &normalized,
-            None,
-            validated.policy.command_grammars.get(basename),
-            validated,
-            findings,
-        )?;
+        add_semantic_findings(command, &normalized, None, grammar, validated, findings)?;
     }
 
     match basename {
@@ -435,15 +429,11 @@ fn assess_simple(
             if matches!(&classification, Classification::Terminal) {
                 return Ok(());
             }
-            let grammar = validated
-                .policy
-                .command_grammars
-                .get(basename)
-                .ok_or_else(|| {
-                    GuardError::Policy(
-                        "nix-shell launcher decoding requires its command grammar".to_owned(),
-                    )
-                })?;
+            let grammar = grammar.ok_or_else(|| {
+                GuardError::Policy(
+                    "nix-shell launcher decoding requires its command grammar".to_owned(),
+                )
+            })?;
             if let Some(source) = nix_shell_source(&command.words[1..], grammar)? {
                 findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
             }
@@ -533,11 +523,9 @@ fn assess_simple(
             ));
         }
         "nix" => {
-            if let Some(resolved) = unwrap_nix(
-                &command.words,
-                &classification,
-                validated.policy.command_grammars.get("nix"),
-            )? {
+            if let Some(resolved) =
+                unwrap_nix(&command.words, &classification, command_boundary, grammar)?
+            {
                 assess_simple(
                     &resolved,
                     cwd,
@@ -592,15 +580,9 @@ fn assess_simple(
             return Ok(());
         }
         "fd" => {
-            let grammar = validated
-                .policy
-                .command_grammars
-                .get(basename)
-                .ok_or_else(|| {
-                    GuardError::Policy(
-                        "fd execution decoding requires its command grammar".to_owned(),
-                    )
-                })?;
+            let grammar = grammar.ok_or_else(|| {
+                GuardError::Policy("fd execution decoding requires its command grammar".to_owned())
+            })?;
             for inner in unwrap_fd(&command.words[1..], grammar)? {
                 assess_simple(
                     &inner,
@@ -644,47 +626,18 @@ fn assess_simple(
     }
 
     let normalized = normalized_words(command)?;
-    let grammar = validated.policy.command_grammars.get(basename);
     match &classification {
         Classification::Terminal => {}
         Classification::Canonical {
             words: canonical,
             selector_indices,
         } => {
-            let selector_indices = selector_indices.iter().copied().collect::<BTreeSet<_>>();
-            let semantic_end = if basename == "nix"
-                && canonical
-                    .get(1)
-                    .and_then(|word| word.as_deref())
-                    .is_some_and(|subcommand| matches!(subcommand, "develop" | "shell"))
-            {
-                let grammar = grammar.ok_or_else(|| {
-                    GuardError::Policy(
-                        "nix command boundary decoding requires its command grammar".to_owned(),
-                    )
-                })?;
-                let argument_start = selector_indices
-                    .iter()
-                    .next()
-                    .copied()
-                    .map_or(command.words.len(), |index| index + 1);
-                command_grammar::find_option_boundary(
-                    &command.words[argument_start..],
-                    grammar,
-                    &["-c", "--command"],
-                    "nix shell argument before --command",
-                )?
-                .map_or(command.words.len(), |index| argument_start + index)
-            } else {
-                command.words.len()
-            };
-            let semantic_arguments = command
-                .words
+            let end = command_boundary.unwrap_or(command.words.len());
+            let semantic_arguments = command.words[..end]
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| {
-                    *index > 0 && *index < semantic_end && !selector_indices.contains(index)
-                })
+                .skip(1)
+                .filter(|(index, _)| !selector_indices.contains(index))
                 .map(|(_, word)| word.clone())
                 .collect::<Vec<_>>();
             add_exact_findings(&normalized, validated, findings);
@@ -786,14 +739,15 @@ fn normalize_pipeline_command(
             SudoInvocation::Command(inner) => (Some(inner), ExecutionContext::External),
             SudoInvocation::ShellSource(_) => return Ok(Some(command.clone())),
         },
-        "nix" => (
-            unwrap_nix(
-                &command.words,
-                &command_grammar::classify("nix", &command.words, grammars)?,
-                grammars.get("nix"),
-            )?,
-            ExecutionContext::External,
-        ),
+        "nix" => {
+            let grammar = grammars.get("nix");
+            let (classification, boundary) =
+                command_grammar::classify_with_boundary("nix", &command.words, grammar)?;
+            (
+                unwrap_nix(&command.words, &classification, boundary, grammar)?,
+                ExecutionContext::External,
+            )
+        }
         _ => return Ok(Some(command.clone())),
     };
     let Some(inner) = inner else {
@@ -2055,8 +2009,12 @@ fn find_exec_commands(words: &[Word]) -> Result<Vec<SimpleCommand>> {
 fn unwrap_nix(
     words: &[Word],
     classification: &Classification,
+    command_boundary: Option<usize>,
     grammar: Option<&CommandGrammar>,
 ) -> Result<Option<SimpleCommand>> {
+    if let Some(index) = command_boundary {
+        return Ok(synthetic_from(&words[index + 1..]));
+    }
     let Classification::Canonical {
         words: canonical,
         selector_indices,
@@ -2064,31 +2022,16 @@ fn unwrap_nix(
     else {
         return Ok(None);
     };
-    let Some(subcommand) = canonical.get(1).and_then(|word| word.as_deref()) else {
+    if canonical.get(1).and_then(Option::as_deref) != Some("run") {
         return Ok(None);
-    };
+    }
     let Some(subcommand_index) = selector_indices.first().copied() else {
         return Ok(None);
     };
     let grammar = grammar.ok_or_else(|| {
         GuardError::Policy("nix launcher decoding requires its command grammar".to_owned())
     })?;
-    let arguments = &words[subcommand_index + 1..];
-    match subcommand {
-        "shell" | "develop" => unwrap_nix_command(arguments, grammar),
-        "run" => unwrap_nix_run(arguments, grammar),
-        _ => Ok(None),
-    }
-}
-
-fn unwrap_nix_command(words: &[Word], grammar: &CommandGrammar) -> Result<Option<SimpleCommand>> {
-    Ok(command_grammar::find_option_boundary(
-        words,
-        grammar,
-        &["-c", "--command"],
-        "nix shell argument before --command",
-    )?
-    .and_then(|index| synthetic_from(&words[index + 1..])))
+    unwrap_nix_run(&words[subcommand_index + 1..], grammar)
 }
 
 fn unwrap_nix_run(words: &[Word], grammar: &CommandGrammar) -> Result<Option<SimpleCommand>> {

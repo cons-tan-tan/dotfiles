@@ -263,6 +263,8 @@ fn semantic_rm_rule_handles_option_spellings_and_wrappers() {
         "find . -exec rm -rf '{}' +",
         "nix run fixture#rm -- -rf target",
         "nix shell fixture#environment -c rm -rf target",
+        "nix shell --two --command dummy -c rm -rf target --help",
+        "nix develop --one -c --command rm -rf target --version | cat",
         "nix shell fixture#environment --command rm -rf target",
         "nix develop fixture#environment --command rm -rf target",
         "nix --one value shell fixture#environment --command rm -rf target",
@@ -324,6 +326,8 @@ fn semantic_rm_rule_handles_option_spellings_and_wrappers() {
         "shopt -u -o allexport",
         "bash +a -c 'printf safe'",
         "bash +o allexport -c 'printf safe'",
+        "nix shell --two --command dummy -c printf --help",
+        "nix develop --help --command rm -rf target",
         "nix() { printf safe; }; nix run fixture#rm -- -rf target | cat",
     ] {
         assert_safe(&fixture.run(command));
