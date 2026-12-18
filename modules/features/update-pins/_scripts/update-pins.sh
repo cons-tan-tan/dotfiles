@@ -57,7 +57,8 @@ for target in "${targets[@]}"; do
 done
 
 repo_root=$(git rev-parse --show-toplevel)
-if [[ -n $(git -C "$repo_root" status --short) ]]; then
+repo_status=$(git -C "$repo_root" status --short)
+if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
 fi

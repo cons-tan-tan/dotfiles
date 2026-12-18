@@ -45,6 +45,15 @@ setup() {
   [ ! -s "$UPDATE_PINS_TEST_LOG" ]
 }
 
+@test "runner stops before invoking an updater if git status fails" {
+  local index="$BATS_TEST_TMPDIR/broken-index"
+  printf 'broken\n' >"$index"
+  run env GIT_INDEX_FILE="$index" "$UPDATE_PINS_TEST_BIN" alpha
+  [ "$status" -eq 128 ]
+  [[ "$output" == *"index"* ]]
+  [ ! -s "$UPDATE_PINS_TEST_LOG" ]
+}
+
 @test "runner updates every target in stable name order" {
   run "$UPDATE_PINS_TEST_BIN"
   [ "$status" -eq 0 ]
