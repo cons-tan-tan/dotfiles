@@ -73,6 +73,4 @@ in
 
   checkName = path: "${testStem path}-tests";
   failureCheckName = path: "${failureStem path}-failure-tests";
-
-  collidingNames = left: right: lib.intersectLists (lib.unique left) (lib.unique right);
 }

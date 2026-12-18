@@ -22,10 +22,10 @@ let
   };
   checkTargets = ciCheck.targets.linux "eval-tests";
   producer =
-    owner: name: marker:
+    owner: names:
     ciCheck.mkBuildProducer {
       inherit owner;
-      entries.${name} = ciCheck.buildEntry checkTargets { inherit marker; };
+      entries = lib.genAttrs names (_: ciCheck.buildEntry checkTargets { });
     };
   force = value: builtins.deepSeq value true;
   cases = {
@@ -53,19 +53,25 @@ let
       expression = force (
         ciCheck.composeBuildProducers {
           producers = [
-            (producer "alpha" "shared" 1)
-            (producer "beta" "shared" 2)
+            (producer "alpha" [
+              "package-smoke-tests"
+              "reuse-lint"
+            ])
+            (producer "beta" [
+              "reuse-lint"
+              "safe-fetch-e2e"
+            ])
           ];
         }
       );
-      expectedFragment = ''"owners":["alpha","beta"]'';
+      expectedFragment = ''check owner collisions: [{"name":"reuse-lint","owners":["alpha","beta"]}]'';
     };
 
     reservedCheckCollision = {
       expression = force (
         ciCheck.composeBuildProducers {
           producers = [
-            (producer "alpha" "shared" 1)
+            (producer "alpha" [ "shared" ])
           ];
           reservedCheckNames = [ "shared" ];
         }
