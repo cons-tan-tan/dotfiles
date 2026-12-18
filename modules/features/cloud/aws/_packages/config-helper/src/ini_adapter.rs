@@ -15,16 +15,12 @@ struct EntryData {
 }
 
 #[derive(Debug)]
-struct SectionData {
+struct Profile {
     raw_name: String,
     entries: BTreeMap<String, EntryData>,
 }
 
-#[derive(Debug)]
-struct Document {
-    sections: BTreeMap<String, SectionData>,
-    profiles: BTreeMap<String, String>,
-}
+type Profiles = BTreeMap<String, Profile>;
 
 fn parse_options() -> ParseOptions {
     ParseOptions {
@@ -33,7 +29,7 @@ fn parse_options() -> ParseOptions {
     }
 }
 
-fn parse_document(source: &str) -> Result<Document> {
+fn parse_document(source: &str) -> Result<Profiles> {
     let options = parse_options();
     let parsed = parse_with(source, &options);
     if let Some(error) = parsed.errors().first() {
@@ -46,32 +42,31 @@ fn parse_document(source: &str) -> Result<Document> {
     let file = File::cast(parsed.syntax())
         .ok_or_else(|| AppError::new("aws-config-helper: parser did not return an INI file"))?;
     collect_entries(file.preamble_entries(), "preamble")?;
-    let mut sections = BTreeMap::new();
-    let mut profiles = BTreeMap::new();
+    let mut section_names = BTreeSet::new();
+    let mut profiles = Profiles::new();
     for section in file.sections() {
         let raw_name = section
             .name()
             .ok_or_else(|| AppError::new("aws-config-helper: section has no name"))?;
         validate_component("section name", &raw_name)?;
-        if sections.contains_key(&raw_name) {
+        if !section_names.insert(raw_name.clone()) {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate section [{raw_name}]"
             )));
         }
-        let data = SectionData {
-            raw_name: raw_name.clone(),
-            entries: collect_entries(section.entries(), &format!("section [{raw_name}]"))?,
+        let entries = collect_entries(section.entries(), &format!("section [{raw_name}]"))?;
+        let Some(logical) = logical_profile(&raw_name)? else {
+            continue;
         };
-        if let Some(logical) = logical_profile(&raw_name)?
-            && let Some(previous) = profiles.insert(logical.clone(), raw_name.clone())
-        {
+        if let Some(previous) = profiles.get(&logical) {
             return Err(AppError::new(format!(
-                "aws-config-helper: sections [{previous}] and [{raw_name}] refer to the same profile {logical}"
+                "aws-config-helper: sections [{}] and [{raw_name}] refer to the same profile {logical}",
+                previous.raw_name
             )));
         }
-        sections.insert(raw_name, data);
+        profiles.insert(logical, Profile { raw_name, entries });
     }
-    Ok(Document { sections, profiles })
+    Ok(profiles)
 }
 
 pub fn validate(source: &str) -> Result<()> {
@@ -165,15 +160,10 @@ fn logical_profile(raw_name: &str) -> Result<Option<String>> {
     Ok(Some(logical.to_string()))
 }
 
-fn profile<'a>(document: &'a Document, logical: &str) -> Option<&'a SectionData> {
-    let raw = document.profiles.get(logical)?;
-    document.sections.get(raw)
-}
-
 pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> Result<String> {
-    let baseline_document = parse_document(baseline)?;
-    let current_document = parse_document(current)?;
-    let mut logical_profiles = BTreeSet::new();
+    let baseline_profiles = parse_document(baseline)?;
+    let current_profiles = parse_document(current)?;
+    let mut managed = BTreeMap::new();
     for raw_section in managed_sections {
         validate_component("managed section name", raw_section)?;
         let logical = logical_profile(raw_section)?.ok_or_else(|| {
@@ -181,7 +171,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
                 "aws-config-helper: managed section [{raw_section}] is not an AWS profile"
             ))
         })?;
-        let Some(baseline_section) = profile(&baseline_document, &logical) else {
+        let Some(baseline_section) = baseline_profiles.get(&logical) else {
             return Err(AppError::new(format!(
                 "aws-config-helper: managed profile {logical} is absent from the baseline"
             )));
@@ -191,7 +181,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
                 "aws-config-helper: managed section [{raw_section}] does not match the baseline"
             )));
         }
-        if !logical_profiles.insert(logical.clone()) {
+        if managed.insert(logical.clone(), raw_section).is_some() {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate managed profile {logical}"
             )));
@@ -199,25 +189,21 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
     }
 
     let mut output = baseline.to_string();
-    for logical in logical_profiles {
-        let Some(current_profile) = profile(&current_document, &logical) else {
-            continue;
-        };
-        let Some(session) = current_profile.entries.get(LOGIN_SESSION_KEY) else {
-            continue;
-        };
-        if session.value.is_empty() {
-            continue;
+    for (logical, raw_section) in managed {
+        let session = current_profiles
+            .get(&logical)
+            .and_then(|profile| profile.entries.get(LOGIN_SESSION_KEY));
+        if let Some(session) = session
+            && !session.value.is_empty()
+        {
+            output = set_profile_value(
+                &output,
+                &logical,
+                raw_section,
+                LOGIN_SESSION_KEY,
+                &session.value,
+            )?;
         }
-        let baseline_profile = profile(&baseline_document, &logical)
-            .expect("managed profile was checked against the baseline");
-        output = set_profile_value(
-            &output,
-            &logical,
-            &baseline_profile.raw_name,
-            LOGIN_SESSION_KEY,
-            &session.value,
-        )?;
     }
     Ok(output)
 }
@@ -232,8 +218,8 @@ fn set_profile_value(
     validate_component("section name", raw_section)?;
     validate_component("key", key)?;
     validate_component("value", value)?;
-    let document = parse_document(source)?;
-    if let Some(section) = profile(&document, logical) {
+    let profiles = parse_document(source)?;
+    if let Some(section) = profiles.get(logical) {
         if let Some(existing) = section.entries.get(&key.to_ascii_lowercase()) {
             if existing.value == value {
                 return Ok(source.to_string());
@@ -258,8 +244,9 @@ fn set_profile_value(
 }
 
 fn verify_value(source: &str, logical: &str, key: &str, value: &str) -> Result<()> {
-    let document = parse_document(source)?;
-    let actual = profile(&document, logical)
+    let profiles = parse_document(source)?;
+    let actual = profiles
+        .get(logical)
         .and_then(|section| section.entries.get(&key.to_ascii_lowercase()));
     if actual.is_none_or(|entry| entry.value != value) {
         return Err(AppError::new(
@@ -401,11 +388,8 @@ mod tests {
             "[profile test]\rregion = one\r",
             "[profile test]\nregion = one",
         ] {
-            let document = parse_document(source).unwrap();
-            assert_eq!(
-                profile(&document, "test").unwrap().entries["region"].value,
-                "one"
-            );
+            let profiles = parse_document(source).unwrap();
+            assert_eq!(profiles["test"].entries["region"].value, "one");
             assert_eq!(
                 set_profile_value(source, "test", "profile test", "region", "one").unwrap(),
                 source
