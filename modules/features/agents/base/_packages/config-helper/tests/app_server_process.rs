@@ -118,25 +118,42 @@ fn pipe_holding_grandchild_is_terminated_with_the_app_server_group() {
     assert_reaped(fixture.grandchild_pid());
 }
 
+fn assert_returns_hooks(mode: &str) {
+    let (fixture, result) = fetch(mode);
+    assert_eq!(result.unwrap().data.len(), 1, "{mode}");
+    assert_reaped(fixture.pid());
+}
+
 #[test]
 fn coalesced_noise_notifications_and_other_ids_are_skipped() {
-    let (fixture, result) = fetch("noisy-single-write");
-    assert_eq!(result.unwrap().data.len(), 1);
-    assert_reaped(fixture.pid());
+    assert_returns_hooks("noisy-single-write");
 }
 
 #[test]
 fn a_same_id_server_request_is_not_mistaken_for_a_response() {
-    let (fixture, result) = fetch("same-id-server-request");
-    assert_eq!(result.unwrap().data.len(), 1);
-    assert_reaped(fixture.pid());
+    assert_returns_hooks("same-id-server-request");
+}
+
+#[test]
+fn a_null_initialize_result_is_a_present_response() {
+    assert_returns_hooks("null-result");
 }
 
 #[test]
 fn malformed_matching_envelopes_and_non_object_json_are_rejected() {
-    for mode in ["malformed-envelope", "non-object-json"] {
+    let invalid_envelope = "expected exactly one of result or error";
+    for (mode, expected) in [
+        ("malformed-envelope", invalid_envelope),
+        ("missing-response-fields", invalid_envelope),
+        (
+            "null-error",
+            "malformed error in codex app-server response 1",
+        ),
+        ("non-object-json", "non-object JSON frame"),
+    ] {
         let (fixture, result) = fetch(mode);
-        assert!(result.is_err(), "{mode}");
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(expected), "{mode}: {message}");
         assert_reaped(fixture.pid());
     }
 }

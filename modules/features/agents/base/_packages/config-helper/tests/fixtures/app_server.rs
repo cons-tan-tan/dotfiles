@@ -69,7 +69,7 @@ fn main() {
             return;
         }
         "malformed-envelope" => {
-            write_json(
+            return write_json(
                 &mut output,
                 &json!({
                     "id": 1,
@@ -77,15 +77,11 @@ fn main() {
                     "error": {"code": -1, "message": "also error"},
                 }),
             );
-            thread::sleep(Duration::from_secs(60));
-            return;
         }
-        "non-object-json" => {
-            output.write_all(b"42\n").unwrap();
-            output.flush().unwrap();
-            thread::sleep(Duration::from_secs(60));
-            return;
-        }
+        "missing-response-fields" => return write_json(&mut output, &json!({"id": 1})),
+        "null-error" => return write_json(&mut output, &json!({"id": 1, "error": null})),
+        "null-result" => write_json(&mut output, &json!({"id": 1, "result": null})),
+        "non-object-json" => return write_json(&mut output, &json!(42)),
         "close-after-initialize" => {
             drop(input);
             // SAFETY: this fixture owns descriptor 0 and intentionally closes
