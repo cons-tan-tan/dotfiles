@@ -158,6 +158,19 @@ invoke_installer() {
   grep -Fqx 'systemctl start nh-clean-result-roots.timer' "$SYSTEMCTL_LOG"
 }
 
+@test "installer failure leaves previously inactive timers stopped" {
+  printf 'inactive\n' >"$SYSTEMCTL_STATE_DIRECTORY/nh-clean-result-roots.timer"
+  SYSTEMCTL_FAIL_COMMAND=restart
+
+  run invoke_installer
+
+  [ "$status" -eq 42 ]
+  [ "$(<"$SYSTEMCTL_STATE_DIRECTORY/nh-clean.timer")" = active ]
+  [ "$(<"$SYSTEMCTL_STATE_DIRECTORY/nh-clean-result-roots.timer")" = inactive ]
+  run grep -E '^systemctl (stop|start) ' "$SYSTEMCTL_LOG"
+  [ "$output" = $'systemctl stop nh-clean.timer\nsystemctl start nh-clean.timer' ]
+}
+
 @test "system services serialize cleanup on the shared lock" {
   grep -Eq '^ExecStart=/nix/store/.+/bin/flock --exclusive /run/nh-cleanup-systemd/cleanup.lock ' \
     "$SERVICE"
