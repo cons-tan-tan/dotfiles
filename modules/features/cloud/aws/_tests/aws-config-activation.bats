@@ -6,15 +6,10 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   require_nix_fixture AWS_CONFIG_RECONCILE_TEST_PACKAGE "aws-config-reconcile package"
 
-  TEST_TMPDIR="$(mktemp -d)"
-  HOME="$TEST_TMPDIR/home"
+  HOME="$BATS_TEST_TMPDIR/home"
   export HOME
   mkdir -m 700 -p "$HOME/.aws"
   TARGET="$HOME/.aws/config"
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 file_mode() {
@@ -63,8 +58,8 @@ run_reconcile() {
   [ "$(file_inode "$TARGET")" = "$inode" ]
 
   printf '%s\n' '[profile test]' 'malformed' >"$TARGET"
-  cp "$TARGET" "$TEST_TMPDIR/before"
+  cp "$TARGET" "$BATS_TEST_TMPDIR/before"
   run_reconcile
   [ "$status" -eq 1 ]
-  cmp "$TEST_TMPDIR/before" "$TARGET"
+  cmp "$BATS_TEST_TMPDIR/before" "$TARGET"
 }
