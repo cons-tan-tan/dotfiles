@@ -381,12 +381,23 @@ class MatrixBoundaryTests(unittest.TestCase):
             ) as collect,
             patch("optimize_hestia_matrix.time.monotonic", side_effect=[10.0, 10.125]),
         ):
-            matrix, summary = self.run_optimizer(
-                original, MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS="1"
-            )
+            matrix, summary = self.run_optimizer(original)
         self.assertEqual(collect.call_args.kwargs["min_shared_derivations"], 1)
         self.assertEqual(len(matrix["include"]), 1)
         self.assertIn("Planning and grouping: 125 ms", summary)
+
+    def test_minimum_shared_work_applies_to_collection_and_grouping(self):
+        original = {"include": [row("first", 1), row("second", 2)]}
+        with patch(
+            "optimize_hestia_matrix.collect_group_plans",
+            return_value=[frozenset({"shared", "a"}), frozenset({"shared", "b"})],
+        ) as collect:
+            matrix, summary = self.run_optimizer(
+                original, MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS="2"
+            )
+        self.assertEqual(collect.call_args.kwargs["min_shared_derivations"], 2)
+        self.assertEqual(matrix, original)
+        self.assertIn("Status: unchanged", summary)
 
 
 if __name__ == "__main__":
