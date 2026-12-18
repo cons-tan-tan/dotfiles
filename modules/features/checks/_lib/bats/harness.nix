@@ -5,7 +5,6 @@
 }:
 {
   environment ? { },
-  initializeGit ? false,
   name,
   nativeBuildInputs,
   sourceFiles,
@@ -57,7 +56,6 @@ pkgs.runCommand name
       done
     ''}
 
-    ${lib.optionalString initializeGit "git init -q"}
     bats --print-output-on-failure ${lib.escapeShellArgs testFiles}
     touch "$out"
   ''
