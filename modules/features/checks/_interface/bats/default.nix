@@ -65,9 +65,11 @@ let
           shard = removeAttrs shard [ "group" ];
         }
         // lib.optionalAttrs (shard ? group) { inherit (shard) group; };
-  descriptors = map loadDescriptor descriptorFiles;
-  standalone = builtins.filter (descriptor: !(descriptor ? group)) descriptors;
-  grouped = builtins.filter (descriptor: descriptor ? group) descriptors;
+  descriptors = builtins.partition (descriptor: descriptor ? group) (
+    map loadDescriptor descriptorFiles
+  );
+  standalone = descriptors.wrong;
+  grouped = descriptors.right;
   groups = import ../../_data/bats/catalog.nix;
   groupNames = map (group: group.fixture) groups;
   unknownGroups = lib.unique (lib.subtractLists groupNames (map (entry: entry.group) grouped));
