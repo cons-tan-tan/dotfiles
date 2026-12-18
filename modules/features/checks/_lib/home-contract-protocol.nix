@@ -9,12 +9,11 @@ let
     inherit context source declaration;
     kind = "Home contract";
   };
-  descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
 in
 if !builtins.isAttrs descriptor then
   throw "${toString source} must return a Home contract descriptor"
 else if
-  descriptorNames != [
+  builtins.attrNames descriptor != [
     "describe"
     "expected"
   ]

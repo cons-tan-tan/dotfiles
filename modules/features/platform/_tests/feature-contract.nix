@@ -41,12 +41,11 @@ let
         inherit context source;
         kind = "Platform contract";
       };
-      descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
     in
     if !builtins.isAttrs descriptor then
       throw "${toString source} must return a Platform contract descriptor"
     else if
-      descriptorNames != [
+      builtins.attrNames descriptor != [
         "actual"
         "expected"
       ]
