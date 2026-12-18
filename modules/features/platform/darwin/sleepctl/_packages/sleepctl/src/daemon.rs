@@ -1426,6 +1426,34 @@ mod tests {
         require_version(read_frame::<Envelope<ServerMessage>>(stream).unwrap()).unwrap()
     }
 
+    fn start_handler(manager: Arc<Manager>) -> (UnixStream, thread::JoinHandle<io::Result<()>>) {
+        let (client, server) = UnixStream::pair().unwrap();
+        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        (client, worker)
+    }
+
+    #[track_caller]
+    fn send_request(client: &mut UnixStream, request: Request) -> Reply {
+        write_frame(client, &Envelope::new(request)).unwrap();
+        match read_server_message(client) {
+            ServerMessage::Reply(reply) => reply,
+            message => panic!("expected reply, got {message:?}"),
+        }
+    }
+
+    #[track_caller]
+    fn acquire_lease(client: &mut UnixStream) -> String {
+        match send_request(
+            client,
+            Request::Acquire {
+                duration_ms: 60_000,
+            },
+        ) {
+            Reply::LeaseAccepted { lease_id } => lease_id,
+            reply => panic!("expected lease acceptance, got {reply:?}"),
+        }
+    }
+
     fn assert_lease_accepted(stream: &mut UnixStream, lease_id: &str) {
         assert_eq!(
             read_server_message(stream),
@@ -1864,21 +1892,9 @@ mod tests {
     fn malformed_frame_releases_the_connections_owned_lease() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker_manager = Arc::clone(&manager);
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), worker_manager));
+        let (mut client, worker) = start_handler(manager.clone());
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        assert!(matches!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::LeaseAccepted { .. })
-        ));
+        acquire_lease(&mut client);
         client.write_all(&1_u32.to_be_bytes()).unwrap();
         client.write_all(b"{").unwrap();
         client.shutdown(Shutdown::Write).unwrap();
@@ -1892,8 +1908,7 @@ mod tests {
     fn unknown_request_type_is_rejected_by_the_production_handler() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
         let payload = br#"{"version":1,"body":{"type":"run_command","pid":1}}"#;
 
         client
@@ -1914,8 +1929,7 @@ mod tests {
         let manager = Arc::new(
             Manager::new(Arc::new(FakePower::new(false, false)), nominal_thermal()).unwrap(),
         );
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
 
         client.write_all(&10_u32.to_be_bytes()).unwrap();
         client.write_all(b"{").unwrap();
@@ -1931,26 +1945,12 @@ mod tests {
     fn release_is_acknowledged_only_after_verified_restore() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker_manager = Arc::clone(&manager);
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), worker_manager));
+        let (mut client, worker) = start_handler(manager);
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        let ServerMessage::Reply(Reply::LeaseAccepted { lease_id }) =
-            read_server_message(&mut client)
-        else {
-            panic!("expected lease acceptance");
-        };
-        write_frame(&mut client, &Envelope::new(Request::Release { lease_id })).unwrap();
+        let lease_id = acquire_lease(&mut client);
         assert_eq!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Released)
+            send_request(&mut client, Request::Release { lease_id }),
+            Reply::Released
         );
         assert!(!power.disabled.load(Ordering::SeqCst));
         drop(client);
@@ -1979,22 +1979,10 @@ mod tests {
             "handler exited on EAGAIN before a request arrived"
         );
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        let ServerMessage::Reply(Reply::LeaseAccepted { lease_id }) =
-            read_server_message(&mut client)
-        else {
-            panic!("expected lease acceptance");
-        };
-        write_frame(&mut client, &Envelope::new(Request::Release { lease_id })).unwrap();
+        let lease_id = acquire_lease(&mut client);
         assert_eq!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Released)
+            send_request(&mut client, Request::Release { lease_id }),
+            Reply::Released
         );
         drop(client);
         worker.join().unwrap().unwrap();
@@ -2107,13 +2095,11 @@ mod tests {
         let manager = Arc::new(
             Manager::new(Arc::new(FakePower::new(true, false)), nominal_thermal()).unwrap(),
         );
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
 
-        write_frame(&mut client, &Envelope::new(Request::Recover)).unwrap();
         assert!(matches!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Error { code, .. }) if code == "recover_refused"
+            send_request(&mut client, Request::Recover),
+            Reply::Error { code, .. } if code == "recover_refused"
         ));
         drop(client);
         worker.join().unwrap().unwrap();
