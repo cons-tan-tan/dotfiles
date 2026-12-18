@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
-import { constants } from "node:fs";
 import {
-  access,
   lstat,
   readFile,
   readdir,
@@ -55,20 +53,12 @@ async function readJson(file) {
   return JSON.parse(raw);
 }
 
-async function licenseFiles(sourceRoot, packageRoot) {
+async function licenseFiles(packageRoot) {
   const entries = await readdir(packageRoot, { withFileTypes: true });
-  let files = entries
+  const files = entries
     .filter((entry) => entry.isFile() && LICENSE_FILE.test(entry.name))
     .map((entry) => path.join(packageRoot, entry.name))
     .sort(compareAscii);
-
-  const relativeRoot = path.relative(sourceRoot, packageRoot);
-  const workspacePackage = !relativeRoot.split(path.sep).includes("node_modules");
-  if (files.length === 0 && workspacePackage) {
-    const repositoryLicense = path.join(sourceRoot, "LICENSE");
-    await access(repositoryLicense, constants.R_OK);
-    files = [repositoryLicense];
-  }
 
   if (files.length === 0) {
     throw new Error(`package has no LICENSE, COPYING, or NOTICE file: ${packageRoot}`);
@@ -304,7 +294,7 @@ async function collect(sourceRoot, bundle, metafile) {
       integrity: locked.integrity ?? null,
       bytesInOutput: owner.bytesInOutput,
       inputCount: owner.inputCount,
-      files: await licenseFiles(sourceRoot, owner.packageRoot),
+      files: await licenseFiles(owner.packageRoot),
     };
     // Each owner already represents a distinct lock path.
     if (packages.has(key)) {
