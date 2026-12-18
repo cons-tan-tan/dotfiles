@@ -64,16 +64,14 @@ pub fn claude_merge_settings(base: &Value, herdr: &Value) -> Result<Value> {
 
     let base_hooks = optional_hook_map(output.get("hooks"), "Claude base hooks")?;
     let herdr_hooks = optional_hook_map(herdr.get("hooks"), "Claude Herdr hooks")?;
-    let mut event_names = BTreeSet::new();
-    event_names.extend(base_hooks.keys().cloned());
-    event_names.extend(herdr_hooks.keys().cloned());
+    let event_names: BTreeSet<_> = base_hooks.keys().chain(herdr_hooks.keys()).collect();
 
     let mut merged_hooks = Map::new();
     for event in event_names {
-        let mut entries = Vec::new();
-        entries.extend(optional_event_array(base_hooks.get(&event))?);
-        entries.extend(optional_event_array(herdr_hooks.get(&event))?);
-        merged_hooks.insert(event, Value::Array(entries));
+        let base_entries = optional_event_array(base_hooks.get(event))?;
+        let herdr_entries = optional_event_array(herdr_hooks.get(event))?;
+        let entries = [base_entries, herdr_entries].concat();
+        merged_hooks.insert(event.clone(), Value::Array(entries));
     }
     output.insert("hooks".to_owned(), Value::Object(merged_hooks));
 
@@ -238,10 +236,10 @@ fn optional_hook_map<'a>(value: Option<&'a Value>, name: &str) -> Result<&'a Map
     }
 }
 
-fn optional_event_array(value: Option<&Value>) -> Result<Vec<Value>> {
+fn optional_event_array(value: Option<&Value>) -> Result<&[Value]> {
     match value {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(Vec::new()),
-        Some(Value::Array(entries)) => Ok(entries.clone()),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(&[]),
+        Some(Value::Array(entries)) => Ok(entries),
         Some(_) => Err(shape_error(
             "Claude hook event must be an array, false, or null",
         )),
