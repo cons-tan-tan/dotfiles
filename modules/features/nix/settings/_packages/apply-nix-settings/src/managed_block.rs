@@ -3,98 +3,75 @@ use crate::error::{AppError, Result};
 pub const BEGIN_MARKER: &[u8] = b"# BEGIN cons-tan-tan/dotfiles apply-nix-settings";
 pub const END_MARKER: &[u8] = b"# END cons-tan-tan/dotfiles apply-nix-settings";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 enum MarkerState {
     Outside,
-    Inside,
-    Complete,
+    Inside(usize),
+    Complete {
+        content_start: usize,
+        after_end: usize,
+    },
 }
 
 pub fn render_desired(current: &[u8], snippet: &[u8]) -> Result<Vec<u8>> {
-    let current_lines = lines(current);
-    let mut state = MarkerState::Outside;
-    let mut begin_index = None;
-    let mut end_index = None;
+    use MarkerState::{Complete, Inside, Outside};
 
-    for (index, line) in current_lines.iter().enumerate() {
-        if *line == BEGIN_MARKER {
-            if state != MarkerState::Outside {
-                return malformed(
+    let mut state = Outside;
+    let mut offset = 0;
+    for line in current.split_inclusive(|byte| *byte == b'\n') {
+        offset += line.len();
+        match (state, line.strip_suffix(b"\n").unwrap_or(line)) {
+            (Outside, BEGIN_MARKER) => state = Inside(offset),
+            (_, BEGIN_MARKER) => {
+                return Err(AppError::new(
                     "expected exactly one matching BEGIN/END pair, or no managed block",
-                );
+                ));
             }
-            state = MarkerState::Inside;
-            begin_index = Some(index);
-        } else if *line == END_MARKER {
-            if state != MarkerState::Inside {
-                return malformed("expected END only after BEGIN");
+            (Inside(content_start), END_MARKER) => {
+                state = Complete {
+                    content_start,
+                    after_end: offset,
+                };
             }
-            state = MarkerState::Complete;
-            end_index = Some(index);
+            (_, END_MARKER) => return Err(AppError::new("expected END only after BEGIN")),
+            _ => {}
         }
     }
 
-    if state == MarkerState::Inside {
-        return malformed("expected matching BEGIN/END markers");
-    }
-
-    match (begin_index, end_index) {
-        (None, None) => append_block(current, snippet),
-        (Some(begin), Some(end)) => Ok(replace_block(&current_lines, snippet, begin, end)),
-        _ => malformed("expected matching BEGIN/END markers"),
+    match state {
+        Outside => {
+            // Appending keeps the snippet verbatim, including any missing final newline.
+            let separator: &[u8] = if current.is_empty() { b"" } else { b"\n" };
+            Ok([
+                current,
+                separator,
+                BEGIN_MARKER,
+                b"\n",
+                snippet,
+                END_MARKER,
+                b"\n",
+            ]
+            .concat())
+        }
+        Inside(_) => Err(AppError::new("expected matching BEGIN/END markers")),
+        Complete {
+            content_start,
+            after_end,
+        } => {
+            let mut desired = current[..content_start].to_vec();
+            append_lines(&mut desired, snippet);
+            append_lines(&mut desired, END_MARKER);
+            append_lines(&mut desired, &current[after_end..]);
+            Ok(desired)
+        }
     }
 }
 
-fn append_block(current: &[u8], snippet: &[u8]) -> Result<Vec<u8>> {
-    let mut desired = Vec::with_capacity(
-        current.len() + snippet.len() + BEGIN_MARKER.len() + END_MARKER.len() + 3,
-    );
-    desired.extend_from_slice(current);
-    if !current.is_empty() {
-        desired.push(b'\n');
+fn append_lines(output: &mut Vec<u8>, bytes: &[u8]) {
+    output.extend_from_slice(bytes);
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        output.push(b'\n');
     }
-    desired.extend_from_slice(BEGIN_MARKER);
-    desired.push(b'\n');
-    desired.extend_from_slice(snippet);
-    desired.extend_from_slice(END_MARKER);
-    desired.push(b'\n');
-    Ok(desired)
-}
-
-fn replace_block(current_lines: &[&[u8]], snippet: &[u8], begin: usize, end: usize) -> Vec<u8> {
-    let mut desired = Vec::new();
-    for line in &current_lines[..begin] {
-        push_line(&mut desired, line);
-    }
-    push_line(&mut desired, BEGIN_MARKER);
-    for line in lines(snippet) {
-        push_line(&mut desired, line);
-    }
-    push_line(&mut desired, END_MARKER);
-    for line in &current_lines[end + 1..] {
-        push_line(&mut desired, line);
-    }
-    desired
-}
-
-fn lines(content: &[u8]) -> Vec<&[u8]> {
-    if content.is_empty() {
-        return Vec::new();
-    }
-    let mut lines: Vec<&[u8]> = content.split(|byte| *byte == b'\n').collect();
-    if content.ends_with(b"\n") {
-        lines.pop();
-    }
-    lines
-}
-
-fn push_line(output: &mut Vec<u8>, line: &[u8]) {
-    output.extend_from_slice(line);
-    output.push(b'\n');
-}
-
-fn malformed<T>(reason: &str) -> Result<T> {
-    Err(AppError::new(reason))
 }
 
 #[cfg(test)]
@@ -102,11 +79,7 @@ mod tests {
     use super::*;
 
     fn block(snippet: &[u8]) -> Vec<u8> {
-        let mut expected = Vec::new();
-        push_line(&mut expected, BEGIN_MARKER);
-        expected.extend_from_slice(snippet);
-        push_line(&mut expected, END_MARKER);
-        expected
+        [BEGIN_MARKER, b"\n", snippet, END_MARKER, b"\n"].concat()
     }
 
     #[test]
@@ -152,6 +125,20 @@ mod tests {
             desired,
             b"before\n# BEGIN cons-tan-tan/dotfiles apply-nix-settings\nnew\n# END cons-tan-tan/dotfiles apply-nix-settings\nafter\n"
         );
+    }
+
+    #[test]
+    fn replacement_preserves_non_utf8_bytes_and_blank_lines() {
+        let current = [b"\xff\n\n".as_slice(), &block(b"old\n"), b"\n\x80"].concat();
+        let expected = [b"\xff\n\n".as_slice(), &block(b"new\n\n"), b"\n\x80\n"].concat();
+        assert_eq!(render_desired(&current, b"new\n\n").unwrap(), expected);
+    }
+
+    #[test]
+    fn crlf_markers_are_unmanaged_bytes() {
+        let current = [BEGIN_MARKER, b"\r\n", END_MARKER, b"\r\n"].concat();
+        let expected = [current.as_slice(), b"\n", &block(b"x\n")].concat();
+        assert_eq!(render_desired(&current, b"x\n").unwrap(), expected);
     }
 
     #[test]
