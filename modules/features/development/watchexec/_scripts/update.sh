@@ -18,6 +18,7 @@ if [[ $tag != v"$version" || ${#version} -gt 128 || ! $version =~ ^[0-9]+(\.[0-9
   printf 'watchexec: unsupported release tag: %s\n' "$tag" >&2
   exit 1
 fi
+asset_targets=$(jq -er '.assets | to_entries[] | [.key, .value.target] | @tsv' "$pin_path")
 hashes='{}'
 
 while IFS=$'\t' read -r system target; do
@@ -34,7 +35,7 @@ while IFS=$'\t' read -r system target; do
   hash=$(nix store prefetch-file --json "$asset_url" | jq -er .hash)
   hashes=$(jq -c --arg system "$system" --arg hash "$hash" \
     '.[$system] = $hash' <<<"$hashes")
-done < <(jq -er '.assets | to_entries[] | [.key, .value.target] | @tsv' "$pin_path")
+done <<<"$asset_targets"
 
 jq --arg version "$version" --argjson hashes "$hashes" '
   .version = $version
