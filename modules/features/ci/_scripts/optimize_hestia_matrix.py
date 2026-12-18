@@ -13,6 +13,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 from validate_hestia_matrix import (
@@ -178,8 +179,7 @@ def pair_score(
     left: Candidate,
     right: Candidate,
     *,
-    baseline_critical_path: int,
-    critical_path_slack: float,
+    allowed_size: int,
     min_shared_derivations: int,
     min_shared_ratio: float,
 ) -> tuple[int, float, int] | None:
@@ -193,9 +193,6 @@ def pair_score(
     if shared_ratio < min_shared_ratio:
         return None
     merged_size = len(left.plan) + len(right.plan) - shared
-    # This bounds derivation count, not elapsed time; a single derivation can
-    # cost more than many others. Keep the count guard when relaxing overlap.
-    allowed_size = math.ceil(baseline_critical_path * (1 + critical_path_slack))
     if merged_size > allowed_size:
         return None
     return (shared, shared_ratio, -merged_size)
@@ -219,20 +216,21 @@ def optimize_candidates(
     baseline = max((len(candidate.plan) for candidate in optimized), default=0)
     if baseline == 0:
         return optimized
+    # Derivation count is a proxy for elapsed time. Tie the limit to the
+    # original plans so successive merges cannot compound the slack.
+    allowed_size = math.ceil(baseline * (1 + critical_path_slack))
     while True:
         best: tuple[tuple[int, float, int], int, int] | None = None
-        for left_index, left in enumerate(optimized):
-            for right_index in range(left_index + 1, len(optimized)):
-                score = pair_score(
-                    left,
-                    optimized[right_index],
-                    baseline_critical_path=baseline,
-                    critical_path_slack=critical_path_slack,
-                    min_shared_derivations=min_shared_derivations,
-                    min_shared_ratio=min_shared_ratio,
-                )
-                if score is not None and (best is None or score > best[0]):
-                    best = (score, left_index, right_index)
+        for left_index, right_index in combinations(range(len(optimized)), 2):
+            score = pair_score(
+                optimized[left_index],
+                optimized[right_index],
+                allowed_size=allowed_size,
+                min_shared_derivations=min_shared_derivations,
+                min_shared_ratio=min_shared_ratio,
+            )
+            if score is not None and (best is None or score > best[0]):
+                best = (score, left_index, right_index)
         if best is None:
             return optimized
         _, left_index, right_index = best
