@@ -31,20 +31,12 @@ let
     ) (lib.filesystem.listFilesRecursive featuresRoot)
   );
   callDescriptor =
-    path:
-    let
-      declaration = import path;
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name descriptorContext
-      ) (builtins.attrNames functionArgs);
-    in
-    if missingRequiredArgs != [ ] then
-      throw "${toString path} requires unavailable Bats descriptor arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if builtins.isFunction declaration then
-      declaration (builtins.intersectAttrs functionArgs descriptorContext)
-    else
-      declaration;
+    source:
+    import ../../_lib/call-descriptor.nix {
+      inherit source;
+      context = descriptorContext;
+      kind = "Bats descriptor";
+    };
   loadDescriptor =
     path:
     if baseNameOf path == "bats-fragment.nix" then

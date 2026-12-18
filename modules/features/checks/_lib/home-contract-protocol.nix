@@ -24,20 +24,13 @@ in
       source,
     }:
     let
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name context
-      ) (builtins.attrNames functionArgs);
-      descriptor =
-        if builtins.isFunction declaration then
-          declaration (builtins.intersectAttrs functionArgs context)
-        else
-          declaration;
+      descriptor = import ./call-descriptor.nix {
+        inherit context source declaration;
+        kind = "Home contract";
+      };
       descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
     in
-    if missingRequiredArgs != [ ] then
-      throw "${source} requires unavailable Home contract arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if !builtins.isAttrs descriptor then
+    if !builtins.isAttrs descriptor then
       throw "${source} must return a Home contract descriptor"
     else if
       descriptorNames != [

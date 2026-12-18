@@ -29,30 +29,19 @@ let
       path: baseNameOf path == "manual-check.nix" && lib.hasInfix "/_tests/" (toString path)
     ) (lib.filesystem.listFilesRecursive featuresRoot)
   );
-  callDescriptor =
-    path:
-    let
-      declaration = import path;
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name descriptorContext
-      ) (builtins.attrNames functionArgs);
-    in
-    if missingRequiredArgs != [ ] then
-      throw "${toString path} requires unavailable manual check arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if builtins.isFunction declaration then
-      declaration (builtins.intersectAttrs functionArgs descriptorContext)
-    else
-      declaration;
   descriptors = map (
     path:
     let
-      descriptor = callDescriptor path;
+      descriptor = import ../_lib/call-descriptor.nix {
+        context = descriptorContext;
+        source = path;
+        kind = "manual check";
+      };
     in
     if
       builtins.isAttrs descriptor
       &&
-        lib.sort builtins.lessThan (builtins.attrNames descriptor) == [
+        builtins.attrNames descriptor == [
           "artifacts"
           "buildEntries"
           "owner"

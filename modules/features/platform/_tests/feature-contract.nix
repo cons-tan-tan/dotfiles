@@ -58,22 +58,15 @@ let
   loadContract =
     path:
     let
-      declaration = import path;
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name context
-      ) (builtins.attrNames functionArgs);
       name = contractName path;
-      descriptor =
-        if builtins.isFunction declaration then
-          declaration (builtins.intersectAttrs functionArgs context)
-        else
-          declaration;
+      descriptor = import ../../checks/_lib/call-descriptor.nix {
+        inherit context;
+        source = path;
+        kind = "Platform contract";
+      };
       descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
     in
-    if missingRequiredArgs != [ ] then
-      throw "${toString path} requires unavailable Platform contract arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if !builtins.isAttrs descriptor then
+    if !builtins.isAttrs descriptor then
       throw "${toString path} must return a Platform contract descriptor"
     else if
       descriptorNames != [
