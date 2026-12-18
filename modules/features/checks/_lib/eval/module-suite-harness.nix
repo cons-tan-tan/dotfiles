@@ -252,15 +252,4 @@ let
 in
 {
   inherit producer validateFixture validateSuiteIdentities;
-
-  checks =
-    files:
-    let
-      result = producer files;
-    in
-    (ciCheck.mkBuildProducer {
-      owner = "Module suites";
-      entries = result.buildEntries;
-    }).checks
-    // ciCheck.evaluationCompleteSet result.evaluationCompleteChecks;
 }

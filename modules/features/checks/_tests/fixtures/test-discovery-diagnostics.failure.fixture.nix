@@ -31,7 +31,7 @@ let
   cases = {
     duplicatePositiveEvalChecks = {
       expression = force (
-        harness.positiveChecks [
+        harness.positiveValues [
           "/fixture/first/shared.test.nix"
           "/fixture/second/shared.test.nix"
         ]

@@ -121,8 +121,6 @@ let
       };
     };
 
-  evaluationCompleteSet = lib.mapAttrs (_: evaluationComplete);
-
   annotate =
     checkTargets: check:
     withExecutionMetadata check (
@@ -199,7 +197,7 @@ let
     {
       inherit (result) checkNames;
       values = result.checks;
-      checks = evaluationCompleteSet result.checks;
+      checks = lib.mapAttrs (_: evaluationComplete) result.checks;
     };
 
   buildEntry = checkTargets: value: {
@@ -535,7 +533,6 @@ in
     composeEvaluationCompleteProducers
     composeRouteProducers
     evaluationComplete
-    evaluationCompleteSet
     isEnabledOn
     mkHestiaChecks
     mkHestiaJobs

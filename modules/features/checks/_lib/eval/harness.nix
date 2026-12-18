@@ -220,7 +220,6 @@ in
 {
   inherit positiveValues;
 
-  positiveChecks = files: ciCheck.evaluationCompleteSet (positiveValues files);
   failureEntries =
     files:
     let
