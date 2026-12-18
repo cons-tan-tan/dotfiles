@@ -1,13 +1,8 @@
-{ lib, repoRoot }:
+{ lib }:
 let
-  harness = import ../_lib/eval/module-suite-harness.nix {
-    ciCheck = { };
-    inputs = { };
-    inherit lib repoRoot;
-    pkgs = { };
-  };
+  protocol = import ../_lib/eval/module-suite-protocol.nix { inherit lib; };
   fixture = import ./fixtures/module-suite-protocol.nix;
-  validate = harness.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix";
+  validate = protocol.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix";
 in
 {
   testAcceptsSelfDescribingSuite = {
@@ -35,7 +30,7 @@ in
   };
 
   testAcceptsUniqueSuiteIdentities = {
-    expr = harness.validateSuiteIdentities [
+    expr = protocol.validateSuiteIdentities [
       {
         path = "/repo/modules/feature-a/_tests/dataflow.suite.nix";
         inherit fixture;

@@ -50,17 +50,16 @@ in
           pkgs
           ;
       };
-      moduleSuites =
-        (import ./_lib/eval/module-suite-harness.nix {
-          inherit
-            ciCheck
-            inputs
-            lib
-            pkgs
-            repoRoot
-            ;
-        }).producer
-          evalInventory.moduleSuiteFiles;
+      moduleSuites = import ./_lib/eval/module-suite-harness.nix {
+        inherit (evalInventory) moduleSuiteFiles;
+        inherit
+          ciCheck
+          inputs
+          lib
+          pkgs
+          repoRoot
+          ;
+      };
       contracts = {
         ci-required-gates-contract = import ../ci/_tests/required-gates-contract.nix {
           checks = flake.checks;

@@ -5,15 +5,12 @@
 }:
 let
   lib = import (nixpkgsPath + "/lib");
-  harness = import (repoRoot + "/modules/features/checks/_lib/eval/module-suite-harness.nix") {
-    ciCheck = { };
-    inputs = { };
-    inherit lib repoRoot;
-    pkgs = { };
+  protocol = import (repoRoot + "/modules/features/checks/_lib/eval/module-suite-protocol.nix") {
+    inherit lib;
   };
   path = "/repo/modules/feature/_tests/fixture.suite.nix";
   fixture = import ./fixtures/module-suite-protocol.nix;
-  validateWith = fields: harness.validateFixture path (fixture // fields);
+  validateWith = fields: protocol.validateFixture path (fixture // fields);
   validateFailure =
     changes:
     validateWith {
@@ -80,7 +77,7 @@ let
       expectedFragment = "evaluation-complete suites cannot define failure cases";
     };
     duplicateSuitePath = {
-      expression = harness.validateSuiteIdentities [
+      expression = protocol.validateSuiteIdentities [
         {
           inherit fixture path;
         }
@@ -91,7 +88,7 @@ let
       expectedFragment = "Module suite paths must be unique";
     };
     duplicateSuiteCheckName = {
-      expression = harness.validateSuiteIdentities [
+      expression = protocol.validateSuiteIdentities [
         {
           inherit fixture;
           path = "/repo/modules/feature-a/_tests/fixture.suite.nix";
