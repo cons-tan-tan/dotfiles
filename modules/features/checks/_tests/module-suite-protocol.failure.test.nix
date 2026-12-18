@@ -12,82 +12,50 @@ let
     pkgs = { };
   };
   path = "/repo/modules/feature/_tests/fixture.suite.nix";
-  fixture = {
-    meta = {
-      checkName = "fixture-module-suite-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
-    };
-    tests.testExample = {
-      expr = 1;
-      expected = 1;
-    };
-    failureCases.exampleFailure = {
-      expression = throw "fixture failure";
-      expectedFragments = [ "fixture failure" ];
-    };
-  };
+  fixture = import ./fixtures/module-suite-protocol.nix;
+  validateWith = fields: harness.validateFixture path (fixture // fields);
   validateFailure =
     changes:
-    harness.validateFixture path (
-      fixture // { failureCases.exampleFailure = fixture.failureCases.exampleFailure // changes; }
-    );
-  force = value: builtins.deepSeq value true;
+    validateWith {
+      failureCases.exampleFailure = fixture.failureCases.exampleFailure // changes;
+    };
   cases = {
     unknownRootField = {
-      expression = harness.validateFixture path (fixture // { unexpected = true; });
+      expression = validateWith { unexpected = true; };
       expectedFragment = "must contain exactly failureCases, meta, and tests";
     };
     invalidMetadata = {
-      expression = harness.validateFixture path (
-        fixture // { meta = removeAttrs fixture.meta [ "execution" ]; }
-      );
+      expression = validateWith { meta = removeAttrs fixture.meta [ "execution" ]; };
       expectedFragment = "has invalid Module suite metadata";
     };
     invalidCheckName = {
-      expression = harness.validateFixture path (
-        fixture
-        // {
-          meta = fixture.meta // {
-            checkName = "invalid_check_name";
-          };
-        }
-      );
+      expression = validateWith {
+        meta = fixture.meta // {
+          checkName = "invalid_check_name";
+        };
+      };
       expectedFragment = "has invalid Module suite metadata";
     };
     emptyPositiveTests = {
-      expression = harness.validateFixture path (fixture // { tests = { }; });
+      expression = validateWith { tests = { }; };
       expectedFragment = "must define at least one positive test";
     };
     malformedPositiveTest = {
-      expression = harness.validateFixture path (
-        fixture
-        // {
-          tests.testExample = {
-            expr = true;
-          };
-        }
-      );
+      expression = validateWith { tests.testExample.expr = true; };
       expectedFragment = "contains invalid positive tests";
     };
     unknownPositiveTestField = {
-      expression = harness.validateFixture path (
-        fixture
-        // {
-          tests.testExample = fixture.tests.testExample // {
-            unexpected = true;
-          };
-        }
-      );
+      expression = validateWith {
+        tests.testExample = fixture.tests.testExample // {
+          unexpected = true;
+        };
+      };
       expectedFragment = "contains invalid positive tests";
     };
     missingFailureExpression = {
-      expression = harness.validateFixture path (
-        fixture
-        // {
-          failureCases.exampleFailure = removeAttrs fixture.failureCases.exampleFailure [ "expression" ];
-        }
-      );
+      expression = validateWith {
+        failureCases.exampleFailure = removeAttrs fixture.failureCases.exampleFailure [ "expression" ];
+      };
       expectedFragment = "contains invalid failure cases";
     };
     emptyExpectedFragments = {
@@ -103,43 +71,36 @@ let
       expectedFragment = "contains invalid failure cases";
     };
     evaluationCompleteFailureCase = {
-      expression = harness.validateFixture path (
-        fixture
-        // {
-          meta = fixture.meta // {
-            execution = "evaluation-complete";
-            hestiaGroup = null;
-          };
-        }
-      );
+      expression = validateWith {
+        meta = fixture.meta // {
+          execution = "evaluation-complete";
+          hestiaGroup = null;
+        };
+      };
       expectedFragment = "evaluation-complete suites cannot define failure cases";
     };
     duplicateSuitePath = {
-      expression = force (
-        harness.validateSuiteIdentities [
-          {
-            inherit fixture path;
-          }
-          {
-            inherit fixture path;
-          }
-        ]
-      );
+      expression = harness.validateSuiteIdentities [
+        {
+          inherit fixture path;
+        }
+        {
+          inherit fixture path;
+        }
+      ];
       expectedFragment = "Module suite paths must be unique";
     };
     duplicateSuiteCheckName = {
-      expression = force (
-        harness.validateSuiteIdentities [
-          {
-            inherit fixture;
-            path = "/repo/modules/feature-a/_tests/fixture.suite.nix";
-          }
-          {
-            inherit fixture;
-            path = "/repo/modules/feature-b/_tests/fixture.suite.nix";
-          }
-        ]
-      );
+      expression = harness.validateSuiteIdentities [
+        {
+          inherit fixture;
+          path = "/repo/modules/feature-a/_tests/fixture.suite.nix";
+        }
+        {
+          inherit fixture;
+          path = "/repo/modules/feature-b/_tests/fixture.suite.nix";
+        }
+      ];
       expectedFragment = "Module suite check names must be unique";
     };
   };
