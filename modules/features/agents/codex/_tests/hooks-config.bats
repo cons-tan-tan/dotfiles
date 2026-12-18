@@ -44,6 +44,8 @@ run_reconcile() {
 @test "runtime and prebuilt payloads preserve user settings and converge to identical config" {
   printf 'preserved = "user-owned"\n' > "$TARGET"
   chmod 640 "$TARGET"
+  cp -p "$TARGET" "$BATS_TEST_TMPDIR/initial.toml"
+
   run_reconcile --state-generator "$CODEX_HOOK_STATE_TEST_GENERATOR/bin/codex-managed-hooks-state"
   [ "$status" -eq 0 ]
   [ "$(file_mode "$TARGET")" = 640 ]
@@ -52,10 +54,13 @@ run_reconcile() {
   rg -F 'trusted_hash = "sha256:fixture"' "$TARGET"
   cp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
 
-  run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
-  [ "$status" -eq 0 ]
-  cmp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
-  [ "$(file_mode "$TARGET")" = 640 ]
+  mv "$BATS_TEST_TMPDIR/initial.toml" "$TARGET"
+  for _ in 1 2; do
+    run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+    [ "$status" -eq 0 ]
+    cmp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
+    [ "$(file_mode "$TARGET")" = 640 ]
+  done
   assert_cleaned_up
 }
 
