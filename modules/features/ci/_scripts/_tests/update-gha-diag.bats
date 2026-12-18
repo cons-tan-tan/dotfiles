@@ -667,28 +667,44 @@ assert_unpublished() {
   assert_unpublished
 }
 
-@test "updater restores every output when the final commit fails" {
-  make_update_fixture
-  local real_mv file
-  real_mv=$(command -v mv)
-  for file in "${VENDOR_FILES[@]}"; do
-    printf 'old-%s\n' "${file##*/}" >"$file"
-  done
-  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/before-failure"
-
+fail_publication_at() {
   write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
-if [[ ${GHA_DIAG_FAIL_COMMIT-} == true && ${1-} == *.update.* && ${1-} != *.backup && ${2-} == */vendor/LICENSE ]]; then
+if [[ $1 == *.update.* && $1 != *.backup && $2 == */"$FAIL_AT" ]]; then
+  printf '%s\n' "$VENDOR_DIR"/*
   exit 75
 fi
 exec "$REAL_MV" "$@"
 SH
 
-  run_updater GHA_DIAG_FAIL_COMMIT=true REAL_MV="$real_mv"
-
+  run_updater FAIL_AT="$1" VENDOR_DIR="$VENDOR_DIR" REAL_MV="$(command -v mv)"
   [ "$status" -eq 75 ]
+}
+
+@test "updater restores existing outputs after a partial publication" {
+  make_update_fixture
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    printf 'old-%s\n' "${file##*/}" >"$file"
+  done
+  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/before-failure"
+
+  fail_publication_at vendor/LICENSE
+
   sha256sum --check "$BATS_TEST_TMPDIR/before-failure"
   assert_no_update_files
+}
+
+@test "updater removes newly published files if the final metadata rename fails" {
+  make_update_fixture
+
+  fail_publication_at language-server.json
+
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    grep -Fxq "$file" <<<"$output"
+  done
+  assert_unpublished
 }
 
 @test "updater defers TERM received between rename and state recording" {
