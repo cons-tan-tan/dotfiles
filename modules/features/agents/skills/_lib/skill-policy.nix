@@ -200,22 +200,15 @@ rec {
     let
       context = "skill ${name} customization";
       checkedCustomization = validateCustomization context customization;
-      frontmatter = checkedCustomization.frontmatter;
+      inherit (checkedCustomization.frontmatter) inheritFields excludeFields;
+      effectiveInheritedFields = lib.subtractLists excludeFields (
+        defaultInheritedFields ++ inheritFields
+      );
       source = selectFrontmatterFields effectiveInheritedFields original;
-      explicitInheritedFields = frontmatter.inheritFields;
-      explicitExcludedFields = frontmatter.excludeFields;
-      explicitlyClassifiedFields = lib.unique (
-        defaultInheritedFields ++ explicitInheritedFields ++ explicitExcludedFields
-      );
-      unclassifiedFields = lib.filter (
-        field: !builtins.elem field explicitlyClassifiedFields
-      ) source.fields;
-      declaredFieldsNotInSource = lib.filter (field: !builtins.elem field source.fields) (
-        lib.unique (explicitInheritedFields ++ explicitExcludedFields)
-      );
-      conflictingFieldDecisions = lib.intersectLists explicitInheritedFields explicitExcludedFields;
-      inheritedFields = lib.unique (defaultInheritedFields ++ frontmatter.inheritFields);
-      effectiveInheritedFields = lib.subtractLists frontmatter.excludeFields inheritedFields;
+      declaredFields = lib.unique (inheritFields ++ excludeFields);
+      unclassifiedFields = lib.subtractLists (defaultInheritedFields ++ declaredFields) source.fields;
+      declaredFieldsNotInSource = lib.subtractLists source.fields declaredFields;
+      conflictingFieldDecisions = lib.intersectLists inheritFields excludeFields;
       customized = applyCustomization {
         inherit name root;
         customization = checkedCustomization;
