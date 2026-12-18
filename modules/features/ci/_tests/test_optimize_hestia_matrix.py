@@ -309,16 +309,32 @@ class PlanCollectionTests(unittest.TestCase):
 
 
 class MatrixBoundaryTests(unittest.TestCase):
-    def test_conservation_rejects_missing_duplicate_and_reassigned_work(self):
-        original = matrix_assignments([row("first", 1), row("second", 2)])
-        alternatives = [
-            [row("first", 1)],
-            [row("first", 1), row("first", 1)],
-            [row("first", 1), row("second", 2, os="self-hosted")],
-        ]
-        for alternative in alternatives:
-            with self.subTest(alternative=alternative), self.assertRaises(ValueError):
-                validate_conservation(original, alternative)
+    def test_conservation_rejects_missing_and_reassigned_work(self):
+        first = row("first", 1)
+        original = matrix_assignments([first, row("second", 2)])
+        with self.assertRaisesRegex(ValueError, "does not conserve"):
+            validate_conservation(original, [first])
+        with self.assertRaisesRegex(ValueError, "does not conserve"):
+            validate_conservation(original, [first, row("second", 2, os="self-hosted")])
+
+    def test_duplicate_installables_cannot_hide_behind_an_unchanged_assignment(self):
+        first = row("first", 1)
+        second = row("second", 2)
+        original = matrix_assignments([first, second])
+        duplicate = (drv(1, "first"),)
+        with self.assertRaisesRegex(ValueError, "row contains duplicate installables"):
+            validate_conservation(
+                original, [row("first", 1, extra_roots=duplicate), second]
+            )
+        with self.assertRaisesRegex(ValueError, "installable more than once"):
+            validate_conservation(
+                original, [first, row("second", 2, extra_roots=duplicate)]
+            )
+
+    def test_row_must_schedule_its_representative(self):
+        unscheduled = row("first", 1) | {"installables": drv(2, "second") + "^*"}
+        with self.assertRaisesRegex(ValueError, "representative is not scheduled"):
+            matrix_assignments([unscheduled])
 
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}
