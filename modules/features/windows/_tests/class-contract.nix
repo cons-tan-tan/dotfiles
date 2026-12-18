@@ -6,6 +6,14 @@
 }:
 let
   describeWsl = config: {
+    storeSourcesTracked =
+      builtins.all
+        (file: !(lib.hasPrefix "${builtins.storeDir}/" file.source) || builtins.hasContext file.source)
+        (
+          lib.concatMap (deployment: deployment.files) (
+            builtins.attrValues config.dotfiles.windows.deployments
+          )
+        );
     activations = {
       files = config.home.activation.deployWindowsCompanion.after;
       static = config.home.activation.deployWindowsCompanionStatic.after;
@@ -27,6 +35,7 @@ let
     else
       file.source;
   expectedDelivery = {
+    storeSourcesTracked = true;
     activations = {
       files = [ "writeBoundary" ];
       static = [ "linkGeneration" ];
