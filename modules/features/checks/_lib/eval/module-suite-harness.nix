@@ -59,7 +59,7 @@ let
         name:
         let
           checkExpectedFragments = lib.concatMapStringsSep "\n" (expectedFragment: ''
-            if ! rg --fixed-strings --quiet -- ${lib.escapeShellArg expectedFragment} "$TMPDIR/${name}.diagnostic"; then
+            if ! ${pkgs.ripgrep}/bin/rg --fixed-strings --quiet -- ${lib.escapeShellArg expectedFragment} "$TMPDIR/${name}.diagnostic"; then
               printf 'unexpected Module suite diagnostic: %s\n' ${lib.escapeShellArg name} >&2
               printf 'expected fragment: %s\n' ${lib.escapeShellArg expectedFragment} >&2
               head -c 4096 "$TMPDIR/${name}.diagnostic" >&2
@@ -69,7 +69,7 @@ let
           '') fixture.failureCases.${name}.expectedFragments;
         in
         ''
-          if nix-instantiate \
+          if ${pkgs.nix}/bin/nix-instantiate \
             --log-format internal-json \
             --eval \
             --strict \
@@ -81,7 +81,7 @@ let
             exit 1
           fi
 
-          if ! jq --raw-input --raw-output --slurp -f ${./root-diagnostic.jq} "$TMPDIR/${name}.stderr" >"$TMPDIR/${name}.diagnostic"; then
+          if ! ${pkgs.jq}/bin/jq --raw-input --raw-output --slurp -f ${./root-diagnostic.jq} "$TMPDIR/${name}.stderr" >"$TMPDIR/${name}.diagnostic"; then
             printf 'could not extract root Module suite diagnostic: %s\n' ${lib.escapeShellArg name} >&2
             head -c 4096 "$TMPDIR/${name}.stderr" >&2
             printf '\n' >&2
@@ -92,22 +92,16 @@ let
         ''
       ) failureCaseNames;
       check = builtins.seq positiveResult (
-        pkgs.runCommand checkName
-          {
-            nativeBuildInputs = [
-              pkgs.jq
-              pkgs.nix
-              pkgs.ripgrep
-            ];
-          }
-          ''
+        pkgs.runCommand checkName { } ''
+          ${lib.optionalString (failureCaseNames != [ ]) ''
             set -euo pipefail
             export NIX_STATE_DIR="$TMPDIR/nix-state"
             export XDG_CACHE_HOME="$TMPDIR/xdg-cache"
             mkdir -p "$NIX_STATE_DIR/profiles/per-user" "$XDG_CACHE_HOME"
             ${runFailureCases}
-            touch "$out"
-          ''
+          ''}
+          touch "$out"
+        ''
       );
     in
     {
