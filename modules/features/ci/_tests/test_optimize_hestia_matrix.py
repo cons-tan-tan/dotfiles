@@ -24,7 +24,7 @@ from optimize_hestia_matrix import (
     optimize_rows,
     query_requisites,
 )
-from validate_hestia_matrix import validate_conservation
+from validate_hestia_matrix import matrix_assignments, validate_conservation
 
 
 def drv(index: int, name: str) -> str:
@@ -51,6 +51,7 @@ def row(
 
 class OptimizeRowsTests(unittest.TestCase):
     def optimize(self, rows, plans, *, minimum=1):
+        original = matrix_assignments(rows)
         result = optimize_rows(
             rows,
             plans,
@@ -58,9 +59,7 @@ class OptimizeRowsTests(unittest.TestCase):
             min_shared_derivations=minimum,
             min_shared_ratio=0.25,
         )
-        validate_conservation(
-            json.dumps({"include": rows}), json.dumps({"include": result})
-        )
+        validate_conservation(original, result)
         return result
 
     def test_merges_shared_work_within_the_derivation_count_limit(self):
@@ -300,16 +299,16 @@ class PlanCollectionTests(unittest.TestCase):
 
 class MatrixBoundaryTests(unittest.TestCase):
     def test_conservation_rejects_missing_duplicate_and_reassigned_work(self):
-        original = {"include": [row("first", 1), row("second", 2)]}
+        original = matrix_assignments([row("first", 1), row("second", 2)])
         alternatives = [
-            {"include": [row("first", 1)]},
-            {"include": [row("first", 1), row("first", 1)]},
-            {"include": [row("first", 1), row("second", 2, os="self-hosted")]},
+            [row("first", 1)],
+            [row("first", 1), row("first", 1)],
+            [row("first", 1), row("second", 2, os="self-hosted")],
         ]
         for alternative in alternatives:
             with self.subTest(alternative=alternative):
                 with self.assertRaises(ValueError):
-                    validate_conservation(json.dumps(original), json.dumps(alternative))
+                    validate_conservation(original, alternative)
 
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}

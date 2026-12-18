@@ -128,15 +128,24 @@ SH
 
   run_hestia_matrix_optimization "$matrix"
   [ "$status" -eq 0 ]
+  local optimized
+  optimized=$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")
   run jq -e '
     .include | length == 2
     and .[0].name == "configurations+eval-tests"
     and (.[0].installables | contains("configurations.drv^*"))
     and (.[0].installables | contains("eval-tests.drv^*"))
     and .[1].name == "quality"
-  ' <<<"$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")"
+  ' <<<"$optimized"
   [ "$status" -eq 0 ]
   [[ $(<"$MATRIX_SUMMARY") == *"Status: optimized; static groups: 3; build jobs: 2."* ]]
+
+  HESTIA_ORIGINAL_MATRIX="$matrix" run_hestia_matrix_validation "$optimized" 12
+  [ "$status" -eq 0 ]
+  HESTIA_ORIGINAL_MATRIX="$matrix" run_hestia_matrix_validation "${optimized/ubuntu-latest/self-hosted}" 12
+  [ "$status" -ne 0 ]
+  [[ $output == *"does not conserve Hestia assignments"* ]]
+  [ ! -s "$MATRIX_OUTPUT" ]
 }
 
 @test "system matrix optimization falls back after a dry-run failure" {

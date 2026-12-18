@@ -18,6 +18,7 @@ from pathlib import Path
 from validate_hestia_matrix import (
     RunnerKey,
     encode_matrix,
+    matrix_assignments,
     require_env,
     runner_key,
     validate_conservation,
@@ -308,9 +309,8 @@ def write_summary(
 
 
 def main() -> None:
-    raw_matrix = require_env("HESTIA_MATRIX")
     rows = validated_rows(
-        raw_matrix,
+        require_env("HESTIA_MATRIX"),
         require_env("HESTIA_ANY_JOBS"),
         require_env("SYSTEM"),
     )
@@ -328,6 +328,7 @@ def main() -> None:
     timeout = parse_int(
         "MATRIX_OPTIMIZER_DRY_RUN_TIMEOUT_SECONDS", "30", minimum=1, maximum=300
     )
+    original = matrix_assignments(rows)
     # Fallback returns the original rows directly, independent of merge rules.
     optimized_rows = rows
     plans = None
@@ -347,8 +348,8 @@ def main() -> None:
         print(f"::warning::Hestia matrix optimization skipped: {error}")
 
     duration_ms = round((time.monotonic() - started) * 1000)
+    validate_conservation(original, optimized_rows)
     matrix = encode_matrix(optimized_rows)
-    validate_conservation(raw_matrix, matrix)
     with Path(require_env("GITHUB_OUTPUT")).open("a", encoding="utf-8") as output:
         output.write(f"matrix={matrix}\n")
     write_summary(rows, optimized_rows, plans, status, duration_ms)

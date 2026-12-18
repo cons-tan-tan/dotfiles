@@ -24,13 +24,6 @@ def is_nonempty_string(value: object) -> bool:
     return isinstance(value, str) and bool(value)
 
 
-def parse_matrix(raw_matrix: str) -> object:
-    try:
-        return json.loads(raw_matrix)
-    except json.JSONDecodeError as error:
-        raise ValueError("Hestia matrix is not valid JSON") from error
-
-
 def validate_row(row: object, expected_system: str) -> str:
     if not isinstance(row, dict):
         raise ValueError("Hestia matrix row must be an object")
@@ -62,7 +55,11 @@ def validated_rows(
     any_jobs: str,
     expected_system: str,
 ) -> list[dict[str, object]]:
-    matrix = parse_matrix(raw_matrix)
+    try:
+        matrix = json.loads(raw_matrix)
+    except json.JSONDecodeError as error:
+        raise ValueError("Hestia matrix is not valid JSON") from error
+
     if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
         raise ValueError("Hestia matrix must contain an include array")
 
@@ -87,12 +84,9 @@ def runner_key(row: dict[str, object]) -> RunnerKey:
     return str(row["system"]), tuple(sorted(str(label) for label in row["os"]))
 
 
-def matrix_assignments(matrix: dict[str, object]) -> dict[str, RunnerKey]:
-    rows = matrix["include"]
-    assert isinstance(rows, list)
+def matrix_assignments(rows: Sequence[dict[str, object]]) -> dict[str, RunnerKey]:
     result: dict[str, RunnerKey] = {}
     for row in rows:
-        assert isinstance(row, dict)
         values = shlex.split(str(row["installables"]))
         if len(values) != len(set(values)):
             raise ValueError("matrix row contains duplicate installables")
@@ -106,12 +100,10 @@ def matrix_assignments(matrix: dict[str, object]) -> dict[str, RunnerKey]:
     return result
 
 
-def validate_conservation(original_raw: str, optimized_raw: str) -> None:
-    original = parse_matrix(original_raw)
-    optimized = parse_matrix(optimized_raw)
-    original_assignments = matrix_assignments(original)
-    optimized_assignments = matrix_assignments(optimized)
-    if original_assignments != optimized_assignments:
+def validate_conservation(
+    original: dict[str, RunnerKey], optimized: Sequence[dict[str, object]]
+) -> None:
+    if original != matrix_assignments(optimized):
         raise ValueError("optimized matrix does not conserve Hestia assignments")
 
 
@@ -132,15 +124,13 @@ def validate_output_limit(raw_limit: str) -> int:
 
 def main() -> None:
     any_jobs = require_env("HESTIA_ANY_JOBS")
+    system = require_env("SYSTEM")
+    rows = validated_rows(require_env("HESTIA_MATRIX"), any_jobs, system)
     original_matrix = os.environ.get("HESTIA_ORIGINAL_MATRIX")
-    rows = validated_rows(
-        require_env("HESTIA_MATRIX"),
-        any_jobs,
-        require_env("SYSTEM"),
-    )
-    matrix = encode_matrix(rows)
     if original_matrix is not None:
-        validate_conservation(original_matrix, matrix)
+        original = validated_rows(original_matrix, any_jobs, system)
+        validate_conservation(matrix_assignments(original), rows)
+    matrix = encode_matrix(rows)
     manifest_version = validate_manifest_version(
         require_env("HESTIA_MANIFEST_VERSION"), any_jobs
     )
