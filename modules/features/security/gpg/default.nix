@@ -1,5 +1,6 @@
 { config, ... }:
 let
+  gpg = config.flake.modules.homeManager.security-gpg;
   inherit (import ./_data/gpg.nix) cacheTtl sshKeygrips;
 in
 {
@@ -69,44 +70,29 @@ in
       ];
     };
 
-  flake.modules.homeManager.security-gpg-linux = {
+  flake.modules.homeManager.security-gpg-linux = { pkgs, ... }: {
     key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-linux";
-    imports = [
-      config.flake.modules.homeManager.security-gpg
-      ({ pkgs, ... }: {
-        services.gpg-agent.pinentry.package = pkgs.pinentry-curses;
-      })
-    ];
+    imports = [ gpg ];
+    services.gpg-agent.pinentry.package = pkgs.pinentry-curses;
   };
 
-  flake.modules.homeManager.security-gpg-wsl = {
+  flake.modules.homeManager.security-gpg-wsl = { lib, pkgs, ... }: {
     key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-wsl";
-    imports = [
-      config.flake.modules.homeManager.security-gpg
-      (
-        { lib, pkgs, ... }:
-        {
-          services.gpg-agent = {
-            pinentry.package = null;
-            extraConfig = ''
-              pinentry-program /mnt/c/Program Files/Gpg4win/bin/pinentry.exe
-            '';
-          };
-          systemd.user.services.set-SSH_AUTH_SOCK.Service.ExecStart = lib.mkForce (
-            lib.getExe pkgs.dotfilesPackages.wsl-set-ssh-auth-sock
-          );
-        }
-      )
-    ];
+    imports = [ gpg ];
+    services.gpg-agent = {
+      pinentry.package = null;
+      extraConfig = ''
+        pinentry-program /mnt/c/Program Files/Gpg4win/bin/pinentry.exe
+      '';
+    };
+    systemd.user.services.set-SSH_AUTH_SOCK.Service.ExecStart = lib.mkForce (
+      lib.getExe pkgs.dotfilesPackages.wsl-set-ssh-auth-sock
+    );
   };
 
-  flake.modules.homeManager.security-gpg-darwin = {
+  flake.modules.homeManager.security-gpg-darwin = { pkgs, ... }: {
     key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-darwin";
-    imports = [
-      config.flake.modules.homeManager.security-gpg
-      ({ pkgs, ... }: {
-        services.gpg-agent.pinentry.package = pkgs.pinentry_mac;
-      })
-    ];
+    imports = [ gpg ];
+    services.gpg-agent.pinentry.package = pkgs.pinentry_mac;
   };
 }
