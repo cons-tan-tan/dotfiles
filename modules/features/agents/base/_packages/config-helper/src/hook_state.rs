@@ -72,7 +72,7 @@ pub fn build_payload_for_specs(
             )));
         }
         let hook = matching[0];
-        let state_event = state_event_name(&spec.event_name)?;
+        let (_, state_event) = event_names(&spec.event_name)?;
         let suffix = validated_state_suffix_for_event(&hook.key, state_event)?;
         state.insert(
             format!("{hooks_json_path}:{suffix}"),
@@ -113,7 +113,7 @@ pub fn validate_specs(specs: &[HookSpec]) -> Result<()> {
 }
 
 fn validate_spec(spec: &HookSpec) -> Result<()> {
-    state_event_name(&spec.event_name)?;
+    event_names(&spec.event_name)?;
     if spec.handler_type != "command" || spec.command.trim().is_empty() || spec.timeout_sec == 0 {
         return Err(AppError::new(format!(
             "agent-config-helper: invalid managed {} hook manifest entry",
@@ -123,26 +123,30 @@ fn validate_spec(spec: &HookSpec) -> Result<()> {
     Ok(())
 }
 
-pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {
-    match event_name {
-        "sessionStart" => Ok("SessionStart"),
-        "userPromptSubmit" => Ok("UserPromptSubmit"),
-        "preToolUse" => Ok("PreToolUse"),
-        _ => Err(AppError::new(format!(
-            "agent-config-helper: unsupported managed hook event: {event_name}"
-        ))),
+// Manifest and app-server name, hooks.json name, trust-state key.
+const EVENT_NAMES: &[(&str, &str, &str)] = &[
+    ("sessionStart", "SessionStart", "session_start"),
+    ("userPromptSubmit", "UserPromptSubmit", "user_prompt_submit"),
+    ("preToolUse", "PreToolUse", "pre_tool_use"),
+];
+
+fn event_names(event_name: &str) -> Result<(&'static str, &'static str)> {
+    for &(manifest, hooks, state) in EVENT_NAMES {
+        if manifest == event_name {
+            return Ok((hooks, state));
+        }
     }
+    Err(AppError::new(format!(
+        "agent-config-helper: unsupported managed hook event: {event_name}"
+    )))
 }
 
-fn state_event_name(event_name: &str) -> Result<&'static str> {
-    match event_name {
-        "sessionStart" => Ok("session_start"),
-        "userPromptSubmit" => Ok("user_prompt_submit"),
-        "preToolUse" => Ok("pre_tool_use"),
-        _ => Err(AppError::new(format!(
-            "agent-config-helper: unsupported managed hook event: {event_name}"
-        ))),
-    }
+pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {
+    event_names(event_name).map(|(hooks, _)| hooks)
+}
+
+pub(crate) fn is_hooks_json_event(event: &str) -> bool {
+    EVENT_NAMES.iter().any(|&(_, hooks, _)| hooks == event)
 }
 
 fn validated_state_suffix_for_event(key: &str, expected_event: &str) -> Result<String> {

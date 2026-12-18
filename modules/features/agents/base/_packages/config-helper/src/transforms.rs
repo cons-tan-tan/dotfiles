@@ -4,7 +4,7 @@ use serde_json::{Map, Number, Value};
 use toml_edit::{DocumentMut, Item, Value as TomlValue};
 
 use crate::error::{AppError, Result};
-use crate::hook_state::{HookSpec, hooks_event_name, validate_specs};
+use crate::hook_state::{HookSpec, hooks_event_name, is_hooks_json_event, validate_specs};
 
 pub fn claude_select_integration(settings: &Value) -> Result<Value> {
     let source = match settings {
@@ -135,7 +135,7 @@ pub fn codex_append_command_hook(
     command: &str,
     timeout: u64,
 ) -> Result<Value> {
-    if !matches!(event, "SessionStart" | "UserPromptSubmit" | "PreToolUse") {
+    if !is_hooks_json_event(event) {
         return Err(shape_error(format!(
             "unsupported managed Codex hook event {event}"
         )));
