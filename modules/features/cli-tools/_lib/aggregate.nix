@@ -100,13 +100,13 @@ let
   # emissions are idempotent; distinct declarations for the same ID remain an
   # error below.
   checked = lib.unique (map validateEntry entries);
-  ids = map (entry: entry.id) checked;
+  duplicateIds = duplicates (map (entry: entry.id) checked);
   wingetEntries = builtins.filter (entry: entry.winget != null) checked;
-  wingetIds = map (entry: entry.id) wingetEntries;
-  packageIds = map (entry: entry.winget.packageId) wingetEntries;
+  duplicatePackageIds = duplicates (map (entry: entry.winget.packageId) wingetEntries);
   dependenciesFor = entry: entry.winget.dependsOn or [ ];
   unresolvedDependencies = lib.concatMap (
-    entry: builtins.filter (dependency: !(builtins.elem dependency wingetIds)) (dependenciesFor entry)
+    entry:
+    builtins.filter (dependency: !(builtins.hasAttr dependency dependencyGraph)) (dependenciesFor entry)
   ) wingetEntries;
   selfDependencies = builtins.filter (
     entry: builtins.elem entry.id (dependenciesFor entry)
@@ -128,10 +128,10 @@ let
   cyclicIds = builtins.filter hasCycleFrom (builtins.attrNames dependencyGraph);
 in
 assert lib.assertMsg (
-  duplicates ids == [ ]
-) "cli-tools contains duplicate IDs: ${lib.concatStringsSep ", " (duplicates ids)}";
-assert lib.assertMsg (duplicates packageIds == [ ])
-  "cli-tools contains duplicate WinGet package IDs: ${lib.concatStringsSep ", " (duplicates packageIds)}";
+  duplicateIds == [ ]
+) "cli-tools contains duplicate IDs: ${lib.concatStringsSep ", " duplicateIds}";
+assert lib.assertMsg (duplicatePackageIds == [ ])
+  "cli-tools contains duplicate WinGet package IDs: ${lib.concatStringsSep ", " duplicatePackageIds}";
 assert lib.assertMsg (unresolvedDependencies == [ ])
   "cli-tools contains unresolved WinGet dependencies: ${lib.concatStringsSep ", " unresolvedDependencies}";
 assert lib.assertMsg (
