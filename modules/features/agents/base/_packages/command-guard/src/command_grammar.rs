@@ -16,13 +16,9 @@ pub enum Classification {
     },
 }
 
-enum StageMatch {
-    Matched {
-        token: String,
-        next_index: usize,
-        selector_index: usize,
-    },
-    Stop,
+struct StageMatch {
+    token: String,
+    index: usize,
 }
 
 enum TerminalScan {
@@ -53,18 +49,13 @@ pub(crate) fn classify_with_boundary(
     let mut selector_indices = Vec::new();
     let mut word_index = 1;
     while let Some(stage) = grammar.stages.iter().find(|stage| stage.at == path) {
-        match scan_stage(&words[word_index..], grammar, stage)? {
-            StageMatch::Matched {
-                token,
-                next_index,
-                selector_index,
-            } => {
-                path.push(token);
-                selector_indices.push(word_index + selector_index);
-                word_index += next_index;
-            }
-            StageMatch::Stop => break,
-        }
+        let Some(matched) = scan_stage(&words[word_index..], grammar, stage)? else {
+            break;
+        };
+        path.push(matched.token);
+        let selector_index = word_index + matched.index;
+        selector_indices.push(selector_index);
+        word_index = selector_index + 1;
     }
     let boundary = match (
         executable,
@@ -188,9 +179,9 @@ fn scan_stage(
     words: &[Word],
     grammar: &CommandGrammar,
     stage: &CommandGrammarStage,
-) -> Result<StageMatch> {
+) -> Result<Option<StageMatch>> {
     let mut index = 0;
-    let mut option_selector: Option<(String, usize)> = None;
+    let mut option_selector = None;
     let mut deferred_unknown: Option<String> = None;
     while let Some(word) = words.get(index) {
         let Some(value) = word.static_value() else {
@@ -217,7 +208,7 @@ fn scan_stage(
             if stage.selector == SelectorKind::Option
                 && let Some(token) = stage.aliases.get(&option)
             {
-                record_option_selector(&mut option_selector, token, index + 1)?;
+                record_option_selector(&mut option_selector, token, index)?;
                 index += 1;
                 continue;
             }
@@ -263,7 +254,7 @@ fn scan_stage(
                 if stage.selector == SelectorKind::Option
                     && let Some(token) = stage.aliases.get(&option)
                 {
-                    record_option_selector(&mut option_selector, token, index + 1)?;
+                    record_option_selector(&mut option_selector, token, index)?;
                     continue;
                 }
                 if grammar.terminal_options.contains(&option) {
@@ -306,54 +297,49 @@ fn scan_stage(
                 if let Some(reason) = deferred_unknown {
                     return Err(GuardError::Policy(reason));
                 }
-                return Ok(StageMatch::Matched {
+                return Ok(Some(StageMatch {
                     token: token.clone(),
-                    next_index: index + 1,
-                    selector_index: index,
-                });
+                    index,
+                }));
             }
             if deferred_unknown.is_some() {
                 index += 1;
                 continue;
             }
-            return unknown(
-                stage.unknown_selector,
-                &format!("unknown command selector {value:?} at {:?}", stage.at),
-            );
+            return match stage.unknown_selector {
+                UnknownBehavior::Deny => Err(GuardError::Policy(format!(
+                    "unknown command selector {value:?} at {:?}",
+                    stage.at
+                ))),
+                UnknownBehavior::Ignore => Ok(None),
+            };
         }
         index += 1;
     }
 
-    if let Some((token, next_index)) = option_selector {
-        Ok(StageMatch::Matched {
-            token,
-            selector_index: next_index - 1,
-            next_index,
-        })
-    } else if let Some(reason) = deferred_unknown {
-        if stage.selector == SelectorKind::Positional
-            && stage.unknown_selector == UnknownBehavior::Ignore
-        {
-            Ok(StageMatch::Stop)
-        } else {
-            Err(GuardError::Policy(reason))
-        }
-    } else {
-        Ok(StageMatch::Stop)
+    if option_selector.is_none()
+        && let Some(reason) = deferred_unknown
+        && stage.selector == SelectorKind::Option
+    {
+        return Err(GuardError::Policy(reason));
     }
+    Ok(option_selector)
 }
 
 fn record_option_selector(
-    selected: &mut Option<(String, usize)>,
+    selected: &mut Option<StageMatch>,
     token: &str,
-    next_index: usize,
+    index: usize,
 ) -> Result<()> {
     if selected.is_some() {
         return Err(GuardError::Policy(
             "multiple operation selectors were found in one guarded command".to_owned(),
         ));
     }
-    *selected = Some((token.to_owned(), next_index));
+    *selected = Some(StageMatch {
+        token: token.to_owned(),
+        index,
+    });
     Ok(())
 }
 
@@ -494,13 +480,6 @@ fn option_values_end(
     }
     let remaining = arity.saturating_sub(usize::from(attached));
     Ok(option_index + 1 + remaining)
-}
-
-fn unknown(behavior: UnknownBehavior, reason: &str) -> Result<StageMatch> {
-    match behavior {
-        UnknownBehavior::Deny => Err(GuardError::Policy(reason.to_owned())),
-        UnknownBehavior::Ignore => Ok(StageMatch::Stop),
-    }
 }
 
 #[cfg(test)]
