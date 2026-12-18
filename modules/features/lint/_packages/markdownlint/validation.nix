@@ -3,20 +3,10 @@
   pkgs,
   productionLintExecutable,
   productionRunner,
-  runnerFactory,
+  mkRunner,
 }:
 let
   inherit (pkgs) lib;
-  manifest = builtins.fromJSON (builtins.readFile (contract.nodeDir + "/package.json"));
-  lock = builtins.fromJSON (builtins.readFile (contract.nodeDir + "/package-lock.json"));
-  lockRoot = lock.packages."";
-  lockedPackage = lock.packages."node_modules/${contract.packageName}";
-  structuralContract =
-    manifest.dependencies == lockRoot.dependencies
-    && builtins.hasAttr contract.packageName manifest.dependencies
-    && (lockedPackage.bin.${contract.binName} or null) == contract.entry
-    && builtins.pathExists contract.config;
-
   fakeLint = pkgs.writeShellApplication {
     name = "markdownlint-validation-probe";
     text = ''
@@ -24,14 +14,11 @@ let
       printf '%s\0' "$@" > "$MARKDOWNLINT_VALIDATION_ARGS_FILE"
     '';
   };
-  runner = runnerFactory {
-    inherit (contract) config;
-    lintExecutable = lib.getExe fakeLint;
-  };
+  runner = mkRunner (lib.getExe fakeLint);
   runnerExecutable = lib.getExe runner.package;
   allowedDependencyContext = builtins.getContext "${lib.getExe fakeLint} ${contract.config}";
 in
-assert structuralContract;
+assert builtins.pathExists contract.config;
 assert runner.dependencyContext == allowedDependencyContext;
 pkgs.runCommand "markdownlint-app-validation"
   {

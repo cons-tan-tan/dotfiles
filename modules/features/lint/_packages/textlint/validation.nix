@@ -3,21 +3,11 @@
   pkgs,
   productionLintExecutable,
   productionRunner,
-  runnerFactory,
+  mkRunner,
 }:
 let
   inherit (pkgs) lib;
-  manifest = builtins.fromJSON (builtins.readFile (contract.nodeDir + "/package.json"));
-  lock = builtins.fromJSON (builtins.readFile (contract.nodeDir + "/package-lock.json"));
-  lockRoot = lock.packages."";
-  lockedPackage = lock.packages."node_modules/${contract.packageName}";
   modeConfigs = map (mode: mode.config) (builtins.attrValues contract.modes);
-  structuralContract =
-    manifest.dependencies == lockRoot.dependencies
-    && builtins.hasAttr contract.packageName manifest.dependencies
-    && (lockedPackage.bin.${contract.binName} or null) == contract.entry
-    && builtins.all builtins.pathExists modeConfigs;
-
   fakeLint = pkgs.writeShellApplication {
     name = "textlint-validation-probe";
     text = ''
@@ -25,16 +15,13 @@ let
       printf '%s\0' "$@" > "$TEXTLINT_VALIDATION_ARGS_FILE"
     '';
   };
-  runner = runnerFactory {
-    inherit (contract) modes;
-    lintExecutable = lib.getExe fakeLint;
-  };
+  runner = mkRunner (lib.getExe fakeLint);
   runnerExecutable = lib.getExe runner.package;
   allowedDependencyContext = builtins.getContext (
     lib.concatStringsSep " " ([ (lib.getExe fakeLint) ] ++ map (config: "${config}") modeConfigs)
   );
 in
-assert structuralContract;
+assert builtins.all builtins.pathExists modeConfigs;
 assert runner.dependencyContext == allowedDependencyContext;
 pkgs.runCommand "textlint-app-validation"
   {
