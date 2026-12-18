@@ -6,7 +6,6 @@
   repositoryFiles,
 }:
 let
-  modulesRoot = repoRoot + "/modules";
   catalog = import ../_interface/rust-projects.nix {
     inherit
       ciCheck
@@ -14,21 +13,9 @@ let
       pkgs
       repoRoot
       ;
-    inherit (repositoryFiles) descriptors;
+    files = repositoryFiles;
   };
   inherit (catalog) projects;
-
-  sourceFiles = lib.filesystem.listFilesRecursive modulesRoot;
-  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
-  discoveredManifests = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.toml") sourceFiles
-  );
-  discoveredLockfiles = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.lock") sourceFiles
-  );
-  currentInventory = catalog.inventory {
-    inherit discoveredLockfiles discoveredManifests;
-  };
 
   localProjects = builtins.filter (project: !project.advisoryOnly) projects;
   advisoryOnlyProjects = builtins.filter (project: project.advisoryOnly) projects;
@@ -86,7 +73,7 @@ let
 in
 {
   testProjectInventory = {
-    expr = currentInventory;
+    expr = catalog.inventory;
     expected = {
       manifests = {
         missing = [ ];

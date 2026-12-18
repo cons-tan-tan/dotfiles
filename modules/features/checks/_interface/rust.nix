@@ -11,11 +11,11 @@ let
   rustCatalog = import ./rust-projects.nix {
     inherit
       ciCheck
+      files
       lib
       pkgs
       repoRoot
       ;
-    inherit (files) descriptors;
   };
   rustProjects = rustCatalog.projects;
   rustSubjectSets = map (project: project.subjects or { }) rustProjects;
@@ -35,32 +35,20 @@ let
   ) applicableRustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;
   rustPath = path: repoRoot + "/${path}";
-  cargoFiles =
-    name:
-    map (path: lib.removePrefix "${toString repoRoot}/" (toString path)) (
-      builtins.filter (path: baseNameOf path == name) files.moduleFiles
-    );
-  rustInventory = rustCatalog.inventory {
-    discoveredManifests = cargoFiles "Cargo.toml";
-    discoveredLockfiles = cargoFiles "Cargo.lock";
+  emptyDiff = {
+    missing = [ ];
+    stale = [ ];
+    duplicate = [ ];
   };
-  emptyRustInventory = {
-    manifests = {
-      missing = [ ];
-      stale = [ ];
-      duplicate = [ ];
-    };
-    lockfiles = {
-      missing = [ ];
-      stale = [ ];
-      duplicate = [ ];
-    };
+  emptyInventory = {
+    manifests = emptyDiff;
+    lockfiles = emptyDiff;
   };
   rustInventoryValidation =
-    if rustInventory == emptyRustInventory then
+    if rustCatalog.inventory == emptyInventory then
       null
     else
-      throw "rust project inventory mismatch: ${builtins.toJSON rustInventory}";
+      throw "rust project inventory mismatch: ${builtins.toJSON rustCatalog.inventory}";
   rustLockfiles = map (project: project.lock // { path = rustPath project.lock.path; }) rustProjects;
 
   mkRustClippyCheck =

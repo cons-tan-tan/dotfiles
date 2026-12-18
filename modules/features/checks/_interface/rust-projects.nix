@@ -1,6 +1,6 @@
 {
   ciCheck,
-  descriptors,
+  files,
   lib,
   pkgs,
   repoRoot,
@@ -12,22 +12,15 @@ let
     stale = lib.subtractLists discovered declared;
     duplicate = duplicates declared;
   };
-  inventory =
-    {
-      discoveredManifests,
-      discoveredLockfiles,
-      projectList ? projects,
-    }:
-    let
-      declaredManifests = builtins.filter (path: path != null) (
-        map (project: project.manifest) projectList
-      );
-      declaredLockfiles = map (project: project.lock.path) projectList;
-    in
-    {
-      manifests = inventoryDiff discoveredManifests declaredManifests;
-      lockfiles = inventoryDiff discoveredLockfiles declaredLockfiles;
-    };
+  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
+  cargoFiles =
+    name: map relativePath (builtins.filter (path: baseNameOf path == name) files.moduleFiles);
+  inventory = {
+    manifests = inventoryDiff (cargoFiles "Cargo.toml") (
+      builtins.filter (path: path != null) (map (project: project.manifest) projects)
+    );
+    lockfiles = inventoryDiff (cargoFiles "Cargo.lock") (map (project: project.lock.path) projects);
+  };
 
   mkProject =
     {
@@ -43,7 +36,7 @@ let
       ],
     }:
     let
-      directory = lib.removePrefix "${toString repoRoot}/" (toString root);
+      directory = relativePath root;
     in
     {
       inherit name ciTargets platformPredicate;
@@ -72,7 +65,7 @@ let
       ];
     };
 
-  projectFiles = descriptors [
+  projectFiles = files.descriptors [
     "rust-project.nix"
     "rust-projects.nix"
   ];
