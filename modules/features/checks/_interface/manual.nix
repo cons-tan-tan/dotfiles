@@ -12,6 +12,11 @@
 }:
 let
   descriptorContext = {
+    repositoryHome =
+      if pkgs.stdenv.hostPlatform.isDarwin then
+        flake.darwinConfigurations.${currentTargets.darwin}.config.home-manager.users.${username}
+      else
+        flake.homeConfigurations.${currentTargets.home.linux}.config;
     inherit
       ciCheck
       currentTargets

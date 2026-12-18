@@ -1,20 +1,13 @@
 {
   ciCheck,
-  currentTargets,
-  flake,
   lib,
   pkgs,
+  repositoryHome,
   subjects,
-  username,
 }:
 let
   commandPolicyInterface = import ../_interface/command-policy.nix;
   agentCommandGuard = subjects.agentCommandGuard;
-  repositoryHome =
-    if pkgs.stdenv.hostPlatform.isDarwin then
-      flake.darwinConfigurations.${currentTargets.darwin}.config.home-manager.users.${username}
-    else
-      flake.homeConfigurations.${currentTargets.home.linux}.config;
   agentCommandPolicy = repositoryHome.dotfiles.agentCommandPolicyCompiled;
   agentCommandGuardHook = commandPolicyInterface.mkGuard {
     inherit lib pkgs;
