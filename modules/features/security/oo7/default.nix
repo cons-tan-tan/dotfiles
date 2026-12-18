@@ -8,7 +8,7 @@
         { lib, pkgs, ... }:
         let
           bridge = pkgs.dotfilesPackages.oo7-dpapi-bridge;
-          helper = pkgs.dotfilesPackages.wsl-dpapi;
+          helper = lib.getExe pkgs.dotfilesPackages.wsl-dpapi;
           blob = "%S/oo7-dpapi/login-master.dpapi";
           credentialSocket = "%t/oo7-dpapi-credential.sock";
         in
@@ -35,7 +35,7 @@
             unitConfig.CollectMode = "inactive-or-failed";
             serviceConfig = {
               Type = "oneshot";
-              ExecStart = "${helper}/bin/wsl-dpapi.exe unprotect";
+              ExecStart = "${helper} unprotect";
               StandardInput = "file:${blob}";
               StandardOutput = "socket";
               StandardError = "journal";
@@ -50,7 +50,7 @@
             before = [ "oo7-daemon.service" ];
             serviceConfig = {
               Type = "oneshot";
-              ExecStart = "${lib.getExe bridge} ${helper}/bin/wsl-dpapi.exe ${blob}";
+              ExecStart = "${lib.getExe bridge} ${helper} ${blob}";
               # Stay inactive so every oo7-daemon start gets a fresh blob,
               # keyring, and sentinel verification. This cannot be ExecStartPre
               # on oo7-daemon because its upstream PrivateNetwork sandbox would
@@ -91,7 +91,7 @@
             after = [ "oo7-daemon.service" ];
             serviceConfig = {
               Type = "oneshot";
-              ExecStart = "${lib.getExe' bridge "oo7-unlock-check"}";
+              ExecStart = lib.getExe' bridge "oo7-unlock-check";
               RemainAfterExit = true;
               PrivateNetwork = true;
               PrivateUsers = true;
