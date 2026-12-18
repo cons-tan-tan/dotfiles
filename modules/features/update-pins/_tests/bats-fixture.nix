@@ -16,7 +16,7 @@ let
   beta = pkgs.writeShellApplication {
     name = "update-beta-test";
     text = ''
-      printf 'beta:%s\n' "$*" >>"''${UPDATE_PINS_TEST_LOG:?}"
+      printf 'beta:%s\n' "$@" >>"''${UPDATE_PINS_TEST_LOG:?}"
       if [[ ''${UPDATE_PINS_TEST_FAIL:-} == beta ]]; then
         exit 42
       fi
@@ -34,7 +34,12 @@ let
           description = "Update alpha fixture";
         };
         beta = {
-          command = [ (lib.getExe beta) ];
+          command = [
+            (lib.getExe beta)
+            "two words"
+            ""
+            "two\nlines"
+          ];
           description = "Update beta fixture";
         };
       };

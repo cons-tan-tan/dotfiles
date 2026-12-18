@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# Keep mapfile in this shell so pipefail also catches jq and Git errors.
+shopt -s lastpipe
 
 usage() {
   cat <<'EOF'
@@ -44,7 +46,7 @@ if $list; then
 fi
 
 if ((${#targets[@]} == 0)); then
-  mapfile -t targets < <(jq -r 'keys[]' "$UPDATE_PINS_REGISTRY")
+  jq --raw-output0 'keys[]' "$UPDATE_PINS_REGISTRY" | mapfile -d '' -t targets
 fi
 
 # Validate every target before an updater can have side effects.
@@ -70,9 +72,8 @@ git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
 (
   cd "$work_dir/repo"
   for target in "${targets[@]}"; do
-    mapfile -d '' -t update_command < <(
-      jq -j --arg target "$target" '.[$target].command[] | ., "\u0000"' "$UPDATE_PINS_REGISTRY"
-    )
+    jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \
+      "$UPDATE_PINS_REGISTRY" | mapfile -d '' -t update_command
     printf 'update-pins: updating %s\n' "$target"
     "${update_command[@]}"
   done
@@ -87,9 +88,7 @@ if $check; then
   exit 1
 fi
 
-mapfile -t untracked < <(
-  git -C "$work_dir/repo" ls-files --others --exclude-standard
-)
+git -C "$work_dir/repo" ls-files --others --exclude-standard | mapfile -t untracked
 if ((${#untracked[@]} > 0)); then
   printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
   printf '  %s\n' "${untracked[@]}" >&2

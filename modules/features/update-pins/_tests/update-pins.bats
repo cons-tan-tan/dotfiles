@@ -54,10 +54,10 @@ setup() {
   [ ! -s "$UPDATE_PINS_TEST_LOG" ]
 }
 
-@test "runner updates every target in stable name order" {
+@test "runner updates every target in stable name order and preserves argument boundaries" {
   run "$UPDATE_PINS_TEST_BIN"
   [ "$status" -eq 0 ]
-  [ "$(<"$UPDATE_PINS_TEST_LOG")" = $'alpha:fixed\nbeta:' ]
+  [ "$(<"$UPDATE_PINS_TEST_LOG")" = $'alpha:fixed\nbeta:two words\nbeta:\nbeta:two\nlines' ]
 }
 
 @test "check mode detects drift without changing the original worktree" {
