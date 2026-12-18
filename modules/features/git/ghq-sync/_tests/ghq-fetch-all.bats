@@ -6,8 +6,7 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
   SCRIPT="$REPO_ROOT/modules/features/git/ghq-sync/_packages/fetch-all/ghq-fetch-all.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
   export PATH="$TEST_TMPDIR/bin:$PATH"
   export GHQ_REPOSITORIES_FILE="$TEST_TMPDIR/repositories"
   mkdir -p "$TEST_TMPDIR/bin" "$TEST_TMPDIR/timeout-args" "$TEST_TMPDIR/git-args"
@@ -26,10 +25,6 @@ if [ "$2" = "${FAIL_REPOSITORY:-}" ]; then
   exit 1
 fi
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 assert_nul_argv_call() {
