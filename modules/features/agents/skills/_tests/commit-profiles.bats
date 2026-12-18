@@ -4,15 +4,14 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  TEST_TMPDIR=$(mktemp -d)
-  export GIT_CONFIG_GLOBAL="$TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
   unset GHQ_ROOT GIT_DIR GIT_WORK_TREE
-  GHQ_TEST_ROOT="$TEST_TMPDIR/ghq root"
+  GHQ_TEST_ROOT="$BATS_TEST_TMPDIR/ghq root"
   git config --global ghq.root "$GHQ_TEST_ROOT"
   TARGET="$GHQ_TEST_ROOT/github.com/team/project"
   OTHER="$GHQ_TEST_ROOT/github.com/another/project"
   mkdir -p "$TARGET/src" "$OTHER"
-  SELECTOR=${COMMIT_PROFILE_TEST_SELECTOR:-$TEST_TMPDIR/selector}
+  SELECTOR=${COMMIT_PROFILE_TEST_SELECTOR:-$BATS_TEST_TMPDIR/selector}
   if [[ -z ${COMMIT_PROFILE_TEST_SELECTOR:-} ]]; then
     export COMMIT_PROFILE_TEST_SOURCE="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/skills/_packages/commit-profiles/select-profile.sh"
     write_bash_stub "$SELECTOR" <<'SH'
@@ -21,10 +20,6 @@ PROFILE_SCOPES=(github.com/team)
 source "$COMMIT_PROFILE_TEST_SOURCE"
 SH
   fi
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 @test "matches a scope, its checkout and subdirectories" {
@@ -36,7 +31,7 @@ teardown() {
 }
 
 @test "keeps unrelated hosts, prefix lookalikes and non-ghq paths standard" {
-  for directory in "$OTHER" "$GHQ_TEST_ROOT/github.com/team-extra/project" "$GHQ_TEST_ROOT/gitlab.com/team/project" "$TEST_TMPDIR/github.com/team/project"; do
+  for directory in "$OTHER" "$GHQ_TEST_ROOT/github.com/team-extra/project" "$GHQ_TEST_ROOT/gitlab.com/team/project" "$BATS_TEST_TMPDIR/github.com/team/project"; do
     mkdir -p "$directory"
     run "$SELECTOR" --cwd "$directory"
     [ "$status" -eq 0 ]
@@ -45,14 +40,14 @@ teardown() {
 }
 
 @test "resolves directory symlinks and multiple ghq roots" {
-  ln -s "$TARGET" "$TEST_TMPDIR/linked"
-  run "$SELECTOR" --cwd "$TEST_TMPDIR/linked/src"
+  ln -s "$TARGET" "$BATS_TEST_TMPDIR/linked"
+  run "$SELECTOR" --cwd "$BATS_TEST_TMPDIR/linked/src"
   [ "$status" -eq 0 ]
   [ "$output" = fine-grained ]
 
-  git config --global --add ghq.root "$TEST_TMPDIR/second root"
-  mkdir -p "$TEST_TMPDIR/second root/github.com/team/repo"
-  run "$SELECTOR" --cwd "$TEST_TMPDIR/second root/github.com/team/repo"
+  git config --global --add ghq.root "$BATS_TEST_TMPDIR/second root"
+  mkdir -p "$BATS_TEST_TMPDIR/second root/github.com/team/repo"
+  run "$SELECTOR" --cwd "$BATS_TEST_TMPDIR/second root/github.com/team/repo"
   [ "$status" -eq 0 ]
   [ "$output" = fine-grained ]
 }
@@ -60,17 +55,17 @@ teardown() {
 @test "inherits the main checkout scope in an external linked worktree" {
   git -C "$TARGET" init -q
   git -C "$TARGET" -c user.name=Test -c user.email=test@example.com commit -qm initial --allow-empty
-  git -C "$TARGET" worktree add -qb test "$TEST_TMPDIR/external worktree"
-  mkdir -p "$TEST_TMPDIR/external worktree/src"
-  run "$SELECTOR" --cwd "$TEST_TMPDIR/external worktree/src"
+  git -C "$TARGET" worktree add -qb test "$BATS_TEST_TMPDIR/external worktree"
+  mkdir -p "$BATS_TEST_TMPDIR/external worktree/src"
+  run "$SELECTOR" --cwd "$BATS_TEST_TMPDIR/external worktree/src"
   [ "$status" -eq 0 ]
   [ "$output" = fine-grained ]
 }
 
 @test "resolves relative directories from the invocation directory, ignoring CDPATH" {
   cd "$TARGET"
-  mkdir -p "$TEST_TMPDIR/elsewhere/src"
-  export CDPATH="$TEST_TMPDIR/elsewhere"
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere/src"
+  export CDPATH="$BATS_TEST_TMPDIR/elsewhere"
   run "$SELECTOR" --cwd src
   [ "$status" -eq 0 ]
   [ "$output" = fine-grained ]
@@ -80,22 +75,22 @@ teardown() {
   run "$SELECTOR" --cwd
   [ "$status" -eq 2 ]
   [[ $output == *'expected --cwd DIRECTORY'* ]]
-  run "$SELECTOR" --cwd "$TEST_TMPDIR/missing"
+  run "$SELECTOR" --cwd "$BATS_TEST_TMPDIR/missing"
   [ "$status" -ne 0 ]
   [[ $output == *missing* ]]
 }
 
 @test "parallel selection leaves configuration unchanged" {
-  cp "$GIT_CONFIG_GLOBAL" "$TEST_TMPDIR/config.before"
-  "$SELECTOR" --cwd "$TARGET" > "$TEST_TMPDIR/target.result" &
+  cp "$GIT_CONFIG_GLOBAL" "$BATS_TEST_TMPDIR/config.before"
+  "$SELECTOR" --cwd "$TARGET" > "$BATS_TEST_TMPDIR/target.result" &
   target_pid=$!
-  "$SELECTOR" --cwd "$OTHER" > "$TEST_TMPDIR/other.result" &
+  "$SELECTOR" --cwd "$OTHER" > "$BATS_TEST_TMPDIR/other.result" &
   other_pid=$!
   wait "$target_pid"
   wait "$other_pid"
-  [ "$(cat "$TEST_TMPDIR/target.result")" = fine-grained ]
-  [ "$(cat "$TEST_TMPDIR/other.result")" = standard ]
-  cmp "$GIT_CONFIG_GLOBAL" "$TEST_TMPDIR/config.before"
+  [ "$(cat "$BATS_TEST_TMPDIR/target.result")" = fine-grained ]
+  [ "$(cat "$BATS_TEST_TMPDIR/other.result")" = standard ]
+  cmp "$GIT_CONFIG_GLOBAL" "$BATS_TEST_TMPDIR/config.before"
 }
 
 @test "Codex SessionStart uses the reported cwd and sends only its grouping policy" {

@@ -7,14 +7,9 @@ setup() {
   require_nix_fixture CODEX_CONFIG_RECONCILE_TEST_PACKAGE "Codex config reconciliation"
   require_nix_fixture CODEX_HOOK_STATE_TEST_GENERATOR "Codex hook state generation"
   require_nix_fixture CODEX_HOOK_STATE_TEST_PAYLOAD "prebuilt Codex merge payload"
-  TEST_TMPDIR=$(mktemp -d)
-  export TMPDIR="$TEST_TMPDIR/scratch"
-  mkdir -p "$TMPDIR" "$TEST_TMPDIR/user home/.codex"
-  TARGET="$TEST_TMPDIR/user home/.codex/config.toml"
-}
-
-teardown() {
-  rm -rf -- "$TEST_TMPDIR"
+  export TMPDIR="$BATS_TEST_TMPDIR/scratch"
+  mkdir -p "$TMPDIR" "$BATS_TEST_TMPDIR/user home/.codex"
+  TARGET="$BATS_TEST_TMPDIR/user home/.codex/config.toml"
 }
 
 file_mode() {
@@ -33,20 +28,20 @@ run_reconcile() {
 }
 
 @test "hook inspection ignores inherited homes and the caller's project" {
-  mkdir -p "$TEST_TMPDIR/caller/.codex" "$TEST_TMPDIR/project/.codex"
-  printf 'invalid TOML' > "$TEST_TMPDIR/caller/.codex/config.toml"
-  printf 'invalid TOML' > "$TEST_TMPDIR/project/.codex/config.toml"
-  cd "$TEST_TMPDIR/project"
-  run env HOME="$TEST_TMPDIR/caller" \
-    CODEX_HOME="$TEST_TMPDIR/caller/.codex" \
-    XDG_CONFIG_HOME="$TEST_TMPDIR/caller/xdg" \
+  mkdir -p "$BATS_TEST_TMPDIR/caller/.codex" "$BATS_TEST_TMPDIR/project/.codex"
+  printf 'invalid TOML' > "$BATS_TEST_TMPDIR/caller/.codex/config.toml"
+  printf 'invalid TOML' > "$BATS_TEST_TMPDIR/project/.codex/config.toml"
+  cd "$BATS_TEST_TMPDIR/project"
+  run env HOME="$BATS_TEST_TMPDIR/caller" \
+    CODEX_HOME="$BATS_TEST_TMPDIR/caller/.codex" \
+    XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/caller/xdg" \
     "$CODEX_HOOK_STATE_TEST_GENERATOR/bin/codex-managed-hooks-state"
 
   [ "$status" -eq 0 ]
   jq -e '.hooks.state["/fixture/.codex/hooks.json:session_start:0:0"] ==
     {enabled: true, trusted_hash: "sha256:fixture"}' <<< "$output"
-  [ "$(cat "$TEST_TMPDIR/caller/.codex/config.toml")" = 'invalid TOML' ]
-  [ "$(cat "$TEST_TMPDIR/project/.codex/config.toml")" = 'invalid TOML' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/caller/.codex/config.toml")" = 'invalid TOML' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/project/.codex/config.toml")" = 'invalid TOML' ]
   assert_cleaned_up
 }
 
@@ -59,11 +54,11 @@ run_reconcile() {
   rg -F 'preserved = "user-owned"' "$TARGET"
   rg -F 'model = "managed"' "$TARGET"
   rg -F 'trusted_hash = "sha256:fixture"' "$TARGET"
-  cp "$TARGET" "$TEST_TMPDIR/runtime.toml"
+  cp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
 
   run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
   [ "$status" -eq 0 ]
-  cmp "$TARGET" "$TEST_TMPDIR/runtime.toml"
+  cmp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
   [ "$(file_mode "$TARGET")" = 640 ]
   assert_cleaned_up
 }
@@ -78,20 +73,20 @@ run_reconcile() {
 
 @test "hook inspection failure preserves the target and removes both temporary directories" {
   printf 'preserved = "before failure"\n' > "$TARGET"
-  cp "$TARGET" "$TEST_TMPDIR/before.toml"
+  cp "$TARGET" "$BATS_TEST_TMPDIR/before.toml"
   CODEX_HOOKS_TEST_FAIL=1 run_reconcile --state-generator "$CODEX_HOOK_STATE_TEST_GENERATOR/bin/codex-managed-hooks-state"
   [ "$status" -eq 1 ]
   [[ $output == *'fixture hook inspection failure'* ]]
-  cmp "$TARGET" "$TEST_TMPDIR/before.toml"
+  cmp "$TARGET" "$BATS_TEST_TMPDIR/before.toml"
   assert_cleaned_up
 }
 
 @test "schema rejection leaves the original config intact" {
   printf 'preserved = 42\n' > "$TARGET"
-  cp "$TARGET" "$TEST_TMPDIR/before.toml"
+  cp "$TARGET" "$BATS_TEST_TMPDIR/before.toml"
   run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
   [ "$status" -ne 0 ]
   [[ $output == *'42 is not of type "string"'* ]]
-  cmp "$TARGET" "$TEST_TMPDIR/before.toml"
+  cmp "$TARGET" "$BATS_TEST_TMPDIR/before.toml"
   assert_cleaned_up
 }
