@@ -8,7 +8,7 @@ let
   commandPolicyInterface = import ../_interface/command-policy.nix;
   agentCommandPolicy = repositoryHome.dotfiles.agentCommandPolicyCompiled;
   inherit (agentCommandPolicy) guardHook;
-  codexCommandRules = pkgs.writeText "codex-command-policy.rules" agentCommandPolicy.codexRulesContent;
+  codexCommandRules = "${repositoryHome.home.file.".codex/rules".source}/default.rules";
   mixedAgentCommandPolicy = commandPolicyInterface.compiler {
     inherit lib;
     commands.jq = {
