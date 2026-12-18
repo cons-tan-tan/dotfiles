@@ -41,33 +41,6 @@ in
             inherit (targets) username;
             inherit (darwin) config;
           };
-        }
-        // lib.optionalAttrs isLinux {
-          nixos-wsl-contract = pkgs.linkFarm "nixos-wsl-contract" [
-            {
-              name = "platform";
-              path = import ../platform/wsl/_tests/nixos-contract.nix {
-                inherit lib pkgs;
-                config = nixos;
-              };
-            }
-            {
-              name = "nh-cleanup";
-              path = import ../nix/lifecycle/_tests/nixos-cleanup-contract.nix {
-                inherit lib pkgs;
-                inherit (targets) username;
-                fastNixGc = inputs.fast-nix-gc.packages.${system}.default;
-                config = nixos;
-              };
-            }
-            {
-              name = "nh-home-cleanup";
-              path = import ../nix/lifecycle/_tests/home-cleanup-contract.nix {
-                inherit lib pkgs;
-                inherit (homes) linux wsl;
-              };
-            }
-          ];
         };
 
       build = ciCheck.mkBuildProducer {
@@ -81,6 +54,31 @@ in
               {
                 nixos-wsl-system = nixos.system.build.toplevel;
                 nixos-wsl-tarball-builder = nixos.system.build.tarballBuilder;
+                nixos-wsl-contract = pkgs.linkFarm "nixos-wsl-contract" [
+                  {
+                    name = "platform";
+                    path = import ../platform/wsl/_tests/nixos-contract.nix {
+                      inherit lib pkgs;
+                      config = nixos;
+                    };
+                  }
+                  {
+                    name = "nh-cleanup";
+                    path = import ../nix/lifecycle/_tests/nixos-cleanup-contract.nix {
+                      inherit lib pkgs;
+                      inherit (targets) username;
+                      fastNixGc = inputs.fast-nix-gc.packages.${system}.default;
+                      config = nixos;
+                    };
+                  }
+                  {
+                    name = "nh-home-cleanup";
+                    path = import ../nix/lifecycle/_tests/home-cleanup-contract.nix {
+                      inherit lib pkgs;
+                      inherit (homes) linux wsl;
+                    };
+                  }
+                ];
                 claude-userprofile-contract = import ../agents/claude/_tests/userprofile-contract.nix {
                   inherit lib pkgs;
                   expectedUserProfile = targets.contexts.home.wsl.windows.homedir;

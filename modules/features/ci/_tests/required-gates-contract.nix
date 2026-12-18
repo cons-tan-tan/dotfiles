@@ -46,6 +46,9 @@ assert lib.assertMsg (lib.all (names: names == [ ]) (builtins.attrValues missing
 assert lib.assertMsg (invalidFlakeFileTargets == [ ]) ''
   check-flake-file has invalid Hestia targets on: ${builtins.toJSON invalidFlakeFileTargets}
 '';
+assert lib.assertMsg (
+  (checks.x86_64-linux.nixos-wsl-contract.meta.dotfiles.hestia.targets.x86_64-linux or null) != null
+) "The NixOS-WSL SSH contract must run in a Linux build";
 pkgs.runCommand "ci-required-gates-contract" { } ''
   touch "$out"
 ''
