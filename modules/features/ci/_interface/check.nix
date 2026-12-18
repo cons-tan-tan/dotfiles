@@ -254,18 +254,15 @@ let
   getTargets =
     check:
     let
-      oldMeta = check.meta or { };
-      oldDotfilesMeta = oldMeta.dotfiles or { };
-      oldCiMeta = oldDotfilesMeta.ci or { };
+      meta = check.meta or { };
+      dotfiles = meta.dotfiles or { };
     in
-    if oldMeta ? hestia && oldMeta.hestia ? group then
+    if meta ? hestia.group then
       throw "canonical checks must not define meta.hestia.group"
-    else if oldDotfilesMeta ? hestia && oldCiMeta ? execution then
+    else if dotfiles ? hestia && dotfiles ? ci.execution then
       throw "CI check has conflicting execution metadata"
-    else if !(oldDotfilesMeta ? hestia && oldDotfilesMeta.hestia ? targets) then
-      null
     else
-      oldDotfilesMeta.hestia.targets;
+      dotfiles.hestia.targets or null;
 
   mkHestiaChecks =
     {
