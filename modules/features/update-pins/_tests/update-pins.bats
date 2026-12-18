@@ -6,7 +6,7 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
   init_test_repo "$BATS_TEST_TMPDIR/repo"
-  cd "$BATS_TEST_TMPDIR/repo"
+  cd "$BATS_TEST_TMPDIR/repo" || return
   printf 'baseline\n' >managed-pin
   git add -- managed-pin
   git -c user.email=update-pins-test@example.invalid -c user.name='update-pins test' \
