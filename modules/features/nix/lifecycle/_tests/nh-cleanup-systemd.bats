@@ -104,7 +104,8 @@ invoke_installer() {
   grep -Fqx "OnBootSec=5m" "$TIMER"
   grep -Fqx "OnUnitActiveSec=5m" "$TIMER"
   grep -Fqx "Unit=nh-clean.service" "$TIMER"
-  ! grep -q "OnCalendar" "$TIMER"
+  run grep -F 'OnCalendar' "$TIMER"
+  [ "$status" -eq 1 ]
   [ "${#timer_units[@]}" -eq 2 ]
   [ ! -e "$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean-growth-check.timer" ]
 }
@@ -132,7 +133,8 @@ invoke_installer() {
   grep -Fqx 'next-root=present' "$SYSTEMCTL_LOG"
   grep -Fqx 'units=present' "$SYSTEMCTL_LOG"
   grep -Fqx 'restart-root=absent' "$SYSTEMCTL_LOG"
-  ! grep -Fq 'systemctl start ' "$SYSTEMCTL_LOG"
+  run grep -F 'systemctl start ' "$SYSTEMCTL_LOG"
+  [ "$status" -eq 1 ]
 
   local reload_line enable_line restart_line
   reload_line=$(grep -nF 'systemctl daemon-reload' "$SYSTEMCTL_LOG" | cut -d: -f1)
