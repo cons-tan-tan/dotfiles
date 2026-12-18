@@ -94,10 +94,10 @@ fn valid_option_name(name: &str) -> bool {
 }
 
 fn jq_number(value: &serde_json::Number) -> Result<String, String> {
-    let raw = value.to_string();
+    let raw = value.as_str();
     let (negative, unsigned) = raw
         .strip_prefix('-')
-        .map_or((false, raw.as_str()), |value| (true, value));
+        .map_or((false, raw), |value| (true, value));
     let (mantissa, explicit_exponent) =
         if let Some((mantissa, exponent)) = unsigned.split_once(['e', 'E']) {
             let exponent = exponent
