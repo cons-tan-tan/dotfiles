@@ -271,6 +271,18 @@ other = false; }"#;
     }
 
     #[test]
+    fn ignores_operator_text_inside_string_literals() {
+        let source = r#""!= &&" != "|| ==""#;
+        let candidates = discover("target.nix", source, &BTreeSet::new()).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].mutation, "equality-not-equal");
+        assert_eq!(
+            apply(source, &candidates[0]).unwrap(),
+            r#""!= &&" == "|| ==""#
+        );
+    }
+
+    #[test]
     fn mixed_candidates_track_unicode_columns_and_byte_offsets_in_source_order() {
         let source = "{ a = true; /* nix-mutation-test: ignore\r\n🎒 */ b = false || true; }";
         let candidates = discover("target.nix", source, &BTreeSet::new()).unwrap();
