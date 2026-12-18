@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 
 UINT64_MAX = 18_446_744_073_709_551_615
 
@@ -55,11 +56,11 @@ def validate_row(row: object, expected_system: str) -> str:
     return drv_path
 
 
-def validate_matrix(
+def validated_rows(
     raw_matrix: str,
     any_jobs: str,
     expected_system: str,
-) -> str:
+) -> list[dict[str, object]]:
     matrix = parse_matrix(raw_matrix)
     if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
         raise ValueError("Hestia matrix must contain an include array")
@@ -74,6 +75,10 @@ def validate_matrix(
     drv_paths = [validate_row(row, expected_system) for row in rows]
     if len(drv_paths) != len(set(drv_paths)):
         raise ValueError("Hestia matrix contains duplicate drvPaths")
+    return rows
+
+
+def encode_matrix(rows: Sequence[dict[str, object]]) -> str:
     return json.dumps({"include": rows}, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -128,11 +133,12 @@ def validate_output_limit(raw_limit: str) -> int:
 def main() -> None:
     any_jobs = require_env("HESTIA_ANY_JOBS")
     original_matrix = os.environ.get("HESTIA_ORIGINAL_MATRIX")
-    matrix = validate_matrix(
+    rows = validated_rows(
         require_env("HESTIA_MATRIX"),
         any_jobs,
         require_env("SYSTEM"),
     )
+    matrix = encode_matrix(rows)
     if original_matrix is not None:
         validate_conservation(original_matrix, matrix)
     manifest_version = validate_manifest_version(

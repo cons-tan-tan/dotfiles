@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -17,15 +16,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from validate_hestia_matrix import (
+    encode_matrix,
     require_env,
     validate_conservation,
-    validate_matrix,
+    validated_rows,
 )
 
-INSTALLABLE_PATTERN = re.compile(r"^(/nix/store/[0-9a-z]{32}-[^\s/]+\.drv)\^\*$")
-PLANNED_DERIVATION_PATTERN = re.compile(
-    r"^  (/nix/store/[0-9a-z]{32}-[^\s/]+\.drv)$", re.MULTILINE
-)
+DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
+INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
+PLANNED_DERIVATION_PATTERN = re.compile(rf"^  ({DRV_PATH})$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -80,9 +79,7 @@ def installables(row: dict[str, object]) -> list[str]:
 
 
 def root_drv_paths(row: dict[str, object]) -> list[str]:
-    return [
-        INSTALLABLE_PATTERN.fullmatch(value).group(1) for value in installables(row)
-    ]  # type: ignore[union-attr]
+    return [value.removesuffix("^*") for value in installables(row)]
 
 
 def collect_missing_plan(
@@ -191,20 +188,20 @@ def pair_score(
 ) -> tuple[int, float, int] | None:
     if left.system != right.system or left.os != right.os:
         return None
-    shared = left.plan & right.plan
+    shared = len(left.plan & right.plan)
     smaller_plan = min(len(left.plan), len(right.plan))
-    if smaller_plan == 0 or len(shared) < min_shared_derivations:
+    if smaller_plan == 0 or shared < min_shared_derivations:
         return None
-    shared_ratio = len(shared) / smaller_plan
+    shared_ratio = shared / smaller_plan
     if shared_ratio < min_shared_ratio:
         return None
-    merged_size = len(left.plan | right.plan)
+    merged_size = len(left.plan) + len(right.plan) - shared
     # This bounds derivation count, not elapsed time; a single derivation can
     # cost more than many others. Keep the count guard when relaxing overlap.
     allowed_size = math.ceil(baseline_critical_path * (1 + critical_path_slack))
     if merged_size > allowed_size:
         return None
-    return (len(shared), shared_ratio, -merged_size)
+    return (shared, shared_ratio, -merged_size)
 
 
 def optimize_candidates(
@@ -316,12 +313,12 @@ def write_summary(
 
 
 def main() -> None:
-    raw_matrix = validate_matrix(
-        require_env("HESTIA_MATRIX"),
+    raw_matrix = require_env("HESTIA_MATRIX")
+    rows = validated_rows(
+        raw_matrix,
         require_env("HESTIA_ANY_JOBS"),
         require_env("SYSTEM"),
     )
-    rows = json.loads(raw_matrix)["include"]
     parameters = {
         "critical_path_slack": parse_float(
             "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
@@ -355,9 +352,7 @@ def main() -> None:
         print(f"::warning::Hestia matrix optimization skipped: {error}")
 
     duration_ms = round((time.monotonic() - started) * 1000)
-    matrix = json.dumps(
-        {"include": optimized_rows}, ensure_ascii=False, separators=(",", ":")
-    )
+    matrix = encode_matrix(optimized_rows)
     validate_conservation(raw_matrix, matrix)
     with Path(require_env("GITHUB_OUTPUT")).open("a", encoding="utf-8") as output:
         output.write(f"matrix={matrix}\n")
