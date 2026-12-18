@@ -56,6 +56,7 @@ const SHORT_VALUE: &[(u8, ValueOption)] = &[
 pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, PolicyError> {
     let mut pending: Option<ValueOption> = None;
     let mut endpoint_count = 0usize;
+    let mut requested_help = false;
     for argument in &arguments {
         let bytes = argument.as_os_str().as_bytes();
         if let Some(option) = pending.take() {
@@ -67,6 +68,7 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
         }
         if bytes.starts_with(b"--") {
             pending = parse_long(bytes)?;
+            requested_help |= bytes == b"--help";
         } else if bytes.starts_with(b"-") {
             pending = parse_short(bytes)?;
         } else {
@@ -80,9 +82,6 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
             option.as_ref()
         )));
     }
-    let requested_help = arguments
-        .iter()
-        .any(|argument| argument.as_os_str().as_bytes() == b"--help");
     if endpoint_count != 1 && !(requested_help && endpoint_count == 0) {
         return Err(PolicyError::new(
             "gh-api-get: exactly one API endpoint is required",
@@ -431,6 +430,30 @@ mod tests {
             build_arguments(args(&["repos/o/r", "-H", "X-HTTP-Method-Override: DELETE"])).is_err()
         );
         assert!(build_arguments(args(&["repos/o/r", "repos/o/other"])).is_err());
+    }
+
+    #[test]
+    fn only_a_help_flag_can_omit_the_endpoint() {
+        for option in [
+            "--template",
+            "-t",
+            "--jq",
+            "-q",
+            "--preview",
+            "-p",
+            "--header",
+            "-H",
+        ] {
+            let error = build_arguments(args(&[option, "--help"])).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "gh-api-get: exactly one API endpoint is required"
+            );
+            assert_allowed(&[option, "--help", "repos/o/r"]);
+            assert_allowed(&[option, "--help", "--help"]);
+        }
+        assert_allowed(&["--help", "--silent"]);
+        assert_denied(&["--help", "repos/o/r", "repos/o/other"]);
     }
 
     #[test]
