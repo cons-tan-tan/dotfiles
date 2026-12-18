@@ -26,6 +26,7 @@ in
   nativeBuildInputs = [
     pkgs.coreutils
     pkgs.git
+    pkgs.ripgrep
     testPackage
   ];
   environment = {

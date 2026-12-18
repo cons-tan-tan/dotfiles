@@ -5,7 +5,7 @@ in
 {
   group = "shellWrappers";
   nativeBuildInputs = [
-    pkgs.ghq
+    pkgs.git
     pkgs.jq
   ];
   environment = {
