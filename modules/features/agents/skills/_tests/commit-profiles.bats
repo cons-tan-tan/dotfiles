@@ -4,6 +4,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
+  check_nix_fixture COMMIT_PROFILE_TEST_SELECTOR
   export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
   unset GHQ_ROOT GIT_DIR GIT_WORK_TREE
   GHQ_TEST_ROOT="$BATS_TEST_TMPDIR/ghq root"

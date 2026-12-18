@@ -1,7 +1,17 @@
+# A source-only run may substitute a local script for a packaged tool.
+check_nix_fixture() {
+  local variable=$1
+  if [[ ${DOTFILES_TEST_REQUIRE_FIXTURES:-} == 1 && -z ${!variable:-} ]]; then
+    echo "Missing Nix test fixture: $variable" >&2
+    return 1
+  fi
+}
+
 require_nix_fixture() {
   local variable=$1
   local description=$2
 
+  check_nix_fixture "$variable" || return 1
   if [[ -z ${!variable:-} ]]; then
     skip "$variable is only available in the Nix-backed Bats check: $description"
   fi

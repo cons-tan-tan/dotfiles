@@ -39,6 +39,7 @@ pkgs.runCommand name
     chmod -R u+w repo
     cd repo
     export DOTFILES_TEST_REPO_ROOT=$PWD
+    export DOTFILES_TEST_REQUIRE_FIXTURES=1
 
     for required in ${lib.escapeShellArgs requiredFiles}; do
       if [[ ! -e "$required" ]]; then

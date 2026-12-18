@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
+  check_nix_fixture NIX_STORE_GROWTH_CHECKER_BIN
   export CHECKER_SOURCE="$DOTFILES_TEST_REPO_ROOT/modules/features/nix/lifecycle/_packages/store-growth-checker/nix-store-growth-checker.sh"
   export STATE_DIRECTORY="$BATS_TEST_TMPDIR/state"
   export STORE_PATH="$BATS_TEST_TMPDIR/store"
