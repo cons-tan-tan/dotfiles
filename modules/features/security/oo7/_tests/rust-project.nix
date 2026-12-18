@@ -8,5 +8,5 @@ mkProject {
   root = ../_packages/oo7-dpapi-bridge;
   package = pkgs.dotfilesPackages.oo7-dpapi-bridge;
   ciTargets = ciCheck.targets.linux "rust-and-bats";
-  platformPredicate = platform: platform.isLinux;
+  enabled = pkgs.stdenv.hostPlatform.isLinux;
 }

@@ -22,7 +22,7 @@ in
     name = "shellfirm";
     manifest = null;
     ciTargets = ciCheck.targets.both "rust-and-bats";
-    platformPredicate = _platform: true;
+    enabled = true;
     advisoryOnly = true;
     lock = {
       owner = "shellfirm";

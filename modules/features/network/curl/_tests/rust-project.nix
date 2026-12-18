@@ -10,7 +10,7 @@ in
   name = "safe-fetch";
   manifest = "modules/features/network/curl/_packages/safe-fetch/Cargo.toml";
   ciTargets = ciCheck.targets.both "rust-and-bats";
-  platformPredicate = _platform: true;
+  enabled = true;
   advisoryOnly = false;
   lock = {
     owner = "safe-fetch";

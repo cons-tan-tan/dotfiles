@@ -7,7 +7,7 @@ in
   name = "wsl-dpapi";
   manifest = "modules/features/security/dpapi/_packages/wsl-dpapi/Cargo.toml";
   ciTargets = ciCheck.targets.linux "rust-and-bats";
-  platformPredicate = platform: platform.isLinux;
+  enabled = pkgs.stdenv.hostPlatform.isLinux;
   advisoryOnly = false;
   lock = {
     owner = "wsl-dpapi";

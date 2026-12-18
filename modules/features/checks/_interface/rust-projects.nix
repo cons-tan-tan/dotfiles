@@ -28,7 +28,7 @@ let
       root,
       package ? pkgs.callPackage root { },
       ciTargets ? ciCheck.targets.both "rust-and-bats",
-      platformPredicate ? _platform: true,
+      enabled ? true,
       clippyFlags ? [
         "--all-targets"
         "--all-features"
@@ -38,7 +38,7 @@ let
       directory = relativePath root;
     in
     {
-      inherit name ciTargets platformPredicate;
+      inherit name ciTargets enabled;
       manifest = "${directory}/Cargo.toml";
       advisoryOnly = false;
       lock = {

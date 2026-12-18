@@ -25,7 +25,7 @@ let
       project.manifest == null
       || project.buildVariants == [ ]
       || project.clippyVariants == [ ]
-      || !(builtins.isFunction project.platformPredicate)
+      || !(builtins.isBool project.enabled)
     ) localProjects
   );
   invalidAdvisoryOnlyProjects = map (project: project.name) (

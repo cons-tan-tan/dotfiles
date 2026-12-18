@@ -18,9 +18,7 @@ let
       ;
   };
   rustProjects = rustCatalog.projects;
-  applicableRustProjects = builtins.filter (
-    project: project.platformPredicate pkgs.stdenv.hostPlatform
-  ) rustProjects;
+  applicableRustProjects = builtins.filter (project: project.enabled) rustProjects;
   rustBuildVariants = lib.concatMap (
     project: map (variant: variant // { inherit (project) ciTargets; }) project.buildVariants
   ) applicableRustProjects;
