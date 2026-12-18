@@ -383,6 +383,30 @@ fn records_default_and_opt_out_feature_policies() {
         disabled_report["languageServer"]["experimentalFeatures"],
         serde_json::json!([])
     );
+
+    // workflow.yaml is outside .github/workflows, so discovery has no inputs.
+    let empty = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        .current_dir(repository.path())
+        .args([
+            "--node",
+            "./missing-node",
+            "--format",
+            "json",
+            "--no-experimental-features",
+            "--allow-empty",
+        ])
+        .output()
+        .expect("report an empty repository without Node.js");
+    assert!(empty.status.success());
+    assert!(empty.stderr.is_empty());
+    let empty_report: Value = serde_json::from_slice(&empty.stdout).expect("empty report");
+    assert_eq!(
+        empty_report["languageServer"],
+        disabled_report["languageServer"]
+    );
+    assert_eq!(empty_report["emptyInputAllowed"], true);
+    assert_eq!(empty_report["conclusion"], "success");
+    assert_eq!(empty_report["exitCode"], 0);
 }
 
 #[test]
@@ -496,12 +520,22 @@ fn rejects_an_empty_repository_unless_explicitly_allowed() {
         .output()
         .expect("run gha-diag");
     assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stderr.is_empty());
     let report: Value = serde_json::from_slice(&rejected.stdout).expect("JSON report");
     assert_eq!(report["emptyInputAllowed"], false);
     assert_eq!(report["conclusion"], "failure");
     assert_eq!(report["exitCode"], 2);
     assert_eq!(report["blockingDiagnostics"], 0);
-    assert_eq!(report["runtime"], Value::Null);
+    assert_eq!(report.get("runtime"), Some(&Value::Null));
+    assert_eq!(report.get("hardening"), Some(&Value::Null));
+    assert_eq!(report["files"], serde_json::json!([]));
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    assert_eq!(
+        report["limitations"],
+        serde_json::json!([
+            "No GitHub Actions files were discovered, so the language server was not executed."
+        ])
+    );
     assert_eq!(
         report["languageServer"]["bundleReproduction"]["byteForByte"],
         true
