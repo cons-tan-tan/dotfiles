@@ -372,6 +372,28 @@ let
       expectedFragment = ''"metadataMismatch":["example"]'';
     };
 
+    selectedJobValidatesItsOwnMetadata =
+      let
+        routes = {
+          excluded = ciCheck.targets.darwin "eval-tests";
+          first = ciCheck.targets.linux "repo-quality";
+          second = ciCheck.targets.linux "eval-tests";
+        };
+        jobs = ciCheck.mkHestiaChecks {
+          inherit routes;
+          system = linuxSystem;
+          checks = {
+            excluded = withTargets routes.excluded;
+            first = withTargets routes.second;
+            second = withTargets routes.second;
+          };
+        };
+      in
+      {
+        expression = jobs.first.meta.hestia.group;
+        expectedFragment = ''"metadataMismatch":["first"]'';
+      };
+
     hestiaJobsValidateChecksExcludedFromCurrentSystem = {
       expression = force (
         ciCheck.mkHestiaChecks {

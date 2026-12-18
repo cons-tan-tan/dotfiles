@@ -280,14 +280,15 @@ let
       missingRoutes = lib.subtractLists routeNames checkNames;
       unexpectedRoutes = lib.subtractLists checkNames routeNames;
       invalidRoutes = builtins.filter (name: !(isValidTargets routes.${name})) routeNames;
-      selectedNames = builtins.filter (name: routes.${name}.${system} != null) routeNames;
-      # Distribute validation of all routes across the selected jobs, including
-      # routes excluded on this system, without forcing sibling jobs.
+      selection = builtins.partition (name: routes.${name}.${system} != null) routeNames;
+      selectedNames = selection.right;
+      # Each job validates its own check. Share the excluded routes across
+      # those jobs so validating one never forces another selected check.
       jobCount = builtins.length selectedNames;
-      assignments = lib.zipAttrs (
+      excludedByJob = lib.zipAttrs (
         lib.imap0 (index: name: {
           ${builtins.elemAt selectedNames (lib.mod index jobCount)} = name;
-        }) routeNames
+        }) selection.wrong
       );
       checkTargets = lib.mapAttrs (_: getTargets) checks;
     in
@@ -308,7 +309,7 @@ let
         name:
         let
           check = checks.${name};
-          assignedNames = assignments.${name};
+          assignedNames = [ name ] ++ (excludedByJob.${name} or [ ]);
           missing = builtins.filter (assigned: checkTargets.${assigned} == null) assignedNames;
           invalid = builtins.filter (
             assigned: checkTargets.${assigned} != null && !(isValidTargets checkTargets.${assigned})
@@ -316,10 +317,7 @@ let
           metadataMismatch = builtins.filter (
             assigned: checkTargets.${assigned} != routes.${assigned}
           ) assignedNames;
-          wrongSystem = builtins.filter (
-            assignedName:
-            routes.${assignedName}.${system} != null && (checks.${assignedName}.system or null) != system
-          ) assignedNames;
+          wrongSystem = lib.optional ((check.system or null) != system) name;
           oldMeta = check.meta or { };
           group = routes.${name}.${system};
         in

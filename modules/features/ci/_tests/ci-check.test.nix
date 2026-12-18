@@ -430,6 +430,28 @@ in
     expected = [ "build" ];
   };
 
+  testSelectedJobDoesNotForceAnotherSelectedCheck =
+    let
+      routes = {
+        excluded = ciCheck.targets.darwin "eval-tests";
+        first = ciCheck.targets.linux "repo-quality";
+        second = ciCheck.targets.linux "eval-tests";
+      };
+      jobs = ciCheck.mkHestiaChecks {
+        inherit routes;
+        system = linuxSystem;
+        checks = {
+          excluded = ciCheck.annotate routes.excluded fakeCheck;
+          first = ciCheck.annotate routes.first fakeCheck;
+          second = throw "sibling build check was forced";
+        };
+      };
+    in
+    {
+      expr = jobs.first.meta.hestia.group;
+      expected = "linux-repo-quality";
+    };
+
   testHestiaJobsDoNotForceEvaluationCompleteChecks = {
     expr =
       let
