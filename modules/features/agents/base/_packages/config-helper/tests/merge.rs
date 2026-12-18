@@ -142,6 +142,32 @@ fn deep_merge_preserves_inline_dotted_and_comment_formatting() {
 }
 
 #[test]
+fn nested_inline_tables_keep_object_arrays_and_their_control_keys_inline() {
+    let fixture = Fixture::new(
+        Some("tool = { settings = 1, keep = 'original' } # inline\n"),
+        json!({"tool": {"settings": {
+            "__delete": [["ignore"]],
+            "items": [{"__delete": [["literal"]], "nested": {"value": true}}]
+        }}}),
+    );
+    fixture.run();
+
+    let doc = fixture.document();
+    let tool = doc["tool"].as_inline_table().unwrap();
+    assert_eq!(tool["keep"].as_str(), Some("original"));
+    let settings = tool["settings"].as_inline_table().unwrap();
+    assert!(!settings.contains_key("__delete"));
+    let items = settings["items"].as_array().unwrap();
+    let item = items.get(0).unwrap().as_inline_table().unwrap();
+    assert!(item.contains_key("__delete"));
+    assert_eq!(
+        item["nested"].as_inline_table().unwrap()["value"].as_bool(),
+        Some(true)
+    );
+    assert!(fixture.text().ends_with(" # inline\n"));
+}
+
+#[test]
 fn merge_distinguishes_integer_limits_from_floats_and_exponents() {
     let fixture = Fixture::new(None, json!({}));
     fs::write(
