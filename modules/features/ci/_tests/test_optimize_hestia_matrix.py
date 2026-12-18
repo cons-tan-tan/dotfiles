@@ -137,7 +137,9 @@ class OptimizeRowsTests(unittest.TestCase):
             row("third", 3) | {"os": ["linux", "linux", "arm"]},
         ]
         optimized = self.optimize(rows, [frozenset({"shared"})] * 3)
-        self.assertEqual([item["name"] for item in optimized], ["first+second", "third"])
+        self.assertEqual(
+            [item["name"] for item in optimized], ["first+second", "third"]
+        )
         self.assertEqual(optimized[0]["os"], rows[0]["os"])
 
     def test_grouping_is_deterministic_and_preserves_every_installable(self):
@@ -204,14 +206,13 @@ class PlanCollectionTests(unittest.TestCase):
         rows = [row("first", 1), row("second", 2)]
         for count, minimum, expected_calls in ((0, 1, 0), (19, 20, 0), (20, 20, 2)):
             with self.subTest(count=count, minimum=minimum):
+                plan = frozenset(f"drv-{i}" for i in range(count))
                 query = Mock(return_value=frozenset())
                 result = collect_group_plans(
                     rows,
                     timeout_seconds=30,
                     min_shared_derivations=minimum,
-                    plan_provider=lambda *_: frozenset(
-                        f"drv-{i}" for i in range(count)
-                    ),
+                    plan_provider=Mock(return_value=plan),
                     closure_provider=query,
                 )
                 self.assertEqual(query.call_count, expected_calls)
@@ -261,32 +262,30 @@ class PlanCollectionTests(unittest.TestCase):
                 self.assertEqual(query.call_count, failure_index + 1)
 
     def test_stops_before_the_next_query_when_the_deadline_expires(self):
-        for expired_phase in ("dry-run", "closure"):
-            clock = Mock(return_value=0.0)
+        clock = Mock()
+        shared = frozenset({"shared"})
 
-            def plan(*_args):
-                if expired_phase == "dry-run":
-                    clock.return_value = 10.0
-                return frozenset({"shared"})
+        def expire(*_args):
+            clock.return_value = 10.0
+            return shared
 
-            def query(*_args):
-                clock.return_value = 10.0
-                return frozenset({"shared"})
-
-            closure = Mock(side_effect=query)
-            with self.subTest(expired_phase=expired_phase):
-                with patch("optimize_hestia_matrix.time.monotonic", clock):
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        collect_group_plans(
-                            [row("first", 1), row("second", 2)],
-                            timeout_seconds=10,
-                            min_shared_derivations=1,
-                            plan_provider=plan,
-                            closure_provider=closure,
-                        )
-                self.assertEqual(
-                    closure.call_count, 0 if expired_phase == "dry-run" else 1
-                )
+        for phase, expected_queries in (("dry-run", 0), ("closure", 1)):
+            clock.return_value = 0.0
+            plan = expire if phase == "dry-run" else Mock(return_value=shared)
+            closure = Mock(side_effect=expire)
+            with (
+                self.subTest(expired_phase=phase),
+                patch("optimize_hestia_matrix.time.monotonic", clock),
+            ):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    collect_group_plans(
+                        [row("first", 1), row("second", 2)],
+                        timeout_seconds=10,
+                        min_shared_derivations=1,
+                        plan_provider=plan,
+                        closure_provider=closure,
+                    )
+                self.assertEqual(closure.call_count, expected_queries)
 
     def test_forwards_deadline_timeouts_to_both_subprocesses(self):
         roots = [drv(1, "first"), drv(2, "second")]
@@ -318,9 +317,8 @@ class MatrixBoundaryTests(unittest.TestCase):
             [row("first", 1), row("second", 2, os="self-hosted")],
         ]
         for alternative in alternatives:
-            with self.subTest(alternative=alternative):
-                with self.assertRaises(ValueError):
-                    validate_conservation(original, alternative)
+            with self.subTest(alternative=alternative), self.assertRaises(ValueError):
+                validate_conservation(original, alternative)
 
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}
