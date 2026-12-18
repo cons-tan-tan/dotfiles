@@ -64,7 +64,6 @@ in
     environment = {
       WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
     };
-    requiredEnvironment = [ "WINDOWS_COMPANION_DEPLOY_TEST_BIN" ];
   };
   shard = {
     testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];

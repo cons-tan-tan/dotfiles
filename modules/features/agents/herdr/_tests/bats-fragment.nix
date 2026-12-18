@@ -29,11 +29,6 @@ in
       HERDR_SKILL_TEST_PACKAGE = pkgs.dotfilesPackages.herdr.agent.skill;
       HERDR_SKILL_TEST_SOURCE = pkgs.dotfilesPackages.herdr.agent.skill.src;
     };
-    requiredEnvironment = [
-      "HERDR_WRAPPER_TEST_PACKAGE"
-      "HERDR_SKILL_TEST_PACKAGE"
-      "HERDR_SKILL_TEST_SOURCE"
-    ];
   };
   shard = {
     testFiles = [

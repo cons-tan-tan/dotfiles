@@ -33,10 +33,6 @@ in
       CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
       CLAUDE_PROFILED_TEST_PACKAGE = profiledPackage;
     };
-    requiredEnvironment = [
-      "CLAUDE_WRAPPER_TEST_PACKAGE"
-      "CLAUDE_PROFILED_TEST_PACKAGE"
-    ];
   };
   shard = {
     testFiles = [

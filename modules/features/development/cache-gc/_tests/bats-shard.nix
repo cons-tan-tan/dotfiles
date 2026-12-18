@@ -14,5 +14,4 @@
     pkgs.uv
   ];
   environment = { };
-  requiredEnvironment = [ ];
 }

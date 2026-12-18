@@ -8,7 +8,6 @@
   initializeGit ? false,
   name,
   nativeBuildInputs,
-  requiredEnvironment,
   sourceFiles,
   testFiles,
 }:
@@ -19,6 +18,7 @@ let
     fileset = lib.fileset.unions (map batsPath requiredFiles);
   };
   requiredFiles = testFiles ++ sourceFiles;
+  requiredEnvironment = builtins.attrNames environment;
 in
 pkgs.runCommand name
   (

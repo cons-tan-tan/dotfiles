@@ -34,7 +34,6 @@ in
   fixture = {
     nativeBuildInputs = [ testPackage ];
     environment.WSL_OPEN_TEST_PACKAGE = testPackage;
-    requiredEnvironment = [ "WSL_OPEN_TEST_PACKAGE" ];
   };
   shard = {
     testFiles = [ "modules/features/platform/wsl-open/_tests/wsl-open.bats" ];

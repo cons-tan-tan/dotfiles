@@ -11,7 +11,6 @@
       ripgrep
     ];
     environment.SHELLFIRM_UPDATE_TEST_FIXTURE = "1";
-    requiredEnvironment = [ "SHELLFIRM_UPDATE_TEST_FIXTURE" ];
   };
   shard = {
     testFiles = [ "modules/features/agents/base/_tests/update-shellfirm.bats" ];

@@ -20,9 +20,6 @@ in
     environment = {
       AWS_CONFIG_RECONCILE_TEST_PACKAGE = awsConfigReconcileTestPackage;
     };
-    requiredEnvironment = [
-      "AWS_CONFIG_RECONCILE_TEST_PACKAGE"
-    ];
   };
   shard = {
     testFiles = [

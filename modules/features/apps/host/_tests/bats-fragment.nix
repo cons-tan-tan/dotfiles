@@ -23,18 +23,6 @@ in
       APPLY_WINGET_EXPECTED_WINDOWS_HOMEDIR = "/mnt/c/Users/zhouc";
       APPLY_WINGET_PUBLIC_BIN = publicApps.apply-winget.program;
     };
-    requiredEnvironment = [
-      "HOST_APP_KIND"
-      "HOST_BUILD_PUBLIC_BIN"
-      "HOST_EXPECTED_HM_LINUX"
-      "HOST_EXPECTED_HM_WSL"
-      "HOST_EXPECTED_NIXOS_WSL"
-      "HOST_SWITCH_PUBLIC_BIN"
-    ]
-    ++ lib.optionals isLinux [
-      "APPLY_WINGET_EXPECTED_WINDOWS_HOMEDIR"
-      "APPLY_WINGET_PUBLIC_BIN"
-    ];
   };
   shard = {
     testFiles = [

@@ -25,5 +25,4 @@ in
     pkgs.yq-go
   ];
   environment = { };
-  requiredEnvironment = [ ];
 }

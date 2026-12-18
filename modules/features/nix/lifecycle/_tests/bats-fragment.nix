@@ -9,17 +9,6 @@ let
     homeFlake = ".#user@linux";
     darwinFlake = ".#mac";
   };
-  cleanupSystemd =
-    if pkgs.stdenv.hostPlatform.isLinux then
-      pkgs.callPackage ../_packages/cleanup-systemd {
-        enableTestOverrides = true;
-        homedir = "/home/${username}";
-        inherit username;
-        nh = pkgs.nh;
-        nix = pkgs.nix;
-      }
-    else
-      null;
   resultRootPruner = pkgs.callPackage ../_packages/result-root-pruner { };
   storeGrowthChecker = pkgs.callPackage ../_packages/store-growth-checker { };
   growthCheckerProbe = pkgs.writeShellApplication {
@@ -74,19 +63,19 @@ in
     environment = {
       NH_CLEAN_GROWTH_RUNNER_BIN = lib.getExe cleanGrowthRunnerContract;
       NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN = lib.getExe cleanGrowthTimeoutRunnerContract;
-      NH_CLEANUP_SYSTEMD_PACKAGE = lib.optionalString pkgs.stdenv.hostPlatform.isLinux cleanupSystemd;
       NH_DEFAULTS_BIN = lib.getExe nhWithDefaults;
       NH_RESULT_ROOT_PRUNER_BIN = lib.getExe resultRootPruner;
       NIX_STORE_GROWTH_CHECKER_BIN = lib.getExe storeGrowthChecker;
+    }
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+      NH_CLEANUP_SYSTEMD_PACKAGE = pkgs.callPackage ../_packages/cleanup-systemd {
+        enableTestOverrides = true;
+        homedir = "/home/${username}";
+        inherit username;
+        nh = pkgs.nh;
+        nix = pkgs.nix;
+      };
     };
-    requiredEnvironment = [
-      "NH_CLEAN_GROWTH_RUNNER_BIN"
-      "NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN"
-      "NH_DEFAULTS_BIN"
-      "NH_RESULT_ROOT_PRUNER_BIN"
-      "NIX_STORE_GROWTH_CHECKER_BIN"
-    ]
-    ++ lib.optional pkgs.stdenv.hostPlatform.isLinux "NH_CLEANUP_SYSTEMD_PACKAGE";
   };
   shard = {
     testFiles = [

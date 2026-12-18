@@ -4,7 +4,6 @@
   fixture = {
     nativeBuildInputs = [ pkgs.coreutils ];
     environment = { };
-    requiredEnvironment = [ ];
   };
   shard = {
     testFiles = [ "modules/features/trash/_tests/prepare-trash-directory.bats" ];

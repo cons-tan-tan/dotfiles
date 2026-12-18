@@ -22,5 +22,4 @@
     pkgs.openssl
   ];
   environment = { };
-  requiredEnvironment = [ ];
 }

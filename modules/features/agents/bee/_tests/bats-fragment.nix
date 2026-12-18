@@ -10,7 +10,6 @@
       yq-go
     ];
     environment.BEE_UPDATE_TEST_FIXTURE = "1";
-    requiredEnvironment = [ "BEE_UPDATE_TEST_FIXTURE" ];
   };
   shard = {
     testFiles = [ "modules/features/agents/bee/_tests/update-script.bats" ];

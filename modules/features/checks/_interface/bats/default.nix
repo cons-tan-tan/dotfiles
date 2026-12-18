@@ -72,9 +72,6 @@ let
       // {
         nativeBuildInputs = lib.concatMap (member: member.fixture.nativeBuildInputs) members;
         environment = lib.mergeAttrsList environments;
-        requiredEnvironment = lib.unique (
-          lib.concatMap (member: member.fixture.requiredEnvironment) members
-        );
         testFiles = lib.concatMap (member: member.shard.testFiles) members;
         sourceFiles = lib.concatMap (member: member.shard.sourceFiles) members ++ [
           "modules/features/checks/_interface/bats/test-helper.bash"

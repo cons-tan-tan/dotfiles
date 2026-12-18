@@ -4,7 +4,6 @@
   fixture = {
     nativeBuildInputs = [ pkgs.git ];
     environment = { };
-    requiredEnvironment = [ ];
   };
   shard = {
     testFiles = [ "modules/features/git/ghq-sync/_tests/ghq-fetch-all.bats" ];

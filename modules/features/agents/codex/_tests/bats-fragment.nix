@@ -91,13 +91,6 @@ in
       CODEX_HOOK_STATE_TEST_GENERATOR = hooksConfig.generateState;
       CODEX_HOOK_STATE_TEST_PAYLOAD = hooksConfig.mergePayload;
     };
-    requiredEnvironment = [
-      "CODEX_UPDATE_TEST_BIN"
-      "CODEX_WRAPPER_TEST_PACKAGE"
-      "CODEX_CONFIG_RECONCILE_TEST_PACKAGE"
-      "CODEX_HOOK_STATE_TEST_GENERATOR"
-      "CODEX_HOOK_STATE_TEST_PAYLOAD"
-    ];
   };
   shard = {
     testFiles = [

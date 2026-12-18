@@ -56,5 +56,4 @@ in
     runner
   ];
   environment.UPDATE_PINS_TEST_BIN = lib.getExe runner;
-  requiredEnvironment = [ "UPDATE_PINS_TEST_BIN" ];
 }
