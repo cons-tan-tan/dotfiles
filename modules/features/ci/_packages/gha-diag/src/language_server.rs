@@ -1,3 +1,4 @@
+use crate::discovery::is_supported_yaml;
 use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,7 +208,6 @@ pub struct Client {
     root: PathBuf,
     deadline_duration: Duration,
     read_dependencies: BTreeMap<String, String>,
-    read_dependency_error: Option<String>,
 }
 
 impl Client {
@@ -317,7 +317,6 @@ impl Client {
             root: canonical_root,
             deadline_duration: timeout,
             read_dependencies: BTreeMap::new(),
-            read_dependency_error: None,
         })
     }
 
@@ -486,14 +485,16 @@ impl Client {
         };
         if method == "actions/readFile" {
             let result = message
-                .get("params")
-                .and_then(|params| params.get("path"))
+                .pointer("/params/path")
                 .and_then(Value::as_str)
-                .and_then(|path| self.read_file(path).ok());
-            self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            if let Some(error) = &self.read_dependency_error {
-                return Err(error.clone());
-            }
+                .map_or(Ok(None), |uri| {
+                    read_dependency(&self.root, uri, &mut self.read_dependencies)
+                });
+            // Reply with null before surfacing a dependency consistency error.
+            self.send(
+                json!({ "jsonrpc": "2.0", "id": id, "result": result.as_ref().unwrap_or(&None) }),
+            )?;
+            result?;
         } else if method == "client/registerCapability" || method == "client/unregisterCapability" {
             self.send(json!({ "jsonrpc": "2.0", "id": id, "result": null }))?;
         } else {
@@ -504,57 +505,6 @@ impl Client {
             }))?;
         }
         Ok(true)
-    }
-
-    fn read_file(&mut self, raw_uri: &str) -> Result<String, String> {
-        let uri = Url::parse(raw_uri).map_err(|error| format!("invalid file URI: {error}"))?;
-        if uri.scheme() != "file" {
-            return Err("only file URIs are supported".to_owned());
-        }
-        let requested = uri
-            .to_file_path()
-            .map_err(|_| "cannot convert file URI to path".to_owned())?;
-        let canonical = requested
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve requested file: {error}"))?;
-        if !canonical.starts_with(&self.root) {
-            return Err("requested file escapes repository root".to_owned());
-        }
-        let metadata = fs::metadata(&canonical)
-            .map_err(|error| format!("cannot inspect requested file: {error}"))?;
-        if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
-            return Err("requested file is not a permitted regular file".to_owned());
-        }
-        let extension = canonical
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-        if !extension.eq_ignore_ascii_case("yml") && !extension.eq_ignore_ascii_case("yaml") {
-            return Err("requested file is not YAML".to_owned());
-        }
-        let bytes =
-            fs::read(&canonical).map_err(|error| format!("cannot read requested file: {error}"))?;
-        if bytes.len() as u64 > MAX_READ_FILE_BYTES {
-            let error =
-                "requested YAML file grew beyond the size limit while being read".to_owned();
-            self.read_dependency_error = Some(error.clone());
-            return Err(error);
-        }
-        let hash = sha256(&bytes);
-        let text = String::from_utf8(bytes)
-            .map_err(|_| "requested YAML file is not valid UTF-8".to_owned())?;
-        let display = report_path(&self.root, &canonical);
-        if let Some(previous) = self.read_dependencies.get(&display) {
-            if previous != &hash {
-                let error =
-                    format!("read dependency changed while diagnostics were running: {display}");
-                self.read_dependency_error = Some(error.clone());
-                return Err(error);
-            }
-        } else {
-            self.read_dependencies.insert(display, hash);
-        }
-        Ok(text)
     }
 
     fn deadline(&self) -> Result<Instant, String> {
@@ -603,6 +553,51 @@ impl Drop for Client {
             let _ = self.child.wait();
         }
     }
+}
+
+fn requested_yaml(root: &Path, raw_uri: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let uri = Url::parse(raw_uri).ok()?;
+    if uri.scheme() != "file" {
+        return None;
+    }
+    let path = uri.to_file_path().ok()?.canonicalize().ok()?;
+    if !path.starts_with(root) || !is_supported_yaml(&path) {
+        return None;
+    }
+    let metadata = fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    Some((path, bytes))
+}
+
+fn read_dependency(
+    root: &Path,
+    raw_uri: &str,
+    dependencies: &mut BTreeMap<String, String>,
+) -> Result<Option<String>, String> {
+    let Some((path, bytes)) = requested_yaml(root, raw_uri) else {
+        return Ok(None);
+    };
+    if bytes.len() as u64 > MAX_READ_FILE_BYTES {
+        return Err("requested YAML file grew beyond the size limit while being read".to_owned());
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(None);
+    };
+    let display = report_path(root, &path);
+    let hash = sha256(text.as_bytes());
+    if let Some(previous) = dependencies.get(&display) {
+        if previous != &hash {
+            return Err(format!(
+                "read dependency changed while diagnostics were running: {display}"
+            ));
+        }
+    } else {
+        dependencies.insert(display, hash);
+    }
+    Ok(Some(text))
 }
 
 fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
@@ -724,6 +719,60 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_reads_must_describe_the_same_yaml_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let file = root.join("action.YML");
+        let uri = Url::from_file_path(&file).unwrap();
+        let mut dependencies = BTreeMap::new();
+        fs::write(&file, "name: first").unwrap();
+        for _ in 0..2 {
+            let text = read_dependency(&root, uri.as_str(), &mut dependencies).unwrap();
+            assert_eq!(text.as_deref(), Some("name: first"));
+        }
+        fs::write(&file, "name: other").unwrap();
+        let error = read_dependency(&root, uri.as_str(), &mut dependencies).unwrap_err();
+        assert_eq!(
+            error,
+            "read dependency changed while diagnostics were running: action.YML"
+        );
+        assert_eq!(
+            dependencies,
+            BTreeMap::from([("action.YML".to_owned(), sha256(b"name: first"))])
+        );
+    }
+
+    #[test]
+    fn unreadable_or_unsupported_requests_return_null_without_recording_a_dependency() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut dependencies = BTreeMap::new();
+        let outside = tempfile::tempdir().unwrap();
+        let external = outside.path().join("external.yaml");
+        fs::write(&external, "name: external").unwrap();
+        fs::write(root.join("action.txt"), "name: unsupported").unwrap();
+        fs::write(root.join("invalid.yaml"), [0xff]).unwrap();
+        fs::File::create(root.join("large.yaml"))
+            .unwrap()
+            .set_len(MAX_READ_FILE_BYTES + 1)
+            .unwrap();
+        for file in [
+            external,
+            root.join("action.txt"),
+            root.join("invalid.yaml"),
+            root.join("large.yaml"),
+            root.join("missing.yml"),
+        ] {
+            let uri = Url::from_file_path(file).unwrap();
+            assert_eq!(
+                read_dependency(&root, uri.as_str(), &mut dependencies),
+                Ok(None)
+            );
+        }
+        assert!(dependencies.is_empty());
+    }
 
     #[test]
     fn reads_and_writes_lsp_frames() {
