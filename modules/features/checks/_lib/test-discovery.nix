@@ -21,6 +21,22 @@ let
     in
     {
       inherit moduleFiles moduleTests;
+      contracts =
+        kind:
+        let
+          suffix = ".${lib.toLower kind}-contract.nix";
+          contracts = map (source: {
+            inherit source;
+            name = lib.removeSuffix suffix (baseNameOf source);
+          }) (builtins.filter (path: lib.hasSuffix suffix (baseNameOf path)) featureTests);
+          duplicates = duplicateNames (map (entry: entry.name) contracts);
+        in
+        if contracts == [ ] then
+          throw "No Feature-owned ${kind} contracts were discovered"
+        else if duplicates != [ ] then
+          throw "Duplicate Feature-owned ${kind} contract names: ${builtins.toJSON duplicates}"
+        else
+          contracts;
       descriptors = names: builtins.filter (path: builtins.elem (baseNameOf path) names) orderedTests;
       # Include misplaced Bats tests so catalog validation can report them.
       batsFiles = lib.sort builtins.lessThan (

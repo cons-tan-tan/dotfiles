@@ -68,7 +68,7 @@ let
             pkgs
             ;
           flake = config.flake;
-          repoRoot = ../../..;
+          contracts = files.contracts "Home";
         };
         platform-feature-contract = import ../platform/_tests/feature-contract.nix {
           inherit
@@ -76,7 +76,7 @@ let
             lib
             pkgs
             ;
-          featuresRoot = ../.;
+          contracts = files.contracts "Platform";
           flake = config.flake;
         };
         flake-public-api-contract = import ../../flake/_tests/public-api-contract.nix {

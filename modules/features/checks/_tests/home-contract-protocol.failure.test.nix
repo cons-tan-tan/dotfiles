@@ -5,43 +5,42 @@
 }:
 let
   lib = import (nixpkgsPath + "/lib");
-  protocol = import (repoRoot + "/modules/features/checks/_lib/home-contract-protocol.nix") {
-    inherit lib;
-  };
+  checksLib = repoRoot + "/modules/features/checks/_lib";
+  discovery = import (checksLib + "/test-discovery.nix") { inherit lib; };
   force = value: builtins.deepSeq value true;
-  mkContract = descriptor: {
-    type = "derivation";
-    name = descriptor.name;
-  };
+  contracts = paths: (discovery.selectRepositoryFiles "/repo" paths).contracts;
   load =
     declaration:
     force (
-      protocol.loadContract {
+      import (checksLib + "/home-contract-protocol.nix") {
         context = { };
-        contractName = "demo";
-        inherit declaration mkContract;
+        name = "demo";
+        inherit declaration;
         source = "fixture";
       }
     );
   cases = {
     emptyDiscovery = {
-      expression = force (
-        protocol.validateDiscovery {
-          contractNames = [ ];
-        }
-      );
+      expression = force (contracts [ ] "Home");
       expectedFragment = "No Feature-owned Home contracts were discovered";
     };
     duplicateName = {
       expression = force (
-        protocol.validateDiscovery {
-          contractNames = [
-            "demo"
-            "demo"
-          ];
-        }
+        contracts [
+          "/repo/modules/features/a/_tests/demo.home-contract.nix"
+          "/repo/modules/features/b/_tests/demo.home-contract.nix"
+        ] "Home"
       );
       expectedFragment = ''Duplicate Feature-owned Home contract names: ["demo"]'';
+    };
+    duplicatePlatformName = {
+      expression = force (
+        contracts [
+          "/repo/modules/features/a/_tests/demo.platform-contract.nix"
+          "/repo/modules/features/b/_tests/demo.platform-contract.nix"
+        ] "Platform"
+      );
+      expectedFragment = ''Duplicate Feature-owned Platform contract names: ["demo"]'';
     };
     missingRequiredArgument = {
       expression = load ({ unavailable }: unavailable);

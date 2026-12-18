@@ -1,6 +1,6 @@
 {
   entityContexts,
-  featuresRoot,
+  contracts,
   flake,
   lib,
   pkgs,
@@ -19,27 +19,6 @@ let
   darwinSystem = darwinResult.config;
   darwin = darwinSystem.home-manager.users.${entityContexts.darwin.username};
 
-  mkContract =
-    {
-      actual,
-      expected,
-      name,
-    }:
-    assert lib.assertMsg (actual == expected) ''
-      ${name} Platform contract mismatch:
-      expected ${builtins.toJSON expected}
-      actual ${builtins.toJSON actual}
-    '';
-    pkgs.runCommand "${name}-platform-contract" { } ''touch "$out"'';
-
-  contractSuffix = ".platform-contract.nix";
-  contractFiles = builtins.filter (
-    path: lib.hasSuffix contractSuffix (baseNameOf path) && lib.hasInfix "/_tests/" (toString path)
-  ) (lib.filesystem.listFilesRecursive featuresRoot);
-  contractName = path: lib.removeSuffix contractSuffix (baseNameOf path);
-  contractNames = map contractName contractFiles;
-  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
-  duplicateNames = duplicates contractNames;
   context = {
     inherit
       darwin
@@ -55,44 +34,34 @@ let
       username
       ;
   };
-  loadContract =
-    path:
+  check =
+    { name, source }:
     let
-      name = contractName path;
       descriptor = import ../../checks/_lib/call-descriptor.nix {
-        inherit context;
-        source = path;
+        inherit context source;
         kind = "Platform contract";
       };
       descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
     in
     if !builtins.isAttrs descriptor then
-      throw "${toString path} must return a Platform contract descriptor"
+      throw "${toString source} must return a Platform contract descriptor"
     else if
       descriptorNames != [
         "actual"
         "expected"
       ]
     then
-      throw "${toString path} Platform contract descriptor must contain exactly actual and expected"
+      throw "${toString source} Platform contract descriptor must contain exactly actual and expected"
     else
-      mkContract {
-        inherit (descriptor) actual expected;
+      {
         inherit name;
+        path =
+          assert lib.assertMsg (descriptor.actual == descriptor.expected) ''
+            ${name} Platform contract mismatch:
+            expected ${builtins.toJSON descriptor.expected}
+            actual ${builtins.toJSON descriptor.actual}
+          '';
+          pkgs.runCommand "${name}-platform-contract" { } ''touch "$out"'';
       };
-  validation =
-    if contractFiles == [ ] then
-      throw "No Feature-owned Platform contracts were discovered"
-    else if duplicateNames != [ ] then
-      throw "Duplicate Feature-owned Platform contract names: ${builtins.toJSON duplicateNames}"
-    else
-      null;
 in
-builtins.seq validation (
-  pkgs.linkFarm "platform-feature-contract" (
-    map (path: {
-      name = contractName path;
-      path = loadContract path;
-    }) contractFiles
-  )
-)
+pkgs.linkFarm "platform-feature-contract" (map check contracts)
