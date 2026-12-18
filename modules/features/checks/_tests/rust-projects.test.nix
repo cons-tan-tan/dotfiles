@@ -57,7 +57,7 @@ let
           advisory:
           !(builtins.isAttrs advisory)
           ||
-            lib.sort lib.lessThan (builtins.attrNames advisory) != [
+            builtins.attrNames advisory != [
               "expiresAt"
               "id"
               "reviewedAt"
