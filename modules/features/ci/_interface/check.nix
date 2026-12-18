@@ -15,10 +15,7 @@ let
     darwin = "aarch64-darwin";
     linux = "x86_64-linux";
   };
-  systemPrefixes = {
-    ${systems.darwin} = "darwin";
-    ${systems.linux} = "linux";
-  };
+  systemPrefixes = lib.mapAttrs' (prefix: system: lib.nameValuePair system prefix) systems;
   systemNames = builtins.attrNames systemPrefixes;
 
   targets = rec {
@@ -545,6 +542,7 @@ in
     mkHestiaChecks
     mkHestiaJobs
     mkBuildProducer
+    systemNames
     targets
     validateCheckManifest
     validateEvaluationCompleteDefinitions
