@@ -106,6 +106,8 @@ while IFS= read -r -d '' registration; do
       echo "skipped vanished result link: $target" >&2
       continue
     fi
-    [[ -n $removed ]] && printf 'removed %s\n' "$removed"
+    if [[ -n $removed ]]; then
+      printf 'removed %s\n' "$removed"
+    fi
   fi
 done < <(find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0)

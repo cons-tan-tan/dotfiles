@@ -159,6 +159,29 @@ SH
   [ "$(readlink "$RACE_TARGET")" = "/nix/store/new-output" ]
 }
 
+@test "skipping a different inode after the last stat is a successful no-op" {
+  prepare_stat_race
+  ln -s /nix/store/test-output "$RACE_TARGET.next"
+  touch -h -r "$RACE_TARGET" "$RACE_TARGET.next"
+  local replacement
+  replacement=$(stat --format '%i' "$RACE_TARGET.next")
+  write_bash_stub "$NH_STAT_BIN" <<'SH'
+set -eu
+stat "$@"
+if [[ -e $FIRST_STAT ]]; then
+  mv -Tf "$RACE_TARGET.next" "$RACE_TARGET"
+else
+  touch "$FIRST_STAT"
+fi
+SH
+
+  run "$PRUNER" --keep-minutes 10080
+
+  [ "$(stat --format '%i' "$RACE_TARGET")" = "$replacement" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"removed "* ]]
+}
+
 @test "never deletes a regular file named result" {
   local result="$BATS_TEST_TMPDIR/project/result"
 
