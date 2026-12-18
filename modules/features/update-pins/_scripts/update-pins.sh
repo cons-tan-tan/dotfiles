@@ -47,16 +47,16 @@ fi
 
 if ((${#targets[@]} == 0)); then
   jq --raw-output0 'keys[]' "$UPDATE_PINS_REGISTRY" | mapfile -d '' -t targets
+else
+  # Validate all requested targets before an updater can have side effects.
+  for target in "${targets[@]}"; do
+    if ! jq -e --arg target "$target" 'has($target)' \
+      "$UPDATE_PINS_REGISTRY" >/dev/null; then
+      printf 'update-pins: unknown target: %s\n' "$target" >&2
+      exit 2
+    fi
+  done
 fi
-
-# Validate every target before an updater can have side effects.
-for target in "${targets[@]}"; do
-  if ! jq -e --arg target "$target" 'has($target)' \
-    "$UPDATE_PINS_REGISTRY" >/dev/null; then
-    printf 'update-pins: unknown target: %s\n' "$target" >&2
-    exit 2
-  fi
-done
 
 repo_root=$(git rev-parse --show-toplevel)
 repo_status=$(git -C "$repo_root" status --short)
