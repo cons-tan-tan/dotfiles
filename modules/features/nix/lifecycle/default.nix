@@ -50,13 +50,13 @@ in
           Unit.Description = "Prune stale Nix build result roots";
           Service = {
             Type = "oneshot";
-            ExecStart = "${resultRootPruner}/bin/nh-prune-result-roots --keep-minutes ${toString cleanupPolicy.resultRoots.keepMinutes}";
+            ExecStart = "${lib.getExe resultRootPruner} --keep-minutes ${toString cleanupPolicy.resultRoots.keepMinutes}";
             Nice = 10;
             IOSchedulingClass = "idle";
           };
         };
         nh-clean.Service = {
-          ExecStart = lib.mkForce "${userCleanupRunner}/bin/nh-clean-user";
+          ExecStart = lib.mkForce (lib.getExe userCleanupRunner);
           Nice = 10;
           IOSchedulingClass = "idle";
         };
