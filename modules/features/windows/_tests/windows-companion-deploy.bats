@@ -140,13 +140,13 @@ prepare_tree_publication() {
   write_manifest '[]' "$trees"
 }
 
-assert_tree_restored() {
-  [ "$(cat "$ROOT/.local/share/tool/keep")" = existing ]
-  [ "$(readlink "$ROOT/.local/share/tool/link")" = keep ]
-  [ "$(readlink "$ROOT/.local/share/tool/dangling")" = missing ]
-  [ "$(stat -c '%a' "$ROOT/.local/share/tool/keep")" = 400 ]
-  [ "$(stat -c '%a' "$ROOT/.local/share/tool")" = 500 ]
-  assert_no_stages
+assert_original_tree() {
+  local tree=$1
+  [ "$(cat "$tree/keep")" = existing ]
+  [ "$(readlink "$tree/link")" = keep ]
+  [ "$(readlink "$tree/dangling")" = missing ]
+  [ "$(stat -c '%a' "$tree/keep")" = 400 ]
+  [ "$(stat -c '%a' "$tree")" = 500 ]
 }
 
 @test "restores the existing tree when publication fails" {
@@ -155,7 +155,8 @@ assert_tree_restored() {
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -eq 1 ]
-  assert_tree_restored
+  assert_original_tree "$ROOT/.local/share/tool"
+  assert_no_stages
 }
 
 @test "a later failed publication removes only its own new tree" {
@@ -180,7 +181,20 @@ assert_tree_restored() {
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -eq 143 ]
-  assert_tree_restored
+  assert_original_tree "$ROOT/.local/share/tool"
+  assert_no_stages
+}
+
+@test "keeps the original snapshot and reports its path when rollback fails" {
+  prepare_tree_publication
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_SIGNAL_AFTER_AT=3
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_FAIL_AT=4
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 1 ]
+  local message="windows-companion-deploy: rollback failed; recovery snapshot kept at "
+  [[ "$output" == "$message$ROOT/.local/share/.tool.backup."*"/original" ]]
+  assert_original_tree "${output#"$message"}"
 }
 
 @test "removes a staged file when install fails" {
