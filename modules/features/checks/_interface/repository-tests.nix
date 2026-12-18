@@ -1,37 +1,32 @@
 {
-  advisoryDb,
-  advisoryDbLastModified,
   ciCheck,
   configurationTargets,
   evalInventory,
   files,
   flake,
-  homeManager,
   inputs,
   lib,
-  llmAgents,
   pkgs,
-  publicApps,
   repoRoot,
   testDiscovery,
-  username,
-  reservedCheckNames ? [ ],
 }:
 let
-  currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
+  system = pkgs.stdenv.hostPlatform.system;
+  currentTargets = configurationTargets.${system};
+  inherit (currentTargets) username;
   testContext = {
     inherit
       ciCheck
       configurationTargets
       flake
-      homeManager
       inputs
       lib
-      llmAgents
       pkgs
       repoRoot
       username
       ;
+    homeManager = inputs.home-manager;
+    llmAgents = inputs.llm-agents;
     repositoryFiles = files;
   };
   eval = import ./eval {
@@ -47,14 +42,14 @@ let
   };
   rust = import ./rust.nix {
     inherit
-      advisoryDb
-      advisoryDbLastModified
       ciCheck
       files
       lib
       pkgs
       repoRoot
       ;
+    advisoryDb = inputs.rustsec-advisory-db;
+    advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;
   };
   bats = import ./bats {
     inherit
@@ -62,11 +57,11 @@ let
       files
       lib
       pkgs
-      publicApps
       repoRoot
       username
       ;
-    subjects = rust.subjects;
+    publicApps = flake.apps.${system};
+    inherit (rust) subjects;
   };
   manual = import ./manual.nix {
     inherit
@@ -80,22 +75,16 @@ let
       username
       ;
     inherit (files) descriptors;
-    subjects = rust.subjects;
-  };
-  evaluationCompleteComposition = ciCheck.composeEvaluationCompleteProducers eval.evaluationCompleteProducers;
-  buildComposition = ciCheck.composeBuildProducers {
-    producers =
-      eval.buildProducers
-      ++ [
-        rust.producer
-        bats.producer
-      ]
-      ++ manual.producers;
-    reservedCheckNames = reservedCheckNames ++ evaluationCompleteComposition.checkNames;
+    inherit (rust) subjects;
   };
 in
 {
-  buildChecks = buildComposition.checks;
-  buildRoutes = buildComposition.routes;
-  evaluationCompleteChecks = evaluationCompleteComposition.values;
+  inherit (eval) evaluationCompleteProducers;
+  buildProducers =
+    eval.buildProducers
+    ++ [
+      rust.producer
+      bats.producer
+    ]
+    ++ manual.producers;
 }
