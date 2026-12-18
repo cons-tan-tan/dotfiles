@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
 
 setup() {
