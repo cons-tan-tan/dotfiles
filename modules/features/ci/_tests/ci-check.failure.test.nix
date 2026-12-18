@@ -23,6 +23,22 @@ let
       };
     };
   force = value: builtins.deepSeq value true;
+  validateManifest =
+    changes:
+    let
+      systems = [
+        linuxSystem
+        darwinSystem
+        additionalSystem
+      ];
+      emptyNames = lib.genAttrs systems (_: [ ]);
+      empty = {
+        checkNamesBySystem = emptyNames;
+        evaluationCompleteCheckNamesBySystem = emptyNames;
+        buildRoutesBySystem = lib.genAttrs systems (_: { });
+      };
+    in
+    force (ciCheck.validateCheckManifest (lib.recursiveUpdate empty changes));
   checkDefinitions =
     modules:
     (lib.evalModules {
@@ -184,166 +200,60 @@ let
     };
 
     evaluationManifestRejectsUnknownName = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ "unknown" ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem} = { };
-            ${darwinSystem} = { };
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        evaluationCompleteCheckNamesBySystem.${linuxSystem} = [ "unknown" ];
+      };
       expectedFragment = ''"unknown":["unknown"]'';
     };
 
     evaluationManifestRejectsDuplicateName = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ "evaluated" ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [
-              "evaluated"
-              "evaluated"
-            ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem} = { };
-            ${darwinSystem} = { };
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        checkNamesBySystem.${linuxSystem} = [ "evaluated" ];
+        evaluationCompleteCheckNamesBySystem.${linuxSystem} = [
+          "evaluated"
+          "evaluated"
+        ];
+      };
       expectedFragment = ''"duplicateNames":["evaluated"]'';
     };
 
     buildManifestRejectsMissingRoute = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ "unrouted" ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem} = { };
-            ${darwinSystem} = { };
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        checkNamesBySystem.${linuxSystem} = [ "unrouted" ];
+      };
       expectedFragment = ''"missing":["unrouted"]'';
     };
 
     buildManifestRejectsUnexpectedRoute = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem}.stale = ciCheck.targets.linux "eval-tests";
-            ${darwinSystem} = { };
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        buildRoutesBySystem.${linuxSystem}.stale = ciCheck.targets.linux "eval-tests";
+      };
       expectedFragment = ''"unexpected":["stale"]'';
     };
 
     buildManifestRejectsMissingDeclaredSystem = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ "example" ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem}.example = ciCheck.targets.both "eval-tests";
-            ${darwinSystem} = { };
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        checkNamesBySystem.${linuxSystem} = [ "example" ];
+        buildRoutesBySystem.${linuxSystem}.example = ciCheck.targets.both "eval-tests";
+      };
       expectedFragment = ''"declaredButMissing":["aarch64-darwin.example"]'';
     };
 
     buildManifestRejectsInconsistentTargets = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ "example" ];
-            ${darwinSystem} = [ "example" ];
-            ${additionalSystem} = [ ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem}.example = ciCheck.targets.linux "eval-tests";
-            ${darwinSystem}.example = ciCheck.targets.darwin "eval-tests";
-            ${additionalSystem} = { };
-          };
-        }
-      );
+      expression = validateManifest {
+        checkNamesBySystem.${linuxSystem} = [ "example" ];
+        checkNamesBySystem.${darwinSystem} = [ "example" ];
+        buildRoutesBySystem.${linuxSystem}.example = ciCheck.targets.linux "eval-tests";
+        buildRoutesBySystem.${darwinSystem}.example = ciCheck.targets.darwin "eval-tests";
+      };
       expectedFragment = ''"inconsistent":["example"]'';
     };
 
     buildManifestRejectsUnmirroredAdditionalSystemCheck = {
-      expression = force (
-        ciCheck.validateCheckManifest {
-          checkNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ "arm-only" ];
-          };
-          evaluationCompleteCheckNamesBySystem = {
-            ${linuxSystem} = [ ];
-            ${darwinSystem} = [ ];
-            ${additionalSystem} = [ ];
-          };
-          buildRoutesBySystem = {
-            ${linuxSystem} = { };
-            ${darwinSystem} = { };
-            ${additionalSystem}.arm-only = ciCheck.targets.linux "eval-tests";
-          };
-        }
-      );
+      expression = validateManifest {
+        checkNamesBySystem.${additionalSystem} = [ "arm-only" ];
+        buildRoutesBySystem.${additionalSystem}.arm-only = ciCheck.targets.linux "eval-tests";
+      };
       expectedFragment = ''"declaredButMissing":["x86_64-linux.arm-only"]'';
     };
 
