@@ -46,23 +46,6 @@ rec {
 
   isYamlBlockEmptyLine = line: builtins.match "^ *$" line != null;
 
-  leadingSpaceCount =
-    text:
-    let
-      length = builtins.stringLength text;
-      count =
-        index:
-        if index < length && builtins.substring index 1 text == " " then count (index + 1) else index;
-    in
-    count 0;
-
-  removeLeadingSpaces =
-    count: text:
-    if count == 0 || !lib.hasPrefix " " text then
-      text
-    else
-      removeLeadingSpaces (count - 1) (lib.removePrefix " " text);
-
   # 引用符の外で、行頭か空白の直後にある # からコメントが始まる。
   # 構文の判定には ASCII だけを使い、UTF-8 の値は元の文字列から切り出す。
   stripYamlInlineComment =
@@ -320,27 +303,21 @@ rec {
     let
       inlineValue = stripYamlInlineComment field.inlineValue;
       isBlockScalar = builtins.match "^[|>]([+-]?[1-9]?|[1-9][+-]?)$" inlineValue != null;
-      indicatorCharacters = lib.genList (index: builtins.substring index 1 inlineValue) (
-        builtins.stringLength inlineValue
+      explicitIndent = lib.findFirst (character: builtins.match "^[1-9]$" character != null) null (
+        lib.stringToCharacters inlineValue
       );
-      explicitIndentCharacter = lib.findFirst (
-        character: builtins.match "^[1-9]$" character != null
-      ) null indicatorCharacters;
       firstContentLine = lib.findFirst (line: !isYamlBlockEmptyLine line) null field.continuation;
-      blockIndent =
-        if explicitIndentCharacter != null then
-          builtins.fromJSON explicitIndentCharacter
+      indent =
+        if explicitIndent != null then
+          lib.strings.replicate (builtins.fromJSON explicitIndent) " "
         else if firstContentLine != null then
-          leadingSpaceCount firstContentLine
+          builtins.head (builtins.match "( *).*" firstContentLine)
         else
-          0;
+          "";
       hasValidBlockIndent =
-        blockIndent > 0
-        && lib.all (
-          line:
-          isYamlBlockEmptyLine line || (!lib.hasPrefix "\t" line && leadingSpaceCount line >= blockIndent)
-        ) field.continuation;
-      decodedBlockLines = map (removeLeadingSpaces blockIndent) field.continuation;
+        indent != ""
+        && lib.all (line: isYamlBlockEmptyLine line || lib.hasPrefix indent line) field.continuation;
+      decodedBlockLines = map (builtins.substring (builtins.stringLength indent) (-1)) field.continuation;
       blockHasValue = lib.any (line: trimWhitespace line != "") decodedBlockLines;
       keepTrailingLines = lib.hasInfix "+" inlineValue;
       stripTrailingLines = lib.hasInfix "-" inlineValue;
@@ -357,7 +334,7 @@ rec {
           1 + splitBlockLines.trailingBlankCount
         else
           1;
-      blockValue = blockContent + lib.concatStrings (lib.replicate trailingNewlineCount "\n");
+      blockValue = blockContent + lib.strings.replicate trailingNewlineCount "\n";
       isDoubleQuoted =
         builtins.stringLength inlineValue >= 2
         && lib.hasPrefix "\"" inlineValue

@@ -150,6 +150,29 @@ in
     expected = "First line. Second line.";
   };
 
+  testExplicitIndentPreservesExtraWhitespaceAndShortBlankLines = {
+    expr = fm.frontmatterStringValue {
+      inlineValue = "|2-";
+      continuation = [
+        "   first"
+        " "
+        "  \tlast"
+      ];
+    };
+    expected = " first\n\n\tlast";
+  };
+
+  testInferredIndentRejectsShallowerContent = {
+    expr = fm.frontmatterStringValue {
+      inlineValue = ">";
+      continuation = [
+        "  first"
+        " last"
+      ];
+    };
+    expected = null;
+  };
+
   testNormalizeDescriptionFoldsMultilineText = {
     expr = fm.normalizeDescription ''
       Slack automation CLI for AI agents.
