@@ -21,4 +21,41 @@ in
     "High"
     "Critical"
   ];
+
+  hasTerminalShape =
+    node:
+    hasOnlyAttrs [
+      "decision"
+      "deny"
+      "guidance"
+      "optionSyntax"
+    ] node
+    && builtins.isBool (node.decision or null)
+    && builtins.isList (node.deny or null)
+    && node.deny != [ ]
+    && builtins.isAttrs (node.optionSyntax or null);
+
+  hasOptionSyntaxFields = hasOnlyAttrs [
+    "optionalEquals"
+    "valueTaking"
+  ];
+
+  hasDenyCondition =
+    rule:
+    hasOnlyAttrs [
+      "alternatives"
+      "reason"
+      "when"
+    ] rule
+    && hasOnlyAttrs [ "options" ] (rule.when or null)
+    && hasOnlyAttrs [ "all" ] (rule.when.options or null)
+    && builtins.isList (rule.when.options.all or null)
+    && rule.when.options.all != [ ];
+
+  validAlternatives =
+    values:
+    builtins.isList values
+    && values != [ ]
+    && lib.all isNonBlankString values
+    && lib.lists.allUnique values;
 }

@@ -60,20 +60,7 @@ let
               }
             ]
           else if builtins.isAttrs value && value ? decision then
-            if
-              !builtins.isBool value.decision
-              || !schema.hasOnlyAttrs [
-                "decision"
-                "deny"
-                "guidance"
-                "optionSyntax"
-              ] value
-              || !(value ? deny)
-              || !(value ? optionSyntax)
-              || !builtins.isList value.deny
-              || value.deny == [ ]
-              || !builtins.isAttrs value.optionSyntax
-            then
+            if !schema.hasTerminalShape value then
               throw "agent command policy command terminal is invalid: ${builtins.toJSON nextPrefix}"
             else if (value ? guidance) && !schema.isNonBlankString value.guidance then
               throw "agent command policy command guidance must be non-empty: ${builtins.toJSON nextPrefix}"
@@ -123,12 +110,7 @@ let
 
   normalizeOptionSyntax =
     commandPrefix: value:
-    if
-      !schema.hasOnlyAttrs [
-        "optionalEquals"
-        "valueTaking"
-      ] value
-    then
+    if !schema.hasOptionSyntaxFields value then
       throw "agent command policy semantic optionSyntax is invalid: ${builtins.toJSON commandPrefix}"
     else
       let
@@ -144,20 +126,7 @@ let
 
   normalizeDenyRule =
     commandPrefix: rule:
-    if
-      !schema.hasOnlyAttrs [
-        "alternatives"
-        "reason"
-        "when"
-      ] rule
-      || !(rule ? when)
-      || !schema.hasOnlyAttrs [ "options" ] rule.when
-      || !(rule.when ? options)
-      || !schema.hasOnlyAttrs [ "all" ] rule.when.options
-      || !(rule.when.options ? all)
-      || !builtins.isList rule.when.options.all
-      || rule.when.options.all == [ ]
-    then
+    if !schema.hasDenyCondition rule then
       throw "agent command policy semantic deny condition is invalid: ${builtins.toJSON commandPrefix}"
     else
       let
@@ -166,15 +135,9 @@ let
       in
       if !lib.lists.allUnique aliases then
         throw "agent command policy semantic deny option aliases must be unique: ${builtins.toJSON commandPrefix}"
-      else if !(rule ? reason) || !schema.isNonBlankString rule.reason then
+      else if !schema.isNonBlankString (rule.reason or null) then
         throw "agent command policy semantic deny reason must be non-empty: ${builtins.toJSON commandPrefix}"
-      else if
-        !(rule ? alternatives)
-        || !builtins.isList rule.alternatives
-        || rule.alternatives == [ ]
-        || !lib.all schema.isNonBlankString rule.alternatives
-        || !lib.lists.allUnique rule.alternatives
-      then
+      else if !schema.validAlternatives (rule.alternatives or null) then
         throw "agent command policy semantic deny alternatives are invalid: ${builtins.toJSON commandPrefix}"
       else
         {
