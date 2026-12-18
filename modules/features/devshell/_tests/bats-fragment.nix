@@ -1,12 +1,9 @@
-{ lib, pkgs }:
-let
-  testPackage = pkgs.callPackage ../_packages/nix-mutation-test { };
-in
+{ lib, subjects }:
 {
   group = "shellWrappers";
   fixture = {
-    nativeBuildInputs = [ testPackage ];
-    environment.NIX_MUTATION_TEST_BIN = lib.getExe testPackage;
+    nativeBuildInputs = [ subjects.nixMutationTest ];
+    environment.NIX_MUTATION_TEST_BIN = lib.getExe subjects.nixMutationTest;
     requiredEnvironment = [ "NIX_MUTATION_TEST_BIN" ];
   };
   shard = {
