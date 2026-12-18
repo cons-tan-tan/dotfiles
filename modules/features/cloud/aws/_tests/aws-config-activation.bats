@@ -31,7 +31,8 @@ run_reconcile() {
   grep -Fx 'region = baseline' "$TARGET"
   grep -Fx 'output = json' "$TARGET"
   grep -Fx 'login_session = fixture-session' "$TARGET"
-  ! grep -F 'unknown' "$TARGET"
+  run grep -F 'unknown' "$TARGET"
+  [ "$status" -eq 1 ]
   [ "$(file_mode "$TARGET")" = 600 ]
 }
 
