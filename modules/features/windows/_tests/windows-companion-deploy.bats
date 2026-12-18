@@ -6,8 +6,11 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   require_nix_fixture WINDOWS_COMPANION_DEPLOY_TEST_BIN "Windows companion deployment package"
 
-  WORK="$BATS_TEST_TMPDIR/work"
-  WINDOWS_COMPANION_DEPLOY_TEST_ROOT="$BATS_TEST_TMPDIR/windows-companion-test/Users"
+  # On macOS the default temporary directory can be under the /var symlink.
+  local test_root
+  test_root=$(realpath -- "$BATS_TEST_TMPDIR")
+  WORK="$test_root/work"
+  WINDOWS_COMPANION_DEPLOY_TEST_ROOT="$test_root/windows-companion-test/Users"
   ROOT="$WINDOWS_COMPANION_DEPLOY_TEST_ROOT/test-user"
   SOURCE="$WORK/source"
   MANIFEST="$WORK/manifest.json"
