@@ -165,95 +165,75 @@ rec {
 
   # SKILL.md を YAML frontmatter と本文に分ける。frontmatter が無い場合は
   # 全体を本文として扱う。
-  splitFrontmatter =
+  parseFrontmatter =
     text:
     let
       normalized = normalizeText text;
-      lines = lib.splitString "\n" normalized;
-      hasOpeningDelimiter = lines != [ ] && builtins.head lines == "---";
-      findClosingDelimiter =
-        frontmatterLines: remaining:
-        if remaining == [ ] then
-          null
-        else if builtins.head remaining == "---" then
-          {
-            inherit frontmatterLines;
-            bodyLines = builtins.tail remaining;
-          }
-        else
-          findClosingDelimiter (frontmatterLines ++ [ (builtins.head remaining) ]) (builtins.tail remaining);
-      split = if hasOpeningDelimiter then findClosingDelimiter [ ] (builtins.tail lines) else null;
+      # The extra newline also matches a closing delimiter at EOF.
+      padded = normalized + "\n";
+      delimiter = "\n---\n";
+      sections = lib.splitString delimiter (lib.removePrefix "---" padded);
+      content = lib.removePrefix "\n" (builtins.head sections);
+      rest = builtins.tail sections;
     in
-    if hasOpeningDelimiter && split == null then
-      throw "unterminated skill frontmatter"
-    else if split == null then
+    if !lib.hasPrefix "---\n" padded then
       {
         frontmatter = "";
         body = normalized;
+        lines = [ ];
       }
+    else if rest == [ ] then
+      throw "unterminated skill frontmatter"
     else
       {
-        frontmatter = "---\n${lib.concatStringsSep "\n" split.frontmatterLines}\n---\n";
-        body = lib.concatStringsSep "\n" split.bodyLines;
+        lines = lib.splitString "\n" content;
+        frontmatter = renderFrontmatter content;
+        body = lib.removeSuffix "\n" (lib.concatStringsSep delimiter rest);
       };
+
+  renderFrontmatter = content: "---\n${content}\n---\n";
+
+  splitFrontmatter = text: removeAttrs (parseFrontmatter text) [ "lines" ];
 
   setFrontmatterField =
     key: value: original:
     let
-      s = splitFrontmatter original;
+      parsed = parseFrontmatter original;
       fieldLine = "${key}: ${value}";
       hasField = line: lib.hasPrefix "${key}:" line;
+      update =
+        state: line:
+        if state.skipContinuation && isContinuation line then
+          state
+        else if hasField line then
+          {
+            skipContinuation = true;
+            lines = state.lines ++ [ fieldLine ];
+          }
+        else
+          {
+            skipContinuation = false;
+            lines = state.lines ++ [ line ];
+          };
+      updated =
+        if lib.any hasField parsed.lines then
+          (lib.foldl' update {
+            skipContinuation = false;
+            lines = [ ];
+          } parsed.lines).lines
+        else
+          [ fieldLine ] ++ parsed.lines;
     in
-    if s.frontmatter == "" then
-      "---\n${fieldLine}\n---\n${s.body}"
-    else
-      let
-        lines = lib.splitString "\n" s.frontmatter;
-        hasExistingField = lib.any hasField lines;
-        updateState =
-          state: line:
-          let
-            isContinuation = line == "" || lib.hasPrefix " " line || lib.hasPrefix "\t" line;
-          in
-          if state.skipContinuation && isContinuation then
-            state
-          else if hasField line then
-            {
-              skipContinuation = true;
-              lines = state.lines ++ [ fieldLine ];
-            }
-          else
-            {
-              skipContinuation = false;
-              lines = state.lines ++ [ line ];
-            };
-        updatedLinesWithState =
-          if hasExistingField then
-            lib.foldl' updateState {
-              skipContinuation = false;
-              lines = [ ];
-            } lines
-          else
-            {
-              skipContinuation = false;
-              lines = [
-                (builtins.head lines)
-                fieldLine
-              ]
-              ++ builtins.tail lines;
-            };
-        updatedLines = updatedLinesWithState.lines;
-      in
-      lib.concatStringsSep "\n" updatedLines + s.body;
+    renderFrontmatter (lib.concatStringsSep "\n" updated) + parsed.body;
+
+  isContinuation = line: line == "" || lib.hasPrefix " " line || lib.hasPrefix "\t" line;
 
   # top-level frontmatter のうち許可した field とその継続行だけを残す。
   # 未知の YAML 構文を field の継続として扱わないことで fail closed にする。
   filterFrontmatterFields =
     allowedFields: original:
     let
-      s = splitFrontmatter original;
-      frontmatterContent = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" frontmatterContent;
+      s = parseFrontmatter original;
       filterState =
         state: line:
         let
@@ -276,19 +256,16 @@ rec {
       filtered = lib.foldl' filterState {
         keep = false;
         lines = [ ];
-      } lines;
+      } s.lines;
     in
     if s.frontmatter == "" then
       original
     else
-      "---\n${lib.concatStringsSep "\n" filtered.lines}\n---\n${s.body}";
+      renderFrontmatter (lib.concatStringsSep "\n" filtered.lines) + s.body;
 
   frontmatterFieldNames =
     original:
     let
-      s = splitFrontmatter original;
-      frontmatterContent = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" frontmatterContent;
       parsed =
         lib.foldl'
           (
@@ -317,7 +294,7 @@ rec {
             fields = [ ];
             invalidLines = [ ];
           }
-          lines;
+          (parseFrontmatter original).lines;
     in
     assert lib.assertMsg (parsed.invalidLines == [ ])
       "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " parsed.invalidLines}";
@@ -328,9 +305,6 @@ rec {
   findFrontmatterFields =
     key: text:
     let
-      s = splitFrontmatter text;
-      content = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" content;
       findAll =
         remaining:
         if remaining == [ ] then
@@ -345,17 +319,14 @@ rec {
             [
               {
                 inlineValue = builtins.head match;
-                continuation = takeWhile (
-                  continuationLine:
-                  continuationLine == "" || lib.hasPrefix " " continuationLine || lib.hasPrefix "\t" continuationLine
-                ) (builtins.tail remaining);
+                continuation = takeWhile isContinuation (builtins.tail remaining);
               }
             ]
             ++ rest
           else
             rest;
     in
-    if s.frontmatter == "" then [ ] else findAll lines;
+    findAll (parseFrontmatter text).lines;
 
   frontmatterStringValue =
     field:

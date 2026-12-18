@@ -46,6 +46,14 @@ in
     };
   };
 
+  testEmptyFrontmatterPreservesAdjacentBodyDelimiters = {
+    expr = fm.splitFrontmatter "---\n---\n---\nbody\n---";
+    expected = {
+      frontmatter = "---\n\n---\n";
+      body = "---\nbody\n---";
+    };
+  };
+
   testFoldYamlBlockLines = {
     expr = fm.foldYamlBlockLines [
       "first"
