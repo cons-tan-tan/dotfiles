@@ -597,6 +597,19 @@ run_updater() {
   [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
 }
 
+@test "updater rejects an installed package with a different identity" {
+  make_update_fixture
+  local manifest="$TOOL_FIXTURE/node_modules/@actions/languageserver/package.json"
+  jq '.name = "@actions/other"' "$manifest" >"$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+
+  run_updater
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"installed language server manifest mismatch"* ]]
+  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+}
+
 @test "updater rejects an oversized bundle before changing outputs" {
   make_update_fixture
   head -c 16777217 /dev/zero \

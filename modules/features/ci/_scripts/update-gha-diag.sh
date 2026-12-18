@@ -246,26 +246,31 @@ matches_lock_entry() {
     "$reproduction_tool/package-lock.json" >/dev/null
 }
 
+matches_actions_manifest() {
+  jq -e \
+    --arg name "$1" \
+    --arg version "$version" \
+    '
+      .name == $name and
+      .version == $version and
+      .license == "MIT" and
+      .engines.node == ">= 20" and
+      ((if (.repository | type) == "object" then .repository.url else .repository end) |
+        sub("^git\\+"; "") | sub("\\.git$"; "")) ==
+        "https://github.com/actions/languageservices"
+    ' "$reproduction_tool/node_modules/$1/package.json" >/dev/null
+}
+
 if ! matches_lock_entry "$package" "$version" "$integrity" "$tarball"; then
   fail "installed language server does not match registry metadata"
 fi
-if ! jq -e \
-  --arg version "$version" \
-  '
-    .name == "@actions/languageserver" and
-    .version == $version and
-    .license == "MIT" and
-    .engines.node == ">= 20" and
-    ((if (.repository | type) == "object" then .repository.url else .repository end) |
-      sub("^git\\+"; "") | sub("\\.git$"; "")) ==
-      "https://github.com/actions/languageservices"
-  ' "$reproduction_tool/node_modules/@actions/languageserver/package.json" >/dev/null; then
+if ! matches_actions_manifest "$package"; then
   fail "installed language server manifest mismatch"
 fi
 cmp "$temporary/published-cli.bundle.cjs" \
-  "$reproduction_tool/node_modules/@actions/languageserver/dist/cli.bundle.cjs"
+  "$reproduction_tool/node_modules/$package/dist/cli.bundle.cjs"
 cmp "$temporary/LICENSE" \
-  "$reproduction_tool/node_modules/@actions/languageserver/LICENSE"
+  "$reproduction_tool/node_modules/$package/LICENSE"
 
 if ! matches_lock_entry esbuild "$esbuild_version" "$esbuild_integrity" "$esbuild_resolved"; then
   fail "installed esbuild does not match the upstream lock"
@@ -288,18 +293,7 @@ for unscoped in "${internal_packages[@]}"; do
     fail "installed package does not match registry metadata: $internal_name"
   fi
   installed_package="$reproduction_tool/node_modules/$internal_name"
-  if ! jq -e \
-    --arg name "$internal_name" \
-    --arg version "$version" \
-    '
-      .name == $name and
-      .version == $version and
-      .license == "MIT" and
-      .engines.node == ">= 20" and
-      ((if (.repository | type) == "object" then .repository.url else .repository end) |
-        sub("^git\\+"; "") | sub("\\.git$"; "")) ==
-        "https://github.com/actions/languageservices"
-    ' "$installed_package/package.json" >/dev/null; then
+  if ! matches_actions_manifest "$internal_name"; then
     fail "installed package manifest mismatch: $internal_name"
   fi
   test -s "$installed_package/LICENSE"
