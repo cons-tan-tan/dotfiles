@@ -30,17 +30,11 @@ fn split_long(argument: &[u8]) -> (&[u8], Option<&[u8]>) {
     (parts.next().unwrap_or_default(), parts.next())
 }
 
-fn find_flag(flag: &[u8], allowed: &[&'static str]) -> Option<&'static str> {
+fn find_flag<T: AsRef<str> + Copy>(flag: &[u8], allowed: &[T]) -> Option<T> {
     allowed
         .iter()
         .copied()
-        .find(|candidate| flag == candidate.as_bytes())
-}
-
-fn find_value_flag<T: Copy>(flag: &[u8], allowed: &[(&str, T)]) -> Option<T> {
-    allowed
-        .iter()
-        .find_map(|(name, option)| (flag == name.as_bytes()).then_some(*option))
+        .find(|candidate| flag == candidate.as_ref().as_bytes())
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

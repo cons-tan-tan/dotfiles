@@ -2,8 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
 use crate::{
-    PolicyError, contains, contains_control, find_flag, find_value_flag, is_unsafe_header_name,
-    split_long,
+    PolicyError, contains, contains_control, find_flag, is_unsafe_header_name, split_long,
 };
 
 const LONG_NO_VALUE: &[&str] = &[
@@ -37,8 +36,8 @@ enum ValueOption {
     WriteOut,
 }
 
-impl ValueOption {
-    const fn name(self) -> &'static str {
+impl AsRef<str> for ValueOption {
+    fn as_ref(&self) -> &str {
         match self {
             Self::UserAgent => "--user-agent",
             Self::Header => "--header",
@@ -56,19 +55,19 @@ impl ValueOption {
     }
 }
 
-const LONG_VALUE: &[(&str, ValueOption)] = &[
-    ("--user-agent", ValueOption::UserAgent),
-    ("--header", ValueOption::Header),
-    ("--max-time", ValueOption::MaxTime),
-    ("--connect-timeout", ValueOption::ConnectTimeout),
-    ("--retry", ValueOption::Retry),
-    ("--retry-delay", ValueOption::RetryDelay),
-    ("--retry-max-time", ValueOption::RetryMaxTime),
-    ("--max-redirs", ValueOption::MaxRedirs),
-    ("--range", ValueOption::Range),
-    ("--url", ValueOption::Url),
-    ("--output", ValueOption::Output),
-    ("--write-out", ValueOption::WriteOut),
+const LONG_VALUE: &[ValueOption] = &[
+    ValueOption::UserAgent,
+    ValueOption::Header,
+    ValueOption::MaxTime,
+    ValueOption::ConnectTimeout,
+    ValueOption::Retry,
+    ValueOption::RetryDelay,
+    ValueOption::RetryMaxTime,
+    ValueOption::MaxRedirs,
+    ValueOption::Range,
+    ValueOption::Url,
+    ValueOption::Output,
+    ValueOption::WriteOut,
 ];
 
 const SHORT_NO_VALUE: &[u8] = b"sSLfIig";
@@ -105,7 +104,7 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
     if let Some(option) = pending {
         return Err(PolicyError::new(format!(
             "Error: '{}' requires a value",
-            option.name()
+            option.as_ref()
         )));
     }
 
@@ -131,7 +130,7 @@ fn parse_long(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
         }
         return Ok(None);
     }
-    if let Some(option) = find_value_flag(flag, LONG_VALUE) {
+    if let Some(option) = find_flag(flag, LONG_VALUE) {
         if let Some(value) = value {
             validate_value(option, value)?;
             Ok(None)
@@ -172,7 +171,7 @@ fn parse_short(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
 }
 
 fn validate_value(option: ValueOption, value: &[u8]) -> Result<(), PolicyError> {
-    let name = option.name();
+    let name = option.as_ref();
     if option == ValueOption::Header {
         validate_header(name, value)?;
     }
@@ -370,7 +369,7 @@ mod tests {
             .chain(&response_output_values)
             .map(|(name, _)| *name)
             .collect::<Vec<_>>();
-        let inventory = LONG_VALUE.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        let inventory = LONG_VALUE.iter().map(AsRef::as_ref).collect::<Vec<_>>();
 
         assert_eq!(classified, inventory);
         for (option, value) in literal_values
@@ -606,7 +605,7 @@ mod tests {
         fn unknown_long_options_are_default_denied(name in "[a-z]{1,24}") {
             let flag = format!("--{name}");
             prop_assume!(!LONG_NO_VALUE.contains(&flag.as_str()));
-            prop_assume!(!LONG_VALUE.iter().any(|(allowed, _)| *allowed == flag));
+            prop_assume!(!LONG_VALUE.iter().any(|allowed| allowed.as_ref() == flag));
             prop_assert!(build_arguments(vec![OsString::from(flag)]).is_err());
         }
 
