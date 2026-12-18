@@ -23,23 +23,20 @@ def is_nonempty_string(value: object) -> bool:
 
 
 def validate_row(row: object, expected_system: str) -> str:
-    if not isinstance(row, dict):
-        raise ValueError("Hestia matrix row must be an object")
+    match row:
+        case {"drvPath": str() as drv_path} if drv_path:
+            labels = row.get("os")
+        case dict():
+            raise ValueError("Hestia matrix row has an invalid drvPath")
+        case _:
+            raise ValueError("Hestia matrix row must be an object")
 
-    drv_path = row.get("drvPath")
-    if not is_nonempty_string(drv_path):
-        raise ValueError("Hestia matrix row has an invalid drvPath")
-
-    labels = row.get("os")
-    valid_labels = (
-        isinstance(labels, list)
-        and bool(labels)
-        and all(is_nonempty_string(label) for label in labels)
-    )
     if not (
         is_nonempty_string(row.get("name"))
-        and valid_labels
         and is_nonempty_string(row.get("installables"))
+        and isinstance(labels, list)
+        and labels
+        and all(map(is_nonempty_string, labels))
     ):
         raise ValueError("Hestia matrix row has invalid build fields")
 
@@ -58,11 +55,12 @@ def validated_rows(
     except json.JSONDecodeError as error:
         raise ValueError("Hestia matrix is not valid JSON") from error
 
-    if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
-        raise ValueError("Hestia matrix must contain an include array")
+    match matrix:
+        case {"include": list() as rows}:
+            expected_any_jobs = "true" if rows else "false"
+        case _:
+            raise ValueError("Hestia matrix must contain an include array")
 
-    rows = matrix["include"]
-    expected_any_jobs = "true" if rows else "false"
     if any_jobs != expected_any_jobs:
         raise ValueError("Hestia any-jobs output does not match its matrix")
     if len(rows) > 256:
