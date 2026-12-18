@@ -1,4 +1,4 @@
-use crate::report::{Diagnostic, FileEvidence, Severity, report_path, sanitize_log_text, sha256};
+use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -419,14 +419,16 @@ impl Client {
         Ok(diagnostics)
     }
 
-    pub fn shutdown(&mut self) -> Result<(), String> {
+    pub fn finish(mut self) -> Result<BTreeMap<String, String>, String> {
         self.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }))?;
         self.wait_for_response(2)?;
         self.send(json!({ "jsonrpc": "2.0", "method": "exit", "params": null }))?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self.child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) if status.success() => {
+                    return Ok(std::mem::take(&mut self.read_dependencies));
+                }
                 Ok(Some(status)) => {
                     return Err(self.with_stderr(format!("language server exited with {status}")));
                 }
@@ -556,16 +558,6 @@ impl Client {
             self.read_dependencies.insert(display, hash);
         }
         Ok(text)
-    }
-
-    pub fn read_dependencies(&self) -> Vec<FileEvidence> {
-        self.read_dependencies
-            .iter()
-            .map(|(path, hash)| FileEvidence {
-                path: path.clone(),
-                sha256: hash.clone(),
-            })
-            .collect()
     }
 
     fn deadline(&self) -> Result<Instant, String> {

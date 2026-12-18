@@ -181,10 +181,14 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
         });
         diagnostics.extend(client.diagnose(file, text)?);
     }
-    client.shutdown()?;
-    let mut read_dependencies = client.read_dependencies();
-    read_dependencies
-        .retain(|dependency| !evidence.iter().any(|file| file.path == dependency.path));
+    let mut dependencies = client.finish()?;
+    for file in &evidence {
+        dependencies.remove(&file.path);
+    }
+    let read_dependencies = dependencies
+        .into_iter()
+        .map(|(path, sha256)| FileEvidence { path, sha256 })
+        .collect();
     diagnostics.sort_by(|left, right| {
         left.file
             .cmp(&right.file)

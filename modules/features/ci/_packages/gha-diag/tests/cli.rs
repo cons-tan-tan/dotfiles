@@ -268,6 +268,16 @@ fn validates_with_the_bundled_language_server() {
         dependency["path"] == ".github/workflows/reusable.yaml"
             && dependency["sha256"].as_str().map(str::len) == Some(64)
     }));
+
+    let discovered = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        .current_dir(repository.path())
+        .args(["--node", &node(), "--format", "json"])
+        .output()
+        .expect("check all workflows including the reusable workflow");
+    assert_eq!(discovered.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&discovered.stdout).expect("JSON report");
+    assert_eq!(report["files"].as_array().map(Vec::len), Some(4));
+    assert_eq!(report["readDependencies"], serde_json::json!([]));
 }
 
 #[test]
