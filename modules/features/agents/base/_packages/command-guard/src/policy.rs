@@ -239,7 +239,6 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
             )));
         }
 
-        let mut option_names = BTreeSet::new();
         for (alias, resolved) in &grammar.executable_aliases {
             if alias.is_empty()
                 || alias.chars().any(char::is_whitespace)
@@ -250,23 +249,24 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                 )));
             }
         }
+        let mut reserved_options = BTreeSet::new();
         for (option, arity) in &grammar.options {
             validate_option(option)?;
-            if *arity > 8 || !option_names.insert(option.as_str()) {
+            if *arity > 8 {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has an invalid option arity or duplicate: {option}"
                 )));
             }
+            reserved_options.insert(option.as_str());
         }
         for terminal in &grammar.terminal_options {
             validate_option(terminal)?;
-            if !option_names.insert(terminal) {
+            if !reserved_options.insert(terminal) {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} repeats option {terminal}"
                 )));
             }
         }
-        let reserved_options = option_names;
 
         let mut stages_by_path = BTreeMap::new();
         for stage in &grammar.stages {
