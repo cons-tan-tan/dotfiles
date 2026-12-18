@@ -34,6 +34,13 @@ validate_nix_binary() {
   fi
 }
 
+init_test_repo() {
+  # A hook or a linked worktree may have exported the caller's index and Git directory.
+  unset "${!GIT_@}"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  git init --quiet "$1"
+}
+
 file_mode() {
   stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
 }

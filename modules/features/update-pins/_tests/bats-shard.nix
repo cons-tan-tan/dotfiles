@@ -49,7 +49,6 @@ in
     "modules/features/update-pins/_interface/app-set.nix"
     "modules/features/update-pins/_scripts/update-pins.sh"
   ];
-  initializeGit = true;
   nativeBuildInputs = [
     pkgs.git
     runner

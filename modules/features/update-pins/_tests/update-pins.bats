@@ -3,20 +3,15 @@
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
-setup_file() {
-  if [[ -z ${UPDATE_PINS_TEST_BIN:-} ]]; then
-    return
-  fi
-  printf 'baseline\n' >"$DOTFILES_TEST_REPO_ROOT/managed-pin"
-  git -C "$DOTFILES_TEST_REPO_ROOT" config commit.gpgSign false
-  git -C "$DOTFILES_TEST_REPO_ROOT" config user.email update-pins-test@example.invalid
-  git -C "$DOTFILES_TEST_REPO_ROOT" config user.name 'update-pins test'
-  git -C "$DOTFILES_TEST_REPO_ROOT" add --all
-  git -C "$DOTFILES_TEST_REPO_ROOT" commit --quiet -m 'update-pins baseline'
-}
-
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
+  init_test_repo "$BATS_TEST_TMPDIR/repo"
+  cd "$BATS_TEST_TMPDIR/repo"
+  printf 'baseline\n' >managed-pin
+  git add -- managed-pin
+  git -c user.email=update-pins-test@example.invalid -c user.name='update-pins test' \
+    commit --quiet -m 'update-pins baseline'
+
   UPDATE_PINS_TEST_LOG="$BATS_TEST_TMPDIR/update-pins.log"
   : >"$UPDATE_PINS_TEST_LOG"
   export UPDATE_PINS_TEST_LOG
@@ -66,19 +61,21 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"managed pins are out of date"* ]]
   [[ "$output" == *" M managed-pin"* ]]
-  [ "$(<"$DOTFILES_TEST_REPO_ROOT/managed-pin")" = baseline ]
+  [ "$(<managed-pin)" = baseline ]
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
 }
 
-@test "normal mode applies changes only after every target succeeds" {
+@test "normal mode applies a successful update" {
   export UPDATE_PINS_TEST_TOUCH=alpha
   run "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
-  [ "$(<"$DOTFILES_TEST_REPO_ROOT/managed-pin")" = changed ]
-  git -C "$DOTFILES_TEST_REPO_ROOT" checkout -- managed-pin
+  [ "$(<managed-pin)" = changed ]
+}
 
+@test "normal mode discards changes when a later target fails" {
+  export UPDATE_PINS_TEST_TOUCH=alpha
   export UPDATE_PINS_TEST_FAIL=beta
   run "$UPDATE_PINS_TEST_BIN" alpha beta
   [ "$status" -eq 42 ]
-  [ "$(<"$DOTFILES_TEST_REPO_ROOT/managed-pin")" = baseline ]
+  [ "$(<managed-pin)" = baseline ]
 }
