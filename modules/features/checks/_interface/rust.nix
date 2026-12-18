@@ -20,9 +20,7 @@ let
       null
     else
       throw "Rust subjects have multiple owners: ${builtins.toJSON duplicateRustSubjectNames}";
-  subjects = builtins.seq rustSubjectValidation (
-    lib.foldl' (accumulator: subjectSet: accumulator // subjectSet) { } rustSubjectSets
-  );
+  subjects = builtins.seq rustSubjectValidation (lib.mergeAttrsList rustSubjectSets);
   applicableRustProjects = builtins.filter (
     project: project.platformPredicate pkgs.stdenv.hostPlatform
   ) rustProjects;
