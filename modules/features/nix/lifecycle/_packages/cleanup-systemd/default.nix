@@ -138,8 +138,8 @@ let
     + ''
       readonly next_gcroot="$gcroot.next"
       readonly unit_tree=${lib.escapeShellArg unitTree}
-      readonly cleanup_lock_file="$lock_directory/cleanup.lock"
-      readonly installer_lock_file="$lock_directory/installer.lock"
+      readonly cleanup_lock_file="$lock_directory/${baseNameOf lock.cleanupFile}"
+      readonly installer_lock_file="$lock_directory/${baseNameOf lock.installerFile}"
     ''
     + builtins.readFile ./install-nh-cleanup-systemd.sh;
   };
