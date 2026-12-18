@@ -1742,40 +1742,34 @@ fn xargs_short_option_consumes_next(value: &str) -> Result<bool> {
 fn find_exec_commands(words: &[Word]) -> Result<Vec<SimpleCommand>> {
     let mut commands = Vec::new();
     let mut index = 0;
-    while index < words.len() {
-        let value = static_word(&words[index], "find expression")?;
-        if !matches!(value, "-exec" | "-execdir" | "-ok" | "-okdir") {
-            index += 1;
+    while let Some(word) = words.get(index) {
+        let marker = static_word(word, "find expression")?;
+        index += 1;
+        if !matches!(marker, "-exec" | "-execdir" | "-ok" | "-okdir") {
             continue;
         }
-        let marker = value.to_owned();
-        index += 1;
         let start = index;
-        while index < words.len() {
-            let value = static_word(&words[index], "find execution argument")?;
-            if matches!(value, ";" | "+") {
-                break;
+        let placeholder = loop {
+            let Some(word) = words.get(index) else {
+                return Err(GuardError::Policy(format!(
+                    "find {marker} action has no terminating ; or +"
+                )));
+            };
+            match static_word(word, "find execution argument")? {
+                ";" => break Word::dynamic_exactly_one(),
+                "+" => break Word::dynamic(),
+                _ => index += 1,
             }
-            index += 1;
-        }
-        if index == words.len() {
-            return Err(GuardError::Policy(format!(
-                "find {marker} action has no terminating ; or +"
-            )));
-        }
+        };
         if start == index {
             return Err(GuardError::Policy(format!(
                 "find {marker} action has no command"
             )));
         }
-        let expansion_is_single = words[index].static_value() == Some(";");
         let command_words = words[start..index]
             .iter()
             .map(|word| match word.static_value() {
-                Some(value) if value.contains("{}") && expansion_is_single => {
-                    Word::dynamic_exactly_one()
-                }
-                Some(value) if value.contains("{}") => Word::dynamic(),
+                Some(value) if value.contains("{}") => placeholder.clone(),
                 _ => word.clone(),
             })
             .collect::<Vec<_>>();
