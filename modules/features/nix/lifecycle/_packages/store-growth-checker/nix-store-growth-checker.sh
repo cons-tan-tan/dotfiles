@@ -25,8 +25,11 @@ is_uint63() {
   [[ $value < $maximum || $value == "$maximum" ]]
 }
 
-is_positive_uint63() {
-  [[ $1 != 0 ]] && is_uint63 "$1"
+require_positive() {
+  if [[ $2 == 0 ]] || ! is_uint63 "$2"; then
+    echo "$1 must be a positive integer for check" >&2
+    exit 2
+  fi
 }
 
 command=${1:-}
@@ -41,36 +44,18 @@ retry_interval_seconds=
 
 while (($# > 0)); do
   case "$1" in
-  --state-directory)
-    (($# >= 2)) || usage
-    state_directory=$2
-    shift 2
-    ;;
-  --store-path)
-    (($# >= 2)) || usage
-    store_path=$2
-    shift 2
-    ;;
-  --growth-threshold-bytes)
-    (($# >= 2)) || usage
-    growth_threshold_bytes=$2
-    shift 2
-    ;;
-  --maximum-age-seconds)
-    (($# >= 2)) || usage
-    maximum_age_seconds=$2
-    shift 2
-    ;;
-  --retry-interval-seconds)
-    (($# >= 2)) || usage
-    retry_interval_seconds=$2
-    shift 2
-    ;;
+  --state-directory) state_directory=${2-} ;;
+  --store-path) store_path=${2-} ;;
+  --growth-threshold-bytes) growth_threshold_bytes=${2-} ;;
+  --maximum-age-seconds) maximum_age_seconds=${2-} ;;
+  --retry-interval-seconds) retry_interval_seconds=${2-} ;;
   *)
     echo "unknown argument: $1" >&2
     usage
     ;;
   esac
+  (($# >= 2)) || usage
+  shift 2
 done
 
 case "$command" in
@@ -89,19 +74,11 @@ if [[ $store_path != /* || ! -d $store_path ]]; then
   echo "--store-path must name an existing absolute directory" >&2
   exit 2
 fi
-if [[ $command == check ]] && ! is_positive_uint63 "$growth_threshold_bytes"; then
-  echo "--growth-threshold-bytes must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == check ]] && ! is_positive_uint63 "$maximum_age_seconds"; then
-  echo "--maximum-age-seconds must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == check ]] && ! is_positive_uint63 "$retry_interval_seconds"; then
-  echo "--retry-interval-seconds must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == record && (-n $growth_threshold_bytes || -n $maximum_age_seconds || -n $retry_interval_seconds) ]]; then
+if [[ $command == check ]]; then
+  require_positive --growth-threshold-bytes "$growth_threshold_bytes"
+  require_positive --maximum-age-seconds "$maximum_age_seconds"
+  require_positive --retry-interval-seconds "$retry_interval_seconds"
+elif [[ -n $growth_threshold_bytes || -n $maximum_age_seconds || -n $retry_interval_seconds ]]; then
   echo "growth, maximum age, and retry options are only valid for check" >&2
   exit 2
 fi

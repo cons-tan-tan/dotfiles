@@ -299,6 +299,14 @@ state_field() {
 }
 
 @test "rejects unsafe or incomplete arguments" {
+  run run_checker check --store-path
+  [ "$status" -eq 2 ]
+  [[ "$output" == usage:* ]]
+
+  run run_checker check --unknown
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown argument: --unknown"* ]]
+
   run run_checker check --state-directory relative --store-path "$STORE_PATH" \
     --growth-threshold-bytes 50 --maximum-age-seconds 21600 --retry-interval-seconds 1800
   [ "$status" -eq 2 ]
