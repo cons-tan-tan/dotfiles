@@ -56,8 +56,7 @@ apply_with_private_umask() {
   public_script="$(readlink -f "$APPLY_NIX_SETTINGS_PUBLIC_BIN")"
   grep -E '^export APPLY_NIX_SETTINGS_SNIPPET=/nix/store/.+-dotfiles-nix-custom.conf$' \
     "$public_script"
-  grep -E '^exec /nix/store/.+-apply-nix-settings-0.1.0/bin/apply-nix-settings "\$@"$' \
-    "$public_script"
+  grep -Fx "exec $APPLY_NIX_SETTINGS_TEST_BIN \"\$@\"" "$public_script"
 
   run "$APPLY_NIX_SETTINGS_PUBLIC_BIN" --help
   [ "$status" -eq 0 ]
