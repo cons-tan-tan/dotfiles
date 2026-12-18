@@ -361,7 +361,7 @@ fn assess_simple(
         }
         "bash" | "sh" | "dash" | "zsh" => {
             if let Some(source) = shell_source(args)? {
-                findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
+                findings.extend(assess_source(source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
         }
@@ -375,7 +375,7 @@ fn assess_simple(
                 )
             })?;
             if let Some(source) = nix_shell_source(args, grammar)? {
-                findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
+                findings.extend(assess_source(source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
         }
@@ -1226,7 +1226,7 @@ fn sudo_short_option_effects(value: &str) -> Result<SudoShortEffects> {
     })
 }
 
-fn shell_source(words: &[Word]) -> Result<Option<String>> {
+fn shell_source(words: &[Word]) -> Result<Option<&str>> {
     let mut index = 0;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "shell option")?;
@@ -1279,9 +1279,7 @@ fn shell_source(words: &[Word]) -> Result<Option<String>> {
                 return Err(allexport_error());
             }
             if options.contains('c') {
-                return require_static_value(words, index + 1, "shell -c source")
-                    .map(str::to_owned)
-                    .map(Some);
+                return require_static_value(words, index + 1, "shell -c source").map(Some);
             }
             index += 1;
             continue;
@@ -1303,20 +1301,18 @@ fn shell_source(words: &[Word]) -> Result<Option<String>> {
     ))
 }
 
-fn nix_shell_source(words: &[Word], grammar: &CommandGrammar) -> Result<Option<String>> {
+fn nix_shell_source<'a>(words: &'a [Word], grammar: &CommandGrammar) -> Result<Option<&'a str>> {
     let mut index = 0;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "nix-shell argument")?;
         if matches!(value, "--run" | "--command") {
-            return require_static_value(words, index + 1, "nix-shell command")
-                .map(str::to_owned)
-                .map(Some);
+            return require_static_value(words, index + 1, "nix-shell command").map(Some);
         }
         if let Some(source) = value
             .strip_prefix("--run=")
             .or_else(|| value.strip_prefix("--command="))
         {
-            return Ok(Some(source.to_owned()));
+            return Ok(Some(source));
         }
         if value == "--" {
             return Ok(None);
