@@ -111,16 +111,13 @@ fn jq_number(value: &serde_json::Number) -> Result<String, String> {
         .split_once('.')
         .map_or(0usize, |(_, fraction)| fraction.len());
     let mut coefficient = mantissa
-        .bytes()
-        .filter(|byte| *byte != b'.')
-        .collect::<Vec<_>>();
-    let first_nonzero = coefficient.iter().position(|byte| *byte != b'0');
-    let all_zero = first_nonzero.is_none();
-    if let Some(index) = first_nonzero {
-        coefficient.drain(..index);
-    } else {
-        coefficient.clear();
-        coefficient.push(b'0');
+        .chars()
+        .filter(|c| *c != '.')
+        .skip_while(|c| *c == '0')
+        .collect::<String>();
+    let all_zero = coefficient.is_empty();
+    if all_zero {
+        coefficient.push('0');
     }
 
     let digit_count =
@@ -133,8 +130,6 @@ fn jq_number(value: &serde_json::Number) -> Result<String, String> {
     let adjusted_exponent = exponent
         .checked_add(digit_count - 1)
         .ok_or_else(|| "number exponent is out of range".to_owned())?;
-    let coefficient =
-        String::from_utf8(coefficient).map_err(|_| "number is not ASCII".to_owned())?;
 
     let mut rendered = if exponent > 0 || adjusted_exponent < -6 {
         let mut scientific = String::new();
@@ -265,6 +260,8 @@ Host lab lab.local
               "Exponent": 1e20,
               "Shifted": 1.50e2,
               "Small": 1e-7,
+              "Fraction": -0.00120,
+              "DecimalZero": -0.00,
               "Zero": -0e3
             }
           }]
@@ -274,6 +271,8 @@ Host lab lab.local
         assert!(rendered.contains("    Exponent 1E+20\n"));
         assert!(rendered.contains("    Shifted 150\n"));
         assert!(rendered.contains("    Small 1E-7\n"));
+        assert!(rendered.contains("    Fraction -0.00120\n"));
+        assert!(rendered.contains("    DecimalZero 0.00\n"));
         assert!(rendered.contains("    Zero 0E+3\n"));
     }
 }
