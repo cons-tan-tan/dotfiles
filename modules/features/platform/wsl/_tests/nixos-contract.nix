@@ -126,7 +126,7 @@ assert lib.assertMsg (failures == { }) ''
 pkgs.runCommand "nixos-wsl-contract"
   {
     nativeBuildInputs = [
-      pkgs.openssh
+      (lib.getBin pkgs.openssh)
       pkgs.ripgrep
     ];
   }
