@@ -84,23 +84,46 @@ check_universal_workflow_policy() {
   check_universal_workflow_policy "$WORKFLOW_DIR"
 }
 
+check_step_references() {
+  yq -e '
+    [.jobs[] |
+      [.. | select(tag == "!!str")] as $strings |
+      [.steps[]?.wait] as $waits |
+      (.steps[]?.id // "") as $id |
+      ($id == "" or ($strings | any_c(contains("steps." + $id + ".")))
+        or ($waits | any_c(. == $id)))] | all
+  ' "$1" >/dev/null
+}
+
 @test "step ids are only declared for workflow data flow" {
-  local id
   local workflow
   while IFS= read -r workflow; do
-    while IFS= read -r id; do
-      if env STEP_REF="steps.$id." yq -e '
-        [.. | select(tag == "!!str") | select(contains(strenv(STEP_REF)))]
-          | length > 0
-      ' "$workflow" >/dev/null; then
-        continue
-      fi
-      run env STEP_ID="$id" yq -e '
-        [.jobs[].steps[]? | select(.wait == strenv(STEP_ID))] | length > 0
-      ' "$workflow"
-      [ "$status" -eq 0 ]
-    done < <(yq -r '.jobs[].steps[]?.id // "" | select(length > 0)' "$workflow")
+    check_step_references "$workflow"
   done < <(workflow_files "$WORKFLOW_DIR")
+}
+
+@test "an output or wait in another job cannot justify an unused step id" {
+  local workflow="$BATS_TEST_TMPDIR/tasks.yaml"
+  cat >"$workflow" <<'YAML'
+jobs:
+  evaluate:
+    steps:
+      - id: task
+  build:
+    steps:
+      - id: task
+      - run: echo ${{ steps.task.outputs.result }}
+YAML
+
+  run check_step_references "$workflow"
+  [ "$status" -eq 1 ]
+
+  yq -i '.jobs.evaluate.steps += [{"wait": "task"}]' "$workflow"
+  check_step_references "$workflow"
+
+  yq -i 'del(.jobs.build.steps[1])' "$workflow"
+  run check_step_references "$workflow"
+  [ "$status" -eq 1 ]
 }
 
 workflow_with_checkout() {
