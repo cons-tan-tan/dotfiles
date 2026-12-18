@@ -62,9 +62,8 @@ let
       else
         {
           fixture = callDescriptor fixturePath;
-          shard = removeAttrs shard [ "group" ];
-        }
-        // lib.optionalAttrs (shard ? group) { inherit (shard) group; };
+          inherit shard;
+        };
   descriptors = builtins.partition (descriptor: descriptor ? group) (
     map loadDescriptor descriptorFiles
   );
