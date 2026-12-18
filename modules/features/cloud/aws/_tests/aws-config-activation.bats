@@ -12,14 +12,6 @@ setup() {
   TARGET="$HOME/.aws/config"
 }
 
-file_mode() {
-  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
-}
-
-file_inode() {
-  stat -c %i "$1" 2>/dev/null || stat -f %i "$1"
-}
-
 run_reconcile() {
   run "$AWS_CONFIG_RECONCILE_TEST_PACKAGE/bin/aws-config-reconcile"
 }

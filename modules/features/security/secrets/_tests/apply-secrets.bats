@@ -39,10 +39,6 @@ run_apply() {
     "$APP" "$@"
 }
 
-mode_of() {
-  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
-}
-
 MANIFEST='[{"src":"secrets/demo.conf","dst":".ssh/config.d/50-demo.conf","mode":"600","dirMode":"700"}]'
 @test "Nix-built core writes raw output with secure modes under a restrictive umask" {
   mkdir "$FAKE_HOME/.ssh"
@@ -53,9 +49,9 @@ MANIFEST='[{"src":"secrets/demo.conf","dst":".ssh/config.d/50-demo.conf","mode":
 
   [ "$status" -eq 0 ]
   [ "$(cat "$FAKE_HOME/.ssh/config.d/50-demo.conf")" = "decrypted-content" ]
-  [ "$(mode_of "$FAKE_HOME/.ssh/config.d/50-demo.conf")" = "600" ]
-  [ "$(mode_of "$FAKE_HOME/.ssh/config.d")" = "700" ]
-  [ "$(mode_of "$FAKE_HOME/.ssh")" = "755" ]
+  [ "$(file_mode "$FAKE_HOME/.ssh/config.d/50-demo.conf")" = "600" ]
+  [ "$(file_mode "$FAKE_HOME/.ssh/config.d")" = "700" ]
+  [ "$(file_mode "$FAKE_HOME/.ssh")" = "755" ]
 }
 
 @test "public app pins the repository manifest sops and Rust core" {

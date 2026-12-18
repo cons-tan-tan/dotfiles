@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/trash/_scripts/prepare-trash-directory.sh"
 
 setup() {
@@ -13,9 +14,9 @@ setup() {
   [ "$status" -eq 0 ]
   [ -d "$TRASH_DIRECTORY/files" ]
   [ -d "$TRASH_DIRECTORY/info" ]
-  [ "$(stat -c %a "$TRASH_DIRECTORY")" = 700 ]
-  [ "$(stat -c %a "$TRASH_DIRECTORY/files")" = 700 ]
-  [ "$(stat -c %a "$TRASH_DIRECTORY/info")" = 700 ]
+  [ "$(file_mode "$TRASH_DIRECTORY")" = 700 ]
+  [ "$(file_mode "$TRASH_DIRECTORY/files")" = 700 ]
+  [ "$(file_mode "$TRASH_DIRECTORY/info")" = 700 ]
 }
 
 @test "is idempotent and preserves existing trash entries" {

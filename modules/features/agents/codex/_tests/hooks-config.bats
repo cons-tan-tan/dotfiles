@@ -12,10 +12,6 @@ setup() {
   TARGET="$BATS_TEST_TMPDIR/user home/.codex/config.toml"
 }
 
-file_mode() {
-  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
-}
-
 assert_cleaned_up() {
   local leftovers
   shopt -s nullglob

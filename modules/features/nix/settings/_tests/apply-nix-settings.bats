@@ -21,14 +21,6 @@ setup() {
     >"$SNIPPET"
 }
 
-file_mode() {
-  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
-}
-
-file_inode() {
-  stat -c %i "$1" 2>/dev/null || stat -f %i "$1"
-}
-
 @test "publish is atomic and fixes permissions independently of umask" {
   printf 'before = old\n' >"$TARGET"
   chmod 600 "$TARGET"

@@ -24,6 +24,14 @@ validate_nix_binary() {
   fi
 }
 
+file_mode() {
+  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
+}
+
+file_inode() {
+  stat -c %i "$1" 2>/dev/null || stat -f %i "$1"
+}
+
 write_bash_stub() {
   local stub_path=$1
   local bash_path=$BASH
