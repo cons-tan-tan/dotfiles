@@ -5,11 +5,12 @@ let
   yaml = import ./yaml-frontmatter.nix { inherit lib; };
   inherit (yaml)
     filterFrontmatterFields
-    findFrontmatterFields
+    findFieldsInLines
     frontmatterFieldNames
     frontmatterStringValue
     isFrontmatterFieldName
     normalizeDescription
+    parseFrontmatter
     setFrontmatterField
     splitFrontmatter
     utf8CodePointLength
@@ -162,15 +163,11 @@ rec {
   validateRequiredFrontmatter =
     expectedName: text:
     let
-      s = splitFrontmatter text;
-      names = findFrontmatterFields "name" text;
-      descriptions = findFrontmatterFields "description" text;
-      name = if builtins.length names == 1 then frontmatterStringValue (builtins.head names) else null;
-      description =
-        if builtins.length descriptions == 1 then
-          frontmatterStringValue (builtins.head descriptions)
-        else
-          null;
+      s = parseFrontmatter text;
+      names = findFieldsInLines "name" s.lines;
+      descriptions = findFieldsInLines "description" s.lines;
+      name = frontmatterStringValue (builtins.head names);
+      description = frontmatterStringValue (builtins.head descriptions);
     in
     assert lib.assertMsg (
       s.frontmatter != ""

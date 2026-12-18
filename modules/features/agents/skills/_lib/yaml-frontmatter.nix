@@ -302,31 +302,22 @@ rec {
 
   isFrontmatterFieldName = name: builtins.match "^[A-Za-z0-9_-]+$" name != null;
 
-  findFrontmatterFields =
-    key: text:
-    let
-      findAll =
-        remaining:
-        if remaining == [ ] then
-          [ ]
-        else
-          let
-            line = builtins.head remaining;
-            match = builtins.match "^${key}:[ ]*(.*)$" line;
-            rest = findAll (builtins.tail remaining);
-          in
-          if match != null then
-            [
-              {
-                inlineValue = builtins.head match;
-                continuation = takeWhile isContinuation (builtins.tail remaining);
-              }
-            ]
-            ++ rest
-          else
-            rest;
-    in
-    findAll (parseFrontmatter text).lines;
+  findFieldsInLines =
+    key: lines:
+    lib.concatLists (
+      lib.imap0 (
+        index: line:
+        let
+          match = builtins.match "^${key}:[ ]*(.*)$" line;
+        in
+        lib.optional (match != null) {
+          inlineValue = builtins.head match;
+          continuation = takeWhile isContinuation (lib.drop (index + 1) lines);
+        }
+      ) lines
+    );
+
+  findFrontmatterFields = key: text: findFieldsInLines key (parseFrontmatter text).lines;
 
   frontmatterStringValue =
     field:
