@@ -20,6 +20,12 @@ pub enum ThermalState {
     Unknown,
 }
 
+impl ThermalState {
+    pub(crate) fn permits_new_lease(self) -> bool {
+        matches!(self, Self::Nominal | Self::Fair)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BatterySource {

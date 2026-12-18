@@ -194,6 +194,27 @@ impl Manager {
         self.clock.now_ms()
     }
 
+    fn check_lease_temperature(&self) -> Result<ThermalState, String> {
+        let thermal = self
+            .thermal
+            .thermal_state()
+            .map_err(|error| format!("thermal state unavailable: {error}"))?;
+        if !thermal.permits_new_lease() {
+            return Err(format!(
+                "thermal state {thermal:?} does not permit a new lid lease"
+            ));
+        }
+        Ok(thermal)
+    }
+
+    fn restore_after_probe_failure(&self, probe: &str, error: io::Error) -> String {
+        let message = format!("{probe} state unavailable after power mutation: {error}");
+        match self.restore() {
+            Ok(()) => message,
+            Err(restore_error) => format!("{message}; restore also failed: {restore_error}"),
+        }
+    }
+
     fn acquire(&self, duration_ms: u64, sink: ClientSink) -> Result<String, String> {
         if !self.accepting.load(Ordering::Acquire) {
             return Err("daemon is shutting down".into());
@@ -203,18 +224,7 @@ impl Manager {
         }
 
         let sampled_epoch = self.state.lock().map_err(lock_error)?.lease_epoch;
-        let mut thermal = self
-            .thermal
-            .thermal_state()
-            .map_err(|error| format!("thermal state unavailable: {error}"))?;
-        if matches!(
-            thermal,
-            ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-        ) {
-            return Err(format!(
-                "thermal state {thermal:?} does not permit a new lid lease"
-            ));
-        }
+        self.check_lease_temperature()?;
         let mut battery = self
             .power
             .battery_state()
@@ -223,18 +233,8 @@ impl Manager {
         if !self.accepting.load(Ordering::Acquire) {
             return Err("daemon is shutting down".into());
         }
-        thermal = self
-            .thermal
-            .thermal_state()
-            .map_err(|error| format!("thermal state unavailable: {error}"))?;
-        if matches!(
-            thermal,
-            ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-        ) {
-            return Err(format!(
-                "thermal state {thermal:?} does not permit a new lid lease"
-            ));
-        }
+        // Recheck after the battery probe and the wait for the operation lock.
+        let mut thermal = self.check_lease_temperature()?;
 
         let mut state = self.state.lock().map_err(lock_error)?;
         if state.lease_epoch != sampled_epoch {
@@ -319,22 +319,10 @@ impl Manager {
                 Ok(thermal) => thermal,
                 Err(error) => {
                     drop(state);
-                    let restore_result = self.restore();
-                    return match restore_result {
-                        Ok(()) => Err(format!(
-                            "thermal state unavailable after power mutation: {error}"
-                        )),
-                        Err(restore_error) => Err(format!(
-                            "thermal state unavailable after power mutation: {error}; \
-                             restore also failed: {restore_error}"
-                        )),
-                    };
+                    return Err(self.restore_after_probe_failure("thermal", error));
                 }
             };
-            if matches!(
-                thermal,
-                ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-            ) {
+            if !thermal.permits_new_lease() {
                 drop(state);
                 self.restore()?;
                 return Err(format!(
@@ -345,16 +333,7 @@ impl Manager {
                 Ok(battery) => battery,
                 Err(error) => {
                     drop(state);
-                    let restore_result = self.restore();
-                    return match restore_result {
-                        Ok(()) => Err(format!(
-                            "battery state unavailable after power mutation: {error}"
-                        )),
-                        Err(restore_error) => Err(format!(
-                            "battery state unavailable after power mutation: {error}; \
-                             restore also failed: {restore_error}"
-                        )),
-                    };
+                    return Err(self.restore_after_probe_failure("battery", error));
                 }
             };
             if let Some(reason) = state.policy.observe_battery(Ok(battery), false) {
@@ -1553,6 +1532,52 @@ mod tests {
         assert!(!power.disabled.load(Ordering::SeqCst));
         assert!(!power.sentinel.load(Ordering::SeqCst));
         assert!(manager.fatal_message().is_some());
+    }
+
+    #[test]
+    fn acquisition_rechecks_thermal_state_before_enabling_power() {
+        for state in [
+            ThermalState::Serious,
+            ThermalState::Critical,
+            ThermalState::Unknown,
+        ] {
+            let power = Arc::new(FakePower::new(false, false));
+            let thermal = Arc::new(SequenceThermal {
+                states: Mutex::new(VecDeque::from([Ok(ThermalState::Nominal), Ok(state)])),
+            });
+            let manager = Manager::new(power.clone(), thermal).unwrap();
+            let (sink, _client) = sink_pair();
+            let error = manager.acquire(60_000, sink).unwrap_err();
+            assert_eq!(
+                error,
+                format!("thermal state {state:?} does not permit a new lid lease")
+            );
+            assert_eq!(power.enable_calls.load(Ordering::SeqCst), 0);
+            assert!(!power.sentinel.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn failed_probe_after_enabling_power_preserves_restore_errors() {
+        for fail_restore in [false, true] {
+            let power = Arc::new(FakePower::new(false, false));
+            power.fail_restore.store(fail_restore, Ordering::SeqCst);
+            let thermal = Arc::new(SequenceThermal {
+                states: Mutex::new(VecDeque::from([
+                    Ok(ThermalState::Nominal),
+                    Ok(ThermalState::Nominal),
+                    Err(()),
+                ])),
+            });
+            let manager = Manager::new(power.clone(), thermal).unwrap();
+            let (sink, _client) = sink_pair();
+            let error = manager.acquire(60_000, sink).unwrap_err();
+            assert!(error.starts_with("thermal state unavailable after power mutation:"));
+            assert_eq!(error.contains("restore also failed:"), fail_restore);
+            assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(power.sentinel.load(Ordering::SeqCst), fail_restore);
+            assert_eq!(manager.fatal_message().is_some(), fail_restore);
+        }
     }
 
     #[test]
