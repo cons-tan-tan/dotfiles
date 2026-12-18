@@ -1,68 +1,66 @@
 { lib, pkgs }:
 let
   package = pkgs.callPackage ../_packages/companion-deploy { };
-  validateResources =
+  findCollisions =
     resources:
     let
+      claim = owner: kind: item: {
+        inherit (item) destination;
+        inherit owner kind;
+      };
       claims = lib.concatLists (
         lib.mapAttrsToList (
           owner: resource:
-          map (file: {
-            destination = file.destination;
-            kind = "file";
-            inherit owner;
-          }) (resource.files or [ ])
-          ++ map (tree: {
-            destination = tree.destination;
-            kind = "tree";
-            inherit owner;
-          }) (resource.trees or [ ])
+          map (claim owner "file") (resource.files or [ ]) ++ map (claim owner "tree") (resource.trees or [ ])
         ) resources
       );
-      indexedClaims = lib.imap0 (index: claim: claim // { inherit index; }) claims;
       overlaps =
         left: right: left == right || lib.hasPrefix "${left}/" right || lib.hasPrefix "${right}/" left;
-      collisions = lib.concatMap (
-        left:
-        map
-          (right: {
-            left = removeAttrs left [ "index" ];
-            right = removeAttrs right [ "index" ];
-          })
-          (
-            builtins.filter (
-              right: left.index < right.index && overlaps left.destination right.destination
-            ) indexedClaims
-          )
-      ) indexedClaims;
+    in
+    lib.concatLists (
+      lib.imap0 (
+        index: left:
+        map (right: { inherit left right; }) (
+          builtins.filter (right: overlaps left.destination right.destination) (lib.drop (index + 1) claims)
+        )
+      ) claims
+    );
+  mkActivations =
+    {
+      root,
+      deployments,
+      staticResources,
+    }:
+    let
+      owned = prefix: lib.mapAttrs' (owner: resource: lib.nameValuePair "${prefix}/${owner}" resource);
+      collisions = findCollisions (owned "deployments" deployments // owned "static" staticResources);
+      activation =
+        name: after: resources:
+        let
+          values = builtins.attrValues resources;
+          manifest = pkgs.writeText "windows-${name}-deploy.json" (
+            builtins.toJSON {
+              inherit root;
+              directories = lib.concatMap (resource: resource.directories) values;
+              files = lib.concatMap (resource: resource.files) values;
+              trees = lib.concatMap (resource: resource.trees) values;
+            }
+          );
+        in
+        lib.hm.dag.entryAfter [ after ] ''
+          run ${lib.getExe package} ${lib.escapeShellArg manifest}
+        '';
     in
     if collisions != [ ] then
       throw "Windows companion resource destinations have multiple owners: ${builtins.toJSON collisions}"
     else
-      resources;
-  mkActivation =
-    {
-      after,
-      name,
-      root,
-      resources,
-    }:
-    let
-      validatedResources = validateResources resources;
-      resourceValues = builtins.attrValues validatedResources;
-      manifest = pkgs.writeText "windows-${name}-deploy.json" (
-        builtins.toJSON {
-          inherit root;
-          directories = lib.concatMap (resource: resource.directories) resourceValues;
-          files = lib.concatMap (resource: resource.files) resourceValues;
-          trees = lib.concatMap (resource: resource.trees) resourceValues;
-        }
-      );
-    in
-    lib.hm.dag.entryAfter after ''
-      run ${lib.getExe package} ${lib.escapeShellArg manifest}
-    '';
+      lib.optionalAttrs (deployments != { }) {
+        deployWindowsCompanion = activation "files" "writeBoundary" deployments;
+      }
+      // lib.optionalAttrs (staticResources != { }) {
+        deployWindowsCompanionStatic = activation "static" "linkGeneration" staticResources;
+      };
 in
 {
-  inherit mkActivation package validateResources;
+  inherit mkActivations package;
 }

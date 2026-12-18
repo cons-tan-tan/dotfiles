@@ -6,20 +6,13 @@
   rsync,
   rustPlatform,
 }:
-rustPlatform.buildRustPackage {
-  pname = "nix-mutation-test";
-  version = "0.1.0";
-
-  src = lib.fileset.toSource {
+let
+  crate = import ../../../../_lib/rust-crate.nix {
+    inherit lib;
     root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./src
-    ];
   };
-
-  cargoLock.lockFile = ./Cargo.lock;
+in
+crate.build rustPlatform {
   cargoTestFlags = [
     "--all-targets"
     "--all-features"

@@ -34,9 +34,13 @@ let
             provenance = "external";
             definition.root = repoRoot + "/agents/skills/missing-tools";
           };
+          home.file = lib.optionalAttrs hasSkills {
+            ".claude/skills/extra".source = repoRoot + "/agents/skills/simplify";
+          };
         }
       ];
     }).config.dotfiles.windows.staticResources;
+  windowsTrees = (evaluate true true).skills.trees;
 in
 {
   testConsumerWithoutProducersHasNoWindowsSourceTrees = {
@@ -44,11 +48,22 @@ in
     expected = { };
   };
   testConsumerWithSkillsPublishesBothWindowsDestinations = {
-    expr = map (tree: tree.destination) (evaluate true true).skills.trees;
+    expr = map (tree: tree.destination) windowsTrees;
     expected = [
       ".claude/skills"
       ".agents/skills"
     ];
+  };
+  testBothWindowsTreesExcludeNixOnlySkills = {
+    expr = map (tree: tree.excludes) windowsTrees;
+    expected = lib.replicate 2 [
+      "ax/"
+      "modern-web-guidance/"
+    ];
+  };
+  testClaudeOnlySkillKeepsWindowsTreesDistinct = {
+    expr = builtins.length (lib.unique (map (tree: tree.source) windowsTrees));
+    expected = 2;
   };
   testLinuxSkillsDoNotCreateWindowsResources = {
     expr = evaluate false true;

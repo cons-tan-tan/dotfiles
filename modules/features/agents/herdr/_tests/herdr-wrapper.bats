@@ -1,21 +1,16 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
-  BASH_BIN="$(command -v bash)"
-  WORK="$(mktemp -d)"
-  TRACE_FILE="$WORK/trace"
-  ARGS_FILE="$WORK/args"
-  STUB_DIR="$WORK/stub"
-  HERDR_STUB="$STUB_DIR/herdr"
-  SLEEP_STUB="$STUB_DIR/sleep"
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
+  TRACE_FILE="$BATS_TEST_TMPDIR/trace"
+  ARGS_FILE="$BATS_TEST_TMPDIR/args"
+  HERDR_STUB="$BATS_TEST_TMPDIR/herdr"
+  SLEEP_STUB="$BATS_TEST_TMPDIR/sleep"
 
-  mkdir -p "$STUB_DIR"
-  printf '#!%s\n' "$BASH_BIN" > "$HERDR_STUB"
-  cat >> "$HERDR_STUB" <<'EOS'
+  write_bash_stub "$HERDR_STUB" <<'EOS'
 {
   printf 'argc=%s\n' "$#"
   for arg in "$@"; do
@@ -23,14 +18,7 @@ setup() {
   done
 } >"$HERDR_STUB_ARGS"
 EOS
-  chmod +x "$HERDR_STUB"
-
-  printf '#!%s\nexit 0\n' "$BASH_BIN" >"$SLEEP_STUB"
-  chmod +x "$SLEEP_STUB"
-}
-
-teardown() {
-  rm -rf "$WORK"
+  write_bash_stub "$SLEEP_STUB" <<<"exit 0"
 }
 
 run_wrapper() {
@@ -136,15 +124,13 @@ assert_stub_args() {
 }
 
 @test "Nix package pins both the Herdr child and sleep dependency" {
-  if [[ -z ${HERDR_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "HERDR_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture HERDR_WRAPPER_TEST_PACKAGE "Herdr wrapper"
 
-  run env TEST_TMPDIR="$WORK" \
+  run env TEST_TMPDIR="$BATS_TEST_TMPDIR" \
     "$HERDR_WRAPPER_TEST_PACKAGE/bin/herdr" package-arg
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$WORK/package-args")" = "package-arg" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/package-args")" = "package-arg" ]
   grep -E 'HERDR_SLEEP_BIN=/nix/store/.+-herdr-sleep-fixture/bin/herdr-sleep-fixture' \
     "$(readlink -f "$HERDR_WRAPPER_TEST_PACKAGE/bin/herdr")"
 }

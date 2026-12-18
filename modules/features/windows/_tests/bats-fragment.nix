@@ -3,28 +3,10 @@ let
   mvFixture = pkgs.writeShellApplication {
     name = "windows-companion-deploy-mv-fixture";
     text = ''
-      : "''${WINDOWS_COMPANION_DEPLOY_MV_STATE:?}"
-      count=0
-      if [[ -e $WINDOWS_COMPANION_DEPLOY_MV_STATE ]]; then
-        read -r count <"$WINDOWS_COMPANION_DEPLOY_MV_STATE"
-      fi
-      count=$((count + 1))
-      printf '%s\n' "$count" >"$WINDOWS_COMPANION_DEPLOY_MV_STATE"
-
-      if [[ ''${WINDOWS_COMPANION_DEPLOY_MV_FAIL_AT:-} == "$count" ]]; then
+      if [[ ''${WINDOWS_COMPANION_DEPLOY_MV_FAIL:-} == 1 ]]; then
         exit 71
       fi
-      if [[ ''${WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_BEFORE_AT:-} == "$count" ]]; then
-        kill -TERM "$PPID"
-        exit 143
-      fi
-
-      ${pkgs.coreutils}/bin/mv "$@"
-
-      if [[ ''${WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_AFTER_AT:-} == "$count" ]]; then
-        kill -TERM "$PPID"
-        exit 143
-      fi
+      exec ${pkgs.coreutils}/bin/mv "$@"
     '';
   };
   rsyncFixture = pkgs.writeShellApplication {
@@ -59,15 +41,9 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ pkgs.jq ];
-    environment = {
-      WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
-    };
-    requiredEnvironment = [ "WINDOWS_COMPANION_DEPLOY_TEST_BIN" ];
+  nativeBuildInputs = [ pkgs.jq ];
+  environment = {
+    WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
   };
-  shard = {
-    testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];
-    sourceFiles = [ "modules/features/windows/_packages/companion-deploy/deploy.sh" ];
-  };
+  testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];
 }

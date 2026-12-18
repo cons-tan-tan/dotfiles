@@ -8,7 +8,6 @@ let
   ciCheck = import (repoRoot + "/modules/features/ci/_interface/check.nix") { inherit lib; };
   checksLib = repoRoot + "/modules/features/checks/_lib";
   testDiscovery = import (checksLib + "/test-discovery.nix") { inherit lib; };
-  composeUniqueChecks = import (checksLib + "/compose.nix") { inherit ciCheck lib; };
   validateBatsCatalog = import (checksLib + "/bats/validate-catalog.nix") { inherit lib; };
   harness = import (checksLib + "/eval/harness.nix") {
     inherit
@@ -23,16 +22,16 @@ let
   };
   checkTargets = ciCheck.targets.linux "eval-tests";
   producer =
-    owner: name: marker:
+    owner: names:
     ciCheck.mkBuildProducer {
       inherit owner;
-      entries.${name} = ciCheck.buildEntry checkTargets { inherit marker; };
+      entries = lib.genAttrs names (_: ciCheck.buildEntry checkTargets { });
     };
   force = value: builtins.deepSeq value true;
   cases = {
     duplicatePositiveEvalChecks = {
       expression = force (
-        harness.positiveChecks [
+        harness.positiveValues [
           "/fixture/first/shared.test.nix"
           "/fixture/second/shared.test.nix"
         ]
@@ -51,37 +50,49 @@ let
     };
 
     checkOwnerCollision = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          (producer "alpha" "shared" 1)
-          (producer "beta" "shared" 2)
-        ];
-      });
-      expectedFragment = ''"owners":["alpha","beta"]'';
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            (producer "alpha" [
+              "package-smoke-tests"
+              "reuse-lint"
+            ])
+            (producer "beta" [
+              "reuse-lint"
+              "safe-fetch-e2e"
+            ])
+          ];
+        }
+      );
+      expectedFragment = ''check owner collisions: [{"name":"reuse-lint","owners":["alpha","beta"]}]'';
     };
 
     reservedCheckCollision = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          (producer "alpha" "shared" 1)
-        ];
-        reservedCheckNames = [ "shared" ];
-      });
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            (producer "alpha" [ "shared" ])
+          ];
+          reservedCheckNames = [ "shared" ];
+        }
+      );
       expectedFragment = ''"owners":["alpha","reserved"]'';
     };
 
     missingHestiaMetadata = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          {
-            owner = "alpha";
-            checks.unannotated = {
-              marker = 1;
-            };
-            routes = { };
-          }
-        ];
-      });
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            {
+              owner = "alpha";
+              checks.unannotated = {
+                marker = 1;
+              };
+              routes = { };
+            }
+          ];
+        }
+      );
       expectedFragment = "invalid CI build check producers: [0]";
     };
 

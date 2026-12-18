@@ -85,6 +85,23 @@ in
     };
   };
 
+  testWindowsRetainsBasePermissionsWithoutACommandPolicy =
+    let
+      permissions = {
+        allow = [ "WebSearch" ];
+        deny = [ "Read(.env)" ];
+        ask = [ "Write(*)" ];
+      };
+      windows = import ../_lib/settings.nix {
+        inherit lib;
+        settings = { inherit permissions; };
+      };
+    in
+    {
+      expr = (windows.mkSettings { forWindows = true; }).permissions;
+      expected = permissions;
+    };
+
   testGuardHookIsPosixOnlyAndKeepsTheExactCommand = {
     expr = {
       posix = guardedSettings.hooks.PreToolUse;

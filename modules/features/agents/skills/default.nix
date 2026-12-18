@@ -6,6 +6,10 @@
 }:
 let
   skillsLib = ./_lib;
+  destinations = [
+    ".claude/skills"
+    ".agents/skills"
+  ];
   localSkillsDir = (import ./_interface/payload.nix).localSkillsRoot;
   externalDefinitions = import ./_data/sources.nix { inherit inputs; };
   localDefinitions = lib.mapAttrs (name: _: { root = localSkillsDir + "/${name}"; }) (
@@ -42,14 +46,12 @@ in
           ...
         }:
         let
-          aggregated = import (skillsLib + "/aggregate.nix") {
+          contributions = import (skillsLib + "/aggregate.nix") {
             inherit lib;
           } config.dotfiles.agentSkillContributions;
           # Evaluate predicates here so every deployment target shares the
           # same filtered definitions, including config-dependent skills.
-          enabledDefinitions = lib.filterAttrs (
-            name: _: aggregated.enablePredicates.${name} config
-          ) aggregated.definitions;
+          enabled = lib.filterAttrs (_: entry: entry.enable config) contributions;
           skills = config.dotfiles.agentSkills.externalSkills;
           mkSkillSource = import (skillsLib + "/mk-skill-source.nix") { inherit pkgs; };
 
@@ -57,7 +59,7 @@ in
             name: definition:
             mkSkillSource {
               inherit definition name;
-              provenance = aggregated.provenance.${name};
+              inherit (contributions.${name}) provenance;
             }
           ) skills;
           commitProfiles =
@@ -68,17 +70,18 @@ in
               }
             else
               null;
+          sharedSkills = removeAttrs skillSources [ "commit" ];
           deployTo =
             prefix:
-            lib.mapAttrs' (name: source: lib.nameValuePair "${prefix}/${name}" { inherit source; }) (
-              removeAttrs skillSources [ "commit" ]
-            );
+            lib.mapAttrs' (
+              name: source: lib.nameValuePair "${prefix}/${name}" { inherit source; }
+            ) sharedSkills;
         in
         {
           imports = [ ./_interface/options.nix ];
-          dotfiles.agentSkills.externalSkills = enabledDefinitions;
+          dotfiles.agentSkills.externalSkills = lib.mapAttrs (_: entry: entry.definition) enabled;
           dotfiles.agentSkills.commitProfiles = commitProfiles;
-          home.file = deployTo ".claude/skills" // deployTo ".agents/skills";
+          home.file = lib.mergeAttrsList (map deployTo destinations);
         }
       )
 
@@ -109,25 +112,15 @@ in
                 );
             in
             lib.mkIf hasSkills {
-              dotfiles.windows.staticResources.skills.trees = [
-                {
-                  source = toString (windowsTree ".claude/skills");
-                  destination = ".claude/skills";
-                  # These skills require CLIs installed in the Nix environment.
-                  excludes = [
-                    "ax/"
-                    "modern-web-guidance/"
-                  ];
-                }
-                {
-                  source = toString (windowsTree ".agents/skills");
-                  destination = ".agents/skills";
-                  excludes = [
-                    "ax/"
-                    "modern-web-guidance/"
-                  ];
-                }
-              ];
+              dotfiles.windows.staticResources.skills.trees = map (destination: {
+                inherit destination;
+                source = toString (windowsTree destination);
+                # These skills require CLIs installed in the Nix environment.
+                excludes = [
+                  "ax/"
+                  "modern-web-guidance/"
+                ];
+              }) destinations;
             }
           );
         }

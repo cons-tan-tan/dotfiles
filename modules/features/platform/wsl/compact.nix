@@ -15,7 +15,7 @@
       config = lib.mkIf windows.enable {
         dotfiles.windows.deployments.wsl-compact.files = [
           {
-            source = toString ./_scripts/Compact-WslDisk.ps1;
+            source = "${./_scripts/Compact-WslDisk.ps1}";
             destination = script;
           }
         ];

@@ -17,12 +17,7 @@
       };
       herdrPiIntegration = pkgs.dotfilesPackages.herdr.integrations.pi;
       commitProfiles = config.dotfiles.agentSkills.commitProfiles;
-      commandPolicy = config.dotfiles.agentCommandPolicyCompiled;
-      commandPolicyInterface = import ../base/_interface/command-policy.nix;
-      guardHook = commandPolicyInterface.mkGuard {
-        inherit lib pkgs;
-        policy = commandPolicy.guardPolicy;
-      };
+      inherit (config.dotfiles.agentCommandPolicyCompiled) guardHook;
       commandGuard = pkgs.replaceVars payload.agentCommandGuard {
         guardBin = lib.getExe guardHook.guard;
         guardPolicy = guardHook.policyFile;

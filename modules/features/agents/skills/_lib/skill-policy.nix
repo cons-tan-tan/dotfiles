@@ -4,12 +4,12 @@
 let
   yaml = import ./yaml-frontmatter.nix { inherit lib; };
   inherit (yaml)
-    filterFrontmatterFields
-    findFrontmatterFields
-    frontmatterFieldNames
+    findFieldsInLines
     frontmatterStringValue
     isFrontmatterFieldName
     normalizeDescription
+    parseFrontmatter
+    selectFrontmatterFields
     setFrontmatterField
     splitFrontmatter
     utf8CodePointLength
@@ -34,6 +34,8 @@ rec {
     builtins.isString name
     && builtins.stringLength name <= 64
     && builtins.match "^[a-z0-9]+(-[a-z0-9]+)*$" name != null;
+
+  canExcludeFrontmatterField = field: field != "name" && field != "description";
 
   validateFrontmatterFieldNames =
     context: names:
@@ -95,16 +97,8 @@ rec {
     assert lib.assertMsg (
       !set ? name || builtins.isString set.name
     ) "${context}.frontmatter.set.name must be a string";
-    assert lib.assertMsg (lib.all
-      (
-        name:
-        !builtins.elem name [
-          "name"
-          "description"
-        ]
-      )
-      excludeFields
-    ) "${context}.frontmatter.excludeFields cannot exclude required name or description fields";
+    assert lib.assertMsg (lib.all canExcludeFrontmatterField excludeFields)
+      "${context}.frontmatter.excludeFields cannot exclude required name or description fields";
     assert lib.assertMsg (builtins.isBool disableAutomaticInvocation)
       "${context}.disableAutomaticInvocation must be a boolean";
     {
@@ -162,15 +156,11 @@ rec {
   validateRequiredFrontmatter =
     expectedName: text:
     let
-      s = splitFrontmatter text;
-      names = findFrontmatterFields "name" text;
-      descriptions = findFrontmatterFields "description" text;
-      name = if builtins.length names == 1 then frontmatterStringValue (builtins.head names) else null;
-      description =
-        if builtins.length descriptions == 1 then
-          frontmatterStringValue (builtins.head descriptions)
-        else
-          null;
+      s = parseFrontmatter text;
+      names = findFieldsInLines "name" s.lines;
+      descriptions = findFieldsInLines "description" s.lines;
+      name = frontmatterStringValue (builtins.head names);
+      description = frontmatterStringValue (builtins.head descriptions);
     in
     assert lib.assertMsg (
       s.frontmatter != ""
@@ -210,28 +200,19 @@ rec {
     let
       context = "skill ${name} customization";
       checkedCustomization = validateCustomization context customization;
-      frontmatter = checkedCustomization.frontmatter;
-      source = splitFrontmatter original;
-      sourceFields = frontmatterFieldNames original;
-      explicitInheritedFields = frontmatter.inheritFields;
-      explicitExcludedFields = frontmatter.excludeFields;
-      explicitlyClassifiedFields = lib.unique (
-        defaultInheritedFields ++ explicitInheritedFields ++ explicitExcludedFields
+      inherit (checkedCustomization.frontmatter) inheritFields excludeFields;
+      effectiveInheritedFields = lib.subtractLists excludeFields (
+        defaultInheritedFields ++ inheritFields
       );
-      unclassifiedFields = lib.filter (
-        field: !builtins.elem field explicitlyClassifiedFields
-      ) sourceFields;
-      declaredFieldsNotInSource = lib.filter (field: !builtins.elem field sourceFields) (
-        lib.unique (explicitInheritedFields ++ explicitExcludedFields)
-      );
-      conflictingFieldDecisions = lib.intersectLists explicitInheritedFields explicitExcludedFields;
-      inheritedFields = lib.unique (defaultInheritedFields ++ frontmatter.inheritFields);
-      effectiveInheritedFields = lib.subtractLists frontmatter.excludeFields inheritedFields;
-      filtered = filterFrontmatterFields effectiveInheritedFields original;
+      source = selectFrontmatterFields effectiveInheritedFields original;
+      declaredFields = lib.unique (inheritFields ++ excludeFields);
+      unclassifiedFields = lib.subtractLists (defaultInheritedFields ++ declaredFields) source.fields;
+      declaredFieldsNotInSource = lib.subtractLists source.fields declaredFields;
+      conflictingFieldDecisions = lib.intersectLists inheritFields excludeFields;
       customized = applyCustomization {
         inherit name root;
         customization = checkedCustomization;
-      } filtered;
+      } source.filtered;
       transformedSkillMd =
         if checkedCustomization.disableAutomaticInvocation then
           disableModelInvocation customized

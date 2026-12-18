@@ -1,16 +1,11 @@
-{ lib, pkgs }:
-let
-  testPackage = pkgs.callPackage ../_packages/nix-mutation-test { };
-in
+{
+  lib,
+  pkgs,
+  rustChecks,
+}:
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ testPackage ];
-    environment.NIX_MUTATION_TEST_BIN = lib.getExe testPackage;
-    requiredEnvironment = [ "NIX_MUTATION_TEST_BIN" ];
-  };
-  shard = {
-    testFiles = [ "modules/features/devshell/_tests/nix-mutation-test.bats" ];
-    sourceFiles = [ ];
-  };
+  nativeBuildInputs = [ pkgs.jq ];
+  environment.NIX_MUTATION_TEST_BIN = lib.getExe rustChecks.nix-mutation-test-rust;
+  testFiles = [ "modules/features/devshell/_tests/nix-mutation-test.bats" ];
 }

@@ -31,7 +31,7 @@ let
       expectedFragment = "agent skill contribution enable predicate must be a function";
     };
     nonBooleanSkillEnablePredicate = {
-      expression = (aggregate [ (valid // { enable = _: "yes"; }) ]).enablePredicates.demo { };
+      expression = (aggregate [ (valid // { enable = _: "yes"; }) ]).demo.enable { };
       expectedFragment = "agent skill contribution enable predicate must return a boolean";
     };
   };

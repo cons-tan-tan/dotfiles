@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
@@ -11,7 +11,7 @@ setup() {
   stubs="$BATS_TEST_TMPDIR/stubs"
   pins=.tack/pins.toml
   mkdir -p "$repo/$(dirname "$pins")" "$stubs"
-  git -C "$repo" init --quiet
+  init_test_repo "$repo"
   cat >"$repo/$pins" <<'TOML'
 [inputs.bee-src]
 url = "github:nulab/bee/v1.0.0"
@@ -76,5 +76,6 @@ run_updater() {
   run_updater
   [ "$status" -ne 0 ]
   [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
-  ! rg '^tack' "$UPDATE_CALLS"
+  run rg '^tack' "$UPDATE_CALLS"
+  [ "$status" -eq 1 ]
 }

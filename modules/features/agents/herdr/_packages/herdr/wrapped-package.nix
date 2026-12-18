@@ -8,7 +8,7 @@
 writeShellApplication {
   name = "herdr";
   text = ''
-    export HERDR_BIN=${herdr}/bin/herdr
+    export HERDR_BIN=${lib.getExe herdr}
     export HERDR_SLEEP_BIN=${sleepBin}
     ${builtins.readFile ./herdr-wrapper.sh}
   '';

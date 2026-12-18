@@ -13,12 +13,7 @@
     }:
     let
       commandPermissions =
-        if forWindows then
-          {
-            allow = [ ];
-            deny = [ ];
-          }
-        else if commandPolicy == null then
+        if commandPolicy == null then
           throw "Claude settings require the merged agent command policy for non-Windows targets"
         else
           commandPolicy.mkClaudePermissions { };
@@ -34,11 +29,9 @@
         };
       permissions =
         settings.permissions
-        // {
-          allow = settings.permissions.allow ++ lib.optionals (!forWindows) commandPermissions.allow;
-        }
         // lib.optionalAttrs (!forWindows) (
           {
+            allow = settings.permissions.allow ++ commandPermissions.allow;
             inherit (commandPermissions) deny;
           }
           // lib.optionalAttrs (commandPermissions ? ask) { inherit (commandPermissions) ask; }

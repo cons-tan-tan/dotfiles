@@ -1,10 +1,7 @@
-#!/usr/bin/env python3
-
 """Merge Hestia groups using only the current run's uncached derivations."""
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -14,18 +11,22 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 from validate_hestia_matrix import (
+    RunnerKey,
+    encode_matrix,
+    matrix_assignments,
     require_env,
+    runner_key,
     validate_conservation,
-    validate_matrix,
+    validated_rows,
 )
 
-INSTALLABLE_PATTERN = re.compile(r"^(/nix/store/[0-9a-z]{32}-[^\s/]+\.drv)\^\*$")
-PLANNED_DERIVATION_PATTERN = re.compile(
-    r"^  (/nix/store/[0-9a-z]{32}-[^\s/]+\.drv)$", re.MULTILINE
-)
+DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
+INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
+PLANNED_DERIVATION_PATTERN = re.compile(rf"^  ({DRV_PATH})$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -38,14 +39,8 @@ class Candidate:
         return tuple(str(row["name"]) for row in self.rows)
 
     @property
-    def os(self) -> tuple[str, ...]:
-        labels = self.rows[0]["os"]
-        assert isinstance(labels, list)
-        return tuple(sorted({str(label) for label in labels}))
-
-    @property
-    def system(self) -> str:
-        return str(self.rows[0]["system"])
+    def runner(self) -> RunnerKey:
+        return runner_key(self.rows[0])
 
 
 def parse_float(name: str, default: str, *, minimum: float, maximum: float) -> float:
@@ -71,18 +66,18 @@ def parse_int(name: str, default: str, *, minimum: int, maximum: int) -> int:
 
 def installables(row: dict[str, object]) -> list[str]:
     raw = row["installables"]
-    if not isinstance(raw, str):
-        raise ValueError(f"invalid Hestia installables for {row.get('name')}")
-    values = shlex.split(raw)
+    values = shlex.split(raw) if isinstance(raw, str) else []
     if not values or not all(INSTALLABLE_PATTERN.fullmatch(value) for value in values):
         raise ValueError(f"invalid Hestia installables for {row.get('name')}")
     return values
 
 
+def group_installables(rows: Sequence[dict[str, object]]) -> list[str]:
+    return sorted({value for row in rows for value in installables(row)})
+
+
 def root_drv_paths(row: dict[str, object]) -> list[str]:
-    return [
-        INSTALLABLE_PATTERN.fullmatch(value).group(1) for value in installables(row)
-    ]  # type: ignore[union-attr]
+    return sorted(value.removesuffix("^*") for value in installables(row))
 
 
 def collect_missing_plan(
@@ -96,7 +91,7 @@ def collect_missing_plan(
         "--no-link",
         "--log-format",
         "raw",
-        *sorted({value for row in rows for value in installables(row)}),
+        *group_installables(rows),
     ]
     environment = os.environ.copy()
     environment["LC_ALL"] = "C"
@@ -133,7 +128,7 @@ def query_requisites(roots: Sequence[str], timeout_seconds: float) -> frozenset[
 def has_compatible_groups(rows: Sequence[dict[str, object]]) -> bool:
     seen = set()
     for row in rows:
-        key = (str(row["system"]), tuple(sorted(row["os"])))
+        key = runner_key(row)
         if key in seen:
             return True
         seen.add(key)
@@ -174,7 +169,7 @@ def collect_group_plans(
     # avoids repeated closure scans and needs no executor to drain on failure.
     plans = []
     for row in rows:
-        closure = closure_provider(sorted(root_drv_paths(row)), remaining())
+        closure = closure_provider(root_drv_paths(row), remaining())
         remaining()
         plans.append(closure & missing)
     return plans
@@ -184,79 +179,29 @@ def pair_score(
     left: Candidate,
     right: Candidate,
     *,
-    baseline_critical_path: int,
-    critical_path_slack: float,
+    allowed_size: int,
     min_shared_derivations: int,
     min_shared_ratio: float,
 ) -> tuple[int, float, int] | None:
-    if left.system != right.system or left.os != right.os:
+    if left.runner != right.runner:
         return None
-    shared = left.plan & right.plan
+    shared = len(left.plan & right.plan)
     smaller_plan = min(len(left.plan), len(right.plan))
-    if smaller_plan == 0 or len(shared) < min_shared_derivations:
+    if smaller_plan == 0 or shared < min_shared_derivations:
         return None
-    shared_ratio = len(shared) / smaller_plan
+    shared_ratio = shared / smaller_plan
     if shared_ratio < min_shared_ratio:
         return None
-    merged_size = len(left.plan | right.plan)
-    # This bounds derivation count, not elapsed time; a single derivation can
-    # cost more than many others. Keep the count guard when relaxing overlap.
-    allowed_size = math.ceil(baseline_critical_path * (1 + critical_path_slack))
+    merged_size = len(left.plan) + len(right.plan) - shared
     if merged_size > allowed_size:
         return None
-    return (len(shared), shared_ratio, -merged_size)
-
-
-def optimize_candidates(
-    candidates: Sequence[Candidate],
-    *,
-    critical_path_slack: float,
-    min_shared_derivations: int,
-    min_shared_ratio: float,
-) -> list[Candidate]:
-    optimized = sorted(
-        candidates,
-        key=lambda candidate: (
-            candidate.system,
-            candidate.os,
-            candidate.names,
-            tuple(sorted(root_drv_paths(candidate.rows[0]))),
-        ),
-    )
-    baseline = max((len(candidate.plan) for candidate in optimized), default=0)
-    if baseline == 0:
-        return optimized
-    while True:
-        best: tuple[tuple[int, float, int], int, int] | None = None
-        for left_index, left in enumerate(optimized):
-            for right_index in range(left_index + 1, len(optimized)):
-                score = pair_score(
-                    left,
-                    optimized[right_index],
-                    baseline_critical_path=baseline,
-                    critical_path_slack=critical_path_slack,
-                    min_shared_derivations=min_shared_derivations,
-                    min_shared_ratio=min_shared_ratio,
-                )
-                if score is not None and (best is None or score > best[0]):
-                    best = (score, left_index, right_index)
-        if best is None:
-            return optimized
-        _, left_index, right_index = best
-        left = optimized[left_index]
-        right = optimized[right_index]
-        optimized[left_index] = Candidate(
-            rows=left.rows + right.rows,
-            plan=left.plan | right.plan,
-        )
-        del optimized[right_index]
+    return (shared, shared_ratio, -merged_size)
 
 
 def candidate_to_row(candidate: Candidate) -> dict[str, object]:
-    values = sorted({value for row in candidate.rows for value in installables(row)})
     result = dict(candidate.rows[0])
     result["name"] = "+".join(candidate.names)
-    result["installables"] = " ".join(values)
+    result["installables"] = " ".join(group_installables(candidate.rows))
     return result
 
 
@@ -273,15 +218,40 @@ def optimize_rows(
     candidates = [
         Candidate(rows=(row,), plan=plan) for row, plan in zip(rows, plans, strict=True)
     ]
-    return [
-        candidate_to_row(candidate)
-        for candidate in optimize_candidates(
-            candidates,
-            critical_path_slack=critical_path_slack,
-            min_shared_derivations=min_shared_derivations,
-            min_shared_ratio=min_shared_ratio,
+    candidates.sort(
+        key=lambda candidate: (
+            candidate.runner,
+            candidate.names,
+            root_drv_paths(candidate.rows[0]),
+        ),
+    )
+    baseline = max(map(len, plans), default=0)
+    # Derivation count is a proxy for elapsed time. Tie the limit to the
+    # original plans so successive merges cannot compound the slack.
+    allowed_size = math.ceil(baseline * (1 + critical_path_slack))
+    while allowed_size > 0 and len(candidates) > 1:
+        best: tuple[tuple[int, float, int], int, int] | None = None
+        for left_index, right_index in combinations(range(len(candidates)), 2):
+            score = pair_score(
+                candidates[left_index],
+                candidates[right_index],
+                allowed_size=allowed_size,
+                min_shared_derivations=min_shared_derivations,
+                min_shared_ratio=min_shared_ratio,
+            )
+            if score is not None and (best is None or score > best[0]):
+                best = (score, left_index, right_index)
+        if best is None:
+            break
+        _, left_index, right_index = best
+        left = candidates[left_index]
+        right = candidates[right_index]
+        candidates[left_index] = Candidate(
+            rows=left.rows + right.rows,
+            plan=left.plan | right.plan,
         )
-    ]
+        del candidates[right_index]
+    return [candidate_to_row(candidate) for candidate in candidates]
 
 
 def write_summary(
@@ -316,26 +286,24 @@ def write_summary(
 
 
 def main() -> None:
-    raw_matrix = validate_matrix(
+    rows = validated_rows(
         require_env("HESTIA_MATRIX"),
         require_env("HESTIA_ANY_JOBS"),
         require_env("SYSTEM"),
     )
-    rows = json.loads(raw_matrix)["include"]
-    parameters = {
-        "critical_path_slack": parse_float(
-            "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
-        ),
-        "min_shared_derivations": parse_int(
-            "MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS", "1", minimum=1, maximum=100_000
-        ),
-        "min_shared_ratio": parse_float(
-            "MATRIX_OPTIMIZER_MIN_SHARED_RATIO", "0.25", minimum=0, maximum=1
-        ),
-    }
+    slack = parse_float(
+        "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
+    )
+    min_shared = parse_int(
+        "MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS", "1", minimum=1, maximum=100_000
+    )
+    min_ratio = parse_float(
+        "MATRIX_OPTIMIZER_MIN_SHARED_RATIO", "0.25", minimum=0, maximum=1
+    )
     timeout = parse_int(
         "MATRIX_OPTIMIZER_DRY_RUN_TIMEOUT_SECONDS", "30", minimum=1, maximum=300
     )
+    original = matrix_assignments(rows)
     # Fallback returns the original rows directly, independent of merge rules.
     optimized_rows = rows
     plans = None
@@ -343,22 +311,24 @@ def main() -> None:
     started = time.monotonic()
     try:
         plans = collect_group_plans(
-            rows,
-            timeout_seconds=timeout,
-            min_shared_derivations=int(parameters["min_shared_derivations"]),
+            rows, timeout_seconds=timeout, min_shared_derivations=min_shared
         )
         if plans is not None:
-            optimized_rows = optimize_rows(rows, plans, **parameters)
+            optimized_rows = optimize_rows(
+                rows,
+                plans,
+                critical_path_slack=slack,
+                min_shared_derivations=min_shared,
+                min_shared_ratio=min_ratio,
+            )
             status = "optimized" if len(optimized_rows) < len(rows) else "unchanged"
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         status = "fallback"
         print(f"::warning::Hestia matrix optimization skipped: {error}")
 
     duration_ms = round((time.monotonic() - started) * 1000)
-    matrix = json.dumps(
-        {"include": optimized_rows}, ensure_ascii=False, separators=(",", ":")
-    )
-    validate_conservation(raw_matrix, matrix)
+    validate_conservation(original, optimized_rows)
+    matrix = encode_matrix(optimized_rows)
     with Path(require_env("GITHUB_OUTPUT")).open("a", encoding="utf-8") as output:
         output.write(f"matrix={matrix}\n")
     write_summary(rows, optimized_rows, plans, status, duration_ms)

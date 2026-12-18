@@ -1,33 +1,21 @@
 : "${HERDR_BIN:?HERDR_BIN must be set}"
 : "${HERDR_SLEEP_BIN:?HERDR_SLEEP_BIN must be set}"
 
-is_tty_stdout() {
-  if [ "${HERDR_WRAPPER_ASSUME_TTY:-}" = "1" ]; then
-    return 0
-  fi
-  [ -t 1 ]
+needs_focus_workaround() {
+  [[ -n ${WT_SESSION:-} && -n ${WSL_DISTRO_NAME:-} ]] || return 1
+  [[ ${HERDR_WRAPPER_ASSUME_TTY:-} == 1 || -t 1 ]] || return 1
+  case ${1-} in
+  "" | --session | --no-session | --remote) return 0 ;;
+  session) [[ ${2-} == attach ]] ;;
+  *) return 1 ;;
+  esac
 }
-
-needs_focus_reporting_workaround=false
-case "${1-}" in
-"" | --session | --no-session | --remote)
-  needs_focus_reporting_workaround=true
-  ;;
-session)
-  if [ "${2-}" = attach ]; then
-    needs_focus_reporting_workaround=true
-  fi
-  ;;
-esac
 
 # Windows Terminal 1.24 + WSL では focus reporting (?1004) が有効な
 # herdr pane へ戻ると IME が日本語入力へ切り替わらなくなることがある。
 # 他の terminal では herdr の focus tracking を維持したいので、
 # Windows Terminal 上の WSL にだけ workaround を限定する。
-if [ "$needs_focus_reporting_workaround" = true ] &&
-  [ -n "${WT_SESSION:-}" ] &&
-  [ -n "${WSL_DISTRO_NAME:-}" ] &&
-  is_tty_stdout; then
+if needs_focus_workaround "$@"; then
   if [ -n "${HERDR_WRAPPER_TRACE:-}" ]; then
     echo "workaround" >>"$HERDR_WRAPPER_TRACE"
   fi

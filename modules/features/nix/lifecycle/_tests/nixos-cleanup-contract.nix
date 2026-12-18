@@ -1,12 +1,11 @@
 {
   config,
-  entityContext,
   fastNixGc,
   lib,
   pkgs,
+  username,
 }:
 let
-  username = entityContext.username;
   home = config.home-manager.users.${username};
   cleanupPolicy = import ../_data/cleanup-policy.nix;
   growthChecker = pkgs.callPackage ../_packages/store-growth-checker {
@@ -28,12 +27,7 @@ let
   growthRunner = pkgs.callPackage ../_packages/clean-growth-runner {
     checker = growthChecker;
     cleanupCommand = lib.getExe storeCleanupRunner;
-    inherit (cleanupPolicy.growth)
-      maximumAgeSeconds
-      queryTimeout
-      retryIntervalSeconds
-      thresholdBytes
-      ;
+    growthPolicy = cleanupPolicy.growth;
   };
   cleanupLock = import ../_interface/cleanup-lock.nix {
     coreutils = pkgs.coreutils;

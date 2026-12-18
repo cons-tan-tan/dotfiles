@@ -1,6 +1,6 @@
 {
   mkPinnedAsset,
-  pin ? builtins.fromJSON (builtins.readFile ./pin.json),
+  pin,
   updateScript ? null,
 }:
 _final: prev:

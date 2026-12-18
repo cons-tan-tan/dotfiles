@@ -5,158 +5,8 @@
   ...
 }:
 let
-  darwinSystem = "aarch64-darwin";
   ciCheck = import ../ci/_interface/check.nix { inherit lib; };
-  checkContext =
-    { pkgs, system }:
-    let
-      targets = config.dotfiles.targets.${system};
-      inherit (config.flake)
-        darwinConfigurations
-        homeConfigurations
-        nixosConfigurations
-        ;
-      homeConfiguration = environment: homeConfigurations.${targets.home.${environment}};
-    in
-    {
-      inherit
-        darwinConfigurations
-        homeConfiguration
-        homeConfigurations
-        nixosConfigurations
-        pkgs
-        system
-        targets
-        ;
-      username = targets.username;
-      entityContexts = {
-        darwin = config.dotfiles.targets."aarch64-darwin";
-        linuxX86 = config.dotfiles.targets."x86_64-linux";
-        linuxAarch64 = config.dotfiles.targets."aarch64-linux";
-      };
-      homeEntries = lib.mapAttrsToList (environment: name: {
-        hostKind = environment;
-        inherit name;
-      }) targets.home;
-      nixosWslConfiguration =
-        if lib.hasSuffix "-linux" system then nixosConfigurations.${targets.nixosWsl} else null;
-    };
-  evaluationCompleteChecks =
-    { pkgs, system }:
-    let
-      context = checkContext { inherit pkgs system; };
-      inherit (context)
-        darwinConfigurations
-        entityContexts
-        homeConfiguration
-        homeConfigurations
-        nixosConfigurations
-        nixosWslConfiguration
-        targets
-        username
-        ;
-    in
-    lib.optionalAttrs (system == "x86_64-linux") {
-      configuration-ownership-contract = import ./_tests/configuration-ownership-contract.nix {
-        inherit
-          darwinConfigurations
-          entityContexts
-          homeConfigurations
-          lib
-          nixosConfigurations
-          pkgs
-          ;
-      };
-    }
-    // lib.optionalAttrs (system == darwinSystem) {
-      darwin-nh-cleanup-contract = import ../nix/lifecycle/_tests/darwin-cleanup-contract.nix {
-        inherit lib pkgs username;
-        config = darwinConfigurations.${targets.darwin}.config;
-      };
-    }
-    // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
-      nixos-wsl-contract =
-        let
-          platformContract = import ../platform/wsl/_tests/nixos-contract.nix {
-            inherit lib pkgs;
-            entityContext = targets;
-            config = nixosWslConfiguration.config;
-          };
-          nhNixosCleanupContract = import ../nix/lifecycle/_tests/nixos-cleanup-contract.nix {
-            inherit lib pkgs;
-            entityContext = targets;
-            fastNixGc = inputs.fast-nix-gc.packages.${pkgs.stdenv.hostPlatform.system}.default;
-            config = nixosWslConfiguration.config;
-          };
-          nhHomeCleanupContract = import ../nix/lifecycle/_tests/home-cleanup-contract.nix {
-            inherit lib pkgs;
-            linux = homeConfiguration "linux";
-            wsl = homeConfiguration "wsl";
-          };
-        in
-        pkgs.linkFarm "nixos-wsl-contract" [
-          {
-            name = "platform";
-            path = platformContract;
-          }
-          {
-            name = "nh-cleanup";
-            path = nhNixosCleanupContract;
-          }
-          {
-            name = "nh-home-cleanup";
-            path = nhHomeCleanupContract;
-          }
-        ];
-    };
-  buildComposition =
-    { pkgs, system }:
-    let
-      context = checkContext { inherit pkgs system; };
-      inherit (context)
-        darwinConfigurations
-        homeConfigurations
-        homeEntries
-        nixosWslConfiguration
-        targets
-        ;
-      darwinChecks = lib.optionalAttrs (system == darwinSystem) {
-        darwin-system = darwinConfigurations.${targets.darwin}.system;
-      };
-      linuxChecks =
-        lib.optionalAttrs (lib.hasSuffix "-linux" system) {
-          nixos-wsl-system = nixosWslConfiguration.config.system.build.toplevel;
-          nixos-wsl-tarball-builder = nixosWslConfiguration.config.system.build.tarballBuilder;
-          claude-userprofile-contract = import ../agents/claude/_tests/userprofile-contract.nix {
-            inherit lib pkgs;
-            expectedUserProfile = targets.contexts.home.wsl.windows.homedir;
-            linuxSettings =
-              homeConfigurations.${targets.home.linux}.config.home.file.".claude/settings.json".source;
-            wslSettings =
-              homeConfigurations.${targets.home.wsl}.config.home.file.".claude/settings.json".source;
-          };
-        }
-        // lib.optionalAttrs (lib.hasSuffix "-linux" system) (
-          lib.listToAttrs (
-            map (entry: {
-              name = "home-${entry.hostKind}";
-              value = homeConfigurations.${entry.name}.activationPackage;
-            }) homeEntries
-          )
-        );
-    in
-    ciCheck.composeBuildProducers {
-      producers = [
-        (ciCheck.mkBuildProducer {
-          owner = "Darwin configuration checks";
-          entries = ciCheck.buildEntrySet (ciCheck.targets.darwin "configurations") darwinChecks;
-        })
-        (ciCheck.mkBuildProducer {
-          owner = "Linux configuration checks";
-          entries = ciCheck.buildEntrySet (ciCheck.targets.linux "configurations") linuxChecks;
-        })
-      ];
-    };
+  inherit (config.flake) darwinConfigurations homeConfigurations nixosConfigurations;
 in
 {
   imports = [ ../ci/_interface/options.nix ];
@@ -164,23 +14,86 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      build = buildComposition { inherit pkgs system; };
+      targets = config.dotfiles.targets.${system};
+      isDarwin = system == "aarch64-darwin";
+      isLinux = lib.hasSuffix "-linux" system;
+      darwin = darwinConfigurations.${targets.darwin};
+      nixos = nixosConfigurations.${targets.nixosWsl}.config;
+      homes = lib.mapAttrs (_: name: homeConfigurations.${name}) targets.home;
+      claudeSettings = home: home.config.home.file.".claude/settings.json".source;
+
+      evaluationCompleteChecks =
+        lib.optionalAttrs (system == "x86_64-linux") {
+          configuration-ownership-contract = import ./_tests/configuration-ownership-contract.nix {
+            inherit
+              darwinConfigurations
+              homeConfigurations
+              lib
+              nixosConfigurations
+              pkgs
+              ;
+            configurationTargets = config.dotfiles.targets;
+          };
+        }
+        // lib.optionalAttrs isDarwin {
+          darwin-nh-cleanup-contract = import ../nix/lifecycle/_tests/darwin-cleanup-contract.nix {
+            inherit lib pkgs;
+            inherit (targets) username;
+            inherit (darwin) config;
+          };
+        };
+
+      build = ciCheck.mkBuildProducer {
+        owner = "configuration checks";
+        entries =
+          lib.optionalAttrs isDarwin {
+            darwin-system = ciCheck.buildEntry (ciCheck.targets.darwin "configurations") darwin.system;
+          }
+          // lib.optionalAttrs isLinux (
+            ciCheck.buildEntrySet (ciCheck.targets.linux "configurations") (
+              {
+                nixos-wsl-system = nixos.system.build.toplevel;
+                nixos-wsl-tarball-builder = nixos.system.build.tarballBuilder;
+                nixos-wsl-contract = pkgs.linkFarm "nixos-wsl-contract" {
+                  platform = import ../platform/wsl/_tests/nixos-contract.nix {
+                    inherit lib pkgs;
+                    config = nixos;
+                  };
+                  nh-cleanup = import ../nix/lifecycle/_tests/nixos-cleanup-contract.nix {
+                    inherit lib pkgs;
+                    inherit (targets) username;
+                    fastNixGc = inputs.fast-nix-gc.packages.${system}.default;
+                    config = nixos;
+                  };
+                  nh-home-cleanup = import ../nix/lifecycle/_tests/home-cleanup-contract.nix {
+                    inherit lib pkgs;
+                    inherit (homes) linux wsl;
+                  };
+                };
+                claude-userprofile-contract = import ../agents/claude/_tests/userprofile-contract.nix {
+                  inherit lib pkgs;
+                  expectedUserProfile = targets.contexts.home.wsl.windows.homedir;
+                  linuxSettings = claudeSettings homes.linux;
+                  wslSettings = claudeSettings homes.wsl;
+                };
+              }
+              // lib.mapAttrs' (
+                environment: home: lib.nameValuePair "home-${environment}" home.activationPackage
+              ) homes
+            )
+          );
+      };
     in
     {
-      checks = build.checks;
+      inherit (build) checks;
       dotfiles.ci = {
         evaluationCompleteCheckProducers = [
           {
-            owner = "configuration checks";
-            checks = evaluationCompleteChecks { inherit pkgs system; };
+            inherit (build) owner;
+            checks = evaluationCompleteChecks;
           }
         ];
-        buildRouteProducers = [
-          {
-            owner = "configuration checks";
-            routes = build.routes;
-          }
-        ];
+        buildRouteProducers = [ { inherit (build) owner routes; } ];
       };
     };
 }

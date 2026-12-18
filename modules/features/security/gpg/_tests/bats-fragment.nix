@@ -24,13 +24,6 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ testPackage ];
-    environment.GPG_WSL_AUTH_SOCK_TEST_BIN = lib.getExe testPackage;
-    requiredEnvironment = [ "GPG_WSL_AUTH_SOCK_TEST_BIN" ];
-  };
-  shard = {
-    testFiles = [ "modules/features/security/gpg/_tests/wsl-set-ssh-auth-sock.bats" ];
-    sourceFiles = [ ];
-  };
+  environment.GPG_WSL_AUTH_SOCK_TEST_BIN = lib.getExe testPackage;
+  testFiles = [ "modules/features/security/gpg/_tests/wsl-set-ssh-auth-sock.bats" ];
 }

@@ -1,7 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
-use crate::PolicyError;
+use crate::{
+    PolicyError, contains, contains_ascii_case_insensitive, contains_control, find_flag,
+    is_unsafe_header_name, split_long,
+};
 
 const LONG_NO_VALUE: &[&str] = &["--include", "--paginate", "--silent", "--slurp", "--help"];
 
@@ -16,8 +19,8 @@ enum ValueOption {
     Template,
 }
 
-impl ValueOption {
-    const fn name(self) -> &'static str {
+impl AsRef<str> for ValueOption {
+    fn as_ref(&self) -> &str {
         match self {
             Self::Field => "--field",
             Self::Header => "--header",
@@ -30,14 +33,14 @@ impl ValueOption {
     }
 }
 
-const LONG_VALUE: &[(&str, ValueOption)] = &[
-    ("--field", ValueOption::Field),
-    ("--header", ValueOption::Header),
-    ("--hostname", ValueOption::Hostname),
-    ("--jq", ValueOption::Jq),
-    ("--preview", ValueOption::Preview),
-    ("--raw-field", ValueOption::RawField),
-    ("--template", ValueOption::Template),
+const LONG_VALUE: &[ValueOption] = &[
+    ValueOption::Field,
+    ValueOption::Header,
+    ValueOption::Hostname,
+    ValueOption::Jq,
+    ValueOption::Preview,
+    ValueOption::RawField,
+    ValueOption::Template,
 ];
 
 const SHORT_NO_VALUE: &[u8] = b"i";
@@ -53,6 +56,7 @@ const SHORT_VALUE: &[(u8, ValueOption)] = &[
 pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, PolicyError> {
     let mut pending: Option<ValueOption> = None;
     let mut endpoint_count = 0usize;
+    let mut requested_help = false;
     for argument in &arguments {
         let bytes = argument.as_os_str().as_bytes();
         if let Some(option) = pending.take() {
@@ -64,6 +68,7 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
         }
         if bytes.starts_with(b"--") {
             pending = parse_long(bytes)?;
+            requested_help |= bytes == b"--help";
         } else if bytes.starts_with(b"-") {
             pending = parse_short(bytes)?;
         } else {
@@ -74,12 +79,9 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
     if let Some(option) = pending {
         return Err(PolicyError::new(format!(
             "gh-api-get: '{}' requires a value",
-            option.name()
+            option.as_ref()
         )));
     }
-    let requested_help = arguments
-        .iter()
-        .any(|argument| argument.as_os_str().as_bytes() == b"--help");
     if endpoint_count != 1 && !(requested_help && endpoint_count == 0) {
         return Err(PolicyError::new(
             "gh-api-get: exactly one API endpoint is required",
@@ -99,10 +101,7 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
 }
 
 fn parse_long(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
-    let split = argument.iter().position(|byte| *byte == b'=');
-    let (flag, value) = split.map_or((argument, None), |index| {
-        (&argument[..index], Some(&argument[index + 1..]))
-    });
+    let (flag, value) = split_long(argument);
     if matches!(flag, b"--method" | b"--input") {
         return reject_lossy(
             flag,
@@ -115,7 +114,7 @@ fn parse_long(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
         }
         return Ok(None);
     }
-    if let Some(option) = find_value_flag(flag) {
+    if let Some(option) = find_flag(flag, LONG_VALUE) {
         if let Some(value) = value {
             validate_value(option, value)?;
             Ok(None)
@@ -151,7 +150,7 @@ fn parse_short(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
 }
 
 fn validate_value(option: ValueOption, value: &[u8]) -> Result<(), PolicyError> {
-    let name = option.name();
+    let name = option.as_ref();
     if matches!(option, ValueOption::Field | ValueOption::RawField) {
         let Some(equals) = value.iter().position(|byte| *byte == b'=') else {
             return reject(name, "fields must use key=value syntax");
@@ -159,20 +158,14 @@ fn validate_value(option: ValueOption, value: &[u8]) -> Result<(), PolicyError> 
         if equals == 0 {
             return reject(name, "field keys must not be empty");
         }
-        if value[equals + 1..].starts_with(b"@") {
+        let field = &value[equals + 1..];
+        if field.starts_with(b"@") {
             return reject(
                 name,
                 "field values must not read local files or standard input",
             );
         }
-        if [
-            b"{owner}".as_slice(),
-            b"{repo}".as_slice(),
-            b"{branch}".as_slice(),
-        ]
-        .iter()
-        .any(|placeholder| contains(&value[equals + 1..], placeholder))
-        {
+        if contains_repository_placeholder(field) {
             return reject(
                 name,
                 "field values must be literal and must not expand local repository metadata",
@@ -197,6 +190,12 @@ fn validate_value(option: ValueOption, value: &[u8]) -> Result<(), PolicyError> 
     Ok(())
 }
 
+fn contains_repository_placeholder(value: &[u8]) -> bool {
+    [b"{owner}".as_slice(), b"{repo}", b"{branch}"]
+        .iter()
+        .any(|placeholder| contains(value, placeholder))
+}
+
 fn validate_endpoint(value: &[u8]) -> Result<(), PolicyError> {
     let has_scheme = value
         .iter()
@@ -214,14 +213,7 @@ fn validate_endpoint(value: &[u8]) -> Result<(), PolicyError> {
             "absolute and scheme-relative URLs are not allowed; use a relative GitHub API endpoint",
         );
     }
-    if [
-        b"{owner}".as_slice(),
-        b"{repo}".as_slice(),
-        b"{branch}".as_slice(),
-    ]
-    .iter()
-    .any(|placeholder| contains(value, placeholder))
-    {
+    if contains_repository_placeholder(value) {
         return reject(
             "endpoint",
             "endpoints must be literal and must not expand local repository metadata",
@@ -231,77 +223,20 @@ fn validate_endpoint(value: &[u8]) -> Result<(), PolicyError> {
 }
 
 fn validate_header(option: &str, value: &[u8]) -> Result<(), PolicyError> {
-    if value.iter().any(|byte| *byte < 0x20 || *byte == 0x7f) {
+    if contains_control(value) {
         return reject(
             option,
             "control characters can inject or reframe HTTP headers",
         );
     }
     let name = value.split(|byte| *byte == b':').next().unwrap_or_default();
-    let name = trim_ascii(name);
-    if name.is_empty()
-        || name.starts_with(b":")
-        || contains_ascii_case_insensitive(name, b"method")
-        || is_unsafe_framing_header(name)
-    {
+    if is_unsafe_header_name(name) {
         return reject(
             option,
             "method override, pseudo, routing, and framing headers are not allowed",
         );
     }
     Ok(())
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-fn contains_ascii_case_insensitive(value: &[u8], needle: &[u8]) -> bool {
-    value
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
-}
-
-fn is_unsafe_framing_header(name: &[u8]) -> bool {
-    [
-        b"connection".as_slice(),
-        b"content-length".as_slice(),
-        b"expect".as_slice(),
-        b"host".as_slice(),
-        b"keep-alive".as_slice(),
-        b"proxy-connection".as_slice(),
-        b"te".as_slice(),
-        b"trailer".as_slice(),
-        b"transfer-encoding".as_slice(),
-        b"upgrade".as_slice(),
-    ]
-    .iter()
-    .any(|candidate| name.eq_ignore_ascii_case(candidate))
-}
-
-fn trim_ascii(mut value: &[u8]) -> &[u8] {
-    while value.first().is_some_and(u8::is_ascii_whitespace) {
-        value = &value[1..];
-    }
-    while value.last().is_some_and(u8::is_ascii_whitespace) {
-        value = &value[..value.len() - 1];
-    }
-    value
-}
-
-fn find_flag(flag: &[u8], allowed: &[&'static str]) -> Option<&'static str> {
-    allowed
-        .iter()
-        .copied()
-        .find(|candidate| flag == candidate.as_bytes())
-}
-
-fn find_value_flag(flag: &[u8]) -> Option<ValueOption> {
-    LONG_VALUE
-        .iter()
-        .find_map(|(name, option)| (flag == name.as_bytes()).then_some(*option))
 }
 
 fn reject_lossy<T>(option: &[u8], reason: &str) -> Result<T, PolicyError> {
@@ -344,14 +279,12 @@ mod tests {
 
         assert_eq!(cases.as_slice(), LONG_NO_VALUE);
         for option in cases {
-            let endpoint = if option == "--help" {
-                Vec::new()
+            if option == "--help" {
+                assert_allowed(&[option]);
             } else {
-                vec!["repos/o/r"]
-            };
-            let mut values = endpoint;
-            values.push(option);
-            assert_allowed(&values);
+                assert_denied(&[option]);
+                assert_allowed(&["repos/o/r", option]);
+            }
             assert_denied(&["repos/o/r", &format!("{option}=true")]);
         }
     }
@@ -366,25 +299,18 @@ mod tests {
             ("--preview", "nebula"),
             ("--template", "{{.id}}"),
         ];
-        let classified = field_values
+        let cases = field_values
             .iter()
             .chain(&header_values)
             .chain(&host_values)
-            .chain(&response_values)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>();
-        let mut inventory = LONG_VALUE.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        let mut classified_sorted = classified;
+            .chain(&response_values);
+        let mut classified = cases.clone().map(|(name, _)| *name).collect::<Vec<_>>();
+        let mut inventory = LONG_VALUE.iter().map(AsRef::as_ref).collect::<Vec<_>>();
         inventory.sort_unstable();
-        classified_sorted.sort_unstable();
+        classified.sort_unstable();
 
-        assert_eq!(classified_sorted, inventory);
-        for (option, value) in field_values
-            .iter()
-            .chain(&header_values)
-            .chain(&host_values)
-            .chain(&response_values)
-        {
+        assert_eq!(classified, inventory);
+        for (option, value) in cases {
             assert_allowed(&["repos/o/r", option, value]);
             assert_allowed(&["repos/o/r", &format!("{option}={value}")]);
             assert_denied(&["repos/o/r", option]);
@@ -425,19 +351,17 @@ mod tests {
     }
 
     #[test]
-    fn rejected_request_and_input_options_are_fixed() {
-        for values in [
-            vec!["repos/o/r", "--method", "DELETE"],
-            vec!["repos/o/r", "--method=DELETE"],
-            vec!["repos/o/r", "-X", "DELETE"],
-            vec!["repos/o/r", "-XDELETE"],
-            vec!["repos/o/r", "--input", "/tmp/body"],
-            vec!["repos/o/r", "--input=/tmp/body"],
-            vec!["repos/o/r", "--", "--method", "DELETE"],
-            vec!["repos/o/r", "--cache", "1h"],
-        ] {
-            assert_denied(&values);
-        }
+    fn rejects_request_overrides_and_unsupported_flags() {
+        assert_denied(&["repos/o/r", "--method", "DELETE"]);
+        assert_denied(&["repos/o/r", "--method=DELETE"]);
+        assert_denied(&["repos/o/r", "--method=POST"]);
+        assert_denied(&["repos/o/r", "-X", "DELETE"]);
+        assert_denied(&["repos/o/r", "-XDELETE"]);
+        assert_denied(&["repos/o/r", "--input", "/tmp/body"]);
+        assert_denied(&["repos/o/r", "--input=/tmp/body"]);
+        assert_denied(&["repos/o/r", "--"]);
+        assert_denied(&["repos/o/r", "--", "--method", "DELETE"]);
+        assert_denied(&["repos/o/r", "--cache", "1h"]);
     }
 
     #[test]
@@ -465,17 +389,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_input_method_and_field_indirection() {
-        for values in [
-            vec!["repos/o/r", "--input", "/tmp/body"],
-            vec!["repos/o/r", "--method=POST"],
-            vec!["repos/o/r", "-XDELETE"],
-            vec!["repos/o/r", "-F", "body=@/tmp/body"],
-            vec!["repos/o/r", "--raw-field=query=@-"],
-            vec!["repos/o/r", "--", "--method", "DELETE"],
-        ] {
-            assert!(build_arguments(args(&values)).is_err(), "{values:?}");
-        }
+    fn rejects_field_indirection() {
+        assert_denied(&["repos/o/r", "-F", "body=@/tmp/body"]);
+        assert_denied(&["repos/o/r", "--raw-field=query=@-"]);
+    }
+
+    #[test]
+    fn rejects_framing_headers_with_spaces_and_mixed_case() {
+        let error =
+            build_arguments(args(&["repos/o/r", "--header= HoST : example.com"])).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("framing headers are not allowed")
+        );
     }
 
     #[test]
@@ -484,6 +411,30 @@ mod tests {
             build_arguments(args(&["repos/o/r", "-H", "X-HTTP-Method-Override: DELETE"])).is_err()
         );
         assert!(build_arguments(args(&["repos/o/r", "repos/o/other"])).is_err());
+    }
+
+    #[test]
+    fn only_a_help_flag_can_omit_the_endpoint() {
+        for option in [
+            "--template",
+            "-t",
+            "--jq",
+            "-q",
+            "--preview",
+            "-p",
+            "--header",
+            "-H",
+        ] {
+            let error = build_arguments(args(&[option, "--help"])).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "gh-api-get: exactly one API endpoint is required"
+            );
+            assert_allowed(&[option, "--help", "repos/o/r"]);
+            assert_allowed(&[option, "--help", "--help"]);
+        }
+        assert_allowed(&["--help", "--silent"]);
+        assert_denied(&["--help", "repos/o/r", "repos/o/other"]);
     }
 
     #[test]
@@ -555,7 +506,7 @@ mod tests {
         fn unknown_long_options_are_default_denied(name in "[a-z]{1,24}") {
             let flag = format!("--{name}");
             prop_assume!(!LONG_NO_VALUE.contains(&flag.as_str()));
-            prop_assume!(!LONG_VALUE.iter().any(|(allowed, _)| *allowed == flag));
+            prop_assume!(!LONG_VALUE.iter().any(|allowed| allowed.as_ref() == flag));
             prop_assume!(flag != "--method" && flag != "--input");
             prop_assert!(build_arguments(vec![
                 OsString::from("repos/o/r"),

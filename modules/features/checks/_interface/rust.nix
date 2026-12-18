@@ -2,76 +2,50 @@
   advisoryDb,
   advisoryDbLastModified,
   ciCheck,
+  files,
   lib,
-  modulesRoot,
   pkgs,
   repoRoot,
 }:
 let
   rustCatalog = import ./rust-projects.nix {
-    inherit ciCheck lib pkgs;
+    inherit
+      ciCheck
+      files
+      lib
+      pkgs
+      repoRoot
+      ;
   };
   rustProjects = rustCatalog.projects;
-  rustSubjectSets = map (project: project.subjects or { }) rustProjects;
-  rustSubjectNames = lib.concatMap builtins.attrNames rustSubjectSets;
-  duplicateRustSubjectNames = rustCatalog.duplicates rustSubjectNames;
-  rustSubjectValidation =
-    if duplicateRustSubjectNames == [ ] then
-      null
-    else
-      throw "Rust subjects have multiple owners: ${builtins.toJSON duplicateRustSubjectNames}";
-  subjects = builtins.seq rustSubjectValidation (
-    lib.foldl' (accumulator: subjectSet: accumulator // subjectSet) { } rustSubjectSets
-  );
-  applicableRustProjects = builtins.filter (
-    project: project.platformPredicate pkgs.stdenv.hostPlatform
-  ) rustProjects;
-  rustBuildVariants = lib.concatMap (
-    project: map (variant: variant // { inherit (project) ciTargets; }) project.buildVariants
-  ) applicableRustProjects;
+  applicableRustProjects = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) rustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;
   rustPath = path: repoRoot + "/${path}";
-  rustSourceFiles = lib.filesystem.listFilesRecursive modulesRoot;
-  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
-  discoveredRustManifests = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.toml") rustSourceFiles
-  );
-  discoveredRustLockfiles = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.lock") rustSourceFiles
-  );
-  rustInventory = rustCatalog.inventory {
-    discoveredManifests = discoveredRustManifests;
-    discoveredLockfiles = discoveredRustLockfiles;
+  emptyDiff = {
+    missing = [ ];
+    stale = [ ];
+    duplicate = [ ];
   };
-  emptyRustInventory = {
-    manifests = {
-      missing = [ ];
-      stale = [ ];
-      duplicate = [ ];
-    };
-    lockfiles = {
-      missing = [ ];
-      stale = [ ];
-      duplicate = [ ];
-    };
+  emptyInventory = {
+    manifests = emptyDiff;
+    lockfiles = emptyDiff;
   };
   rustInventoryValidation =
-    if rustInventory == emptyRustInventory then
+    if rustCatalog.inventory == emptyInventory then
       null
     else
-      throw "rust project inventory mismatch: ${builtins.toJSON rustInventory}";
+      throw "rust project inventory mismatch: ${builtins.toJSON rustCatalog.inventory}";
   rustLockfiles = map (project: project.lock // { path = rustPath project.lock.path; }) rustProjects;
 
   mkRustClippyCheck =
     {
-      name,
+      checkName,
       package,
-      flags,
+      clippyFlags,
     }:
     pkgs.rustPlatform.buildRustPackage {
-      pname = "${name}-clippy";
+      pname = "${checkName}-clippy";
       inherit (package) cargoDeps src version;
-      UPDATE_PINS_REGISTRY_ROOT = package.UPDATE_PINS_REGISTRY_ROOT or null;
 
       nativeBuildInputs = [ pkgs.clippy ];
       auditable = false;
@@ -79,7 +53,7 @@ let
 
       buildPhase = ''
         runHook preBuild
-        cargo clippy --offline --locked ${lib.escapeShellArgs flags} -- -D warnings
+        cargo clippy --offline --locked ${lib.escapeShellArgs clippyFlags} -- -D warnings
         runHook postBuild
       '';
 
@@ -90,28 +64,18 @@ let
       '';
     };
 
-  rustBuildEntries = map (
-    variant: lib.nameValuePair variant.checkName (ciCheck.buildEntry variant.ciTargets variant.package)
-  ) rustBuildVariants;
-  rustTests = pkgs.linkFarm "rust-tests" (
-    map (variant: {
-      name = variant.checkName;
-      path = variant.package;
-    }) rustBuildVariants
-  );
-  rustClippyChecks = lib.listToAttrs (
+  rustBuildEntries = lib.concatMap (
+    project:
     map (
-      variant:
-      lib.nameValuePair variant.checkName (mkRustClippyCheck {
-        name = variant.checkName;
-        package = variant.package;
-        flags = variant.clippyFlags;
-      })
-    ) rustClippyVariants
+      variant: lib.nameValuePair variant.checkName (ciCheck.buildEntry project.ciTargets variant.package)
+    ) project.buildVariants
+  ) applicableRustProjects;
+  rustBuildChecks = lib.listToAttrs rustBuildEntries;
+  rustTests = pkgs.linkFarm "rust-tests" (lib.mapAttrs (_: entry: entry.value) rustBuildChecks);
+  rustClippyChecks = lib.genAttrs' rustClippyVariants (
+    variant: lib.nameValuePair variant.checkName (mkRustClippyCheck variant)
   );
-  rustClippy = pkgs.linkFarm "rust-clippy" (
-    lib.mapAttrsToList (name: path: { inherit name path; }) rustClippyChecks
-  );
+  rustClippy = pkgs.linkFarm "rust-clippy" rustClippyChecks;
 
   ignoredRustAdvisories = lib.concatMap (
     lock: map (advisory: advisory // { inherit (lock) owner; }) lock.ignoredAdvisories
@@ -178,33 +142,25 @@ let
         ''
     )
   );
-  aggregateEntries = [
-    (lib.nameValuePair "rust-clippy" (
-      ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustClippy
-    ))
+  aggregateEntries = {
+    rust-clippy = ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustClippy;
     # The advisory database and lockfiles are platform-independent, so a second
     # Darwin build would only duplicate the same source-level decision.
-    (lib.nameValuePair "rust-advisories" (
-      ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") rustAdvisories
-    ))
-    (lib.nameValuePair "rust-tests" (
-      ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustTests
-    ))
-  ];
-  checkEntries = rustBuildEntries ++ aggregateEntries;
-  duplicateCheckNames = rustCatalog.duplicates (map (entry: entry.name) checkEntries);
+    rust-advisories = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") rustAdvisories;
+    rust-tests = ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustTests;
+  };
+  duplicateCheckNames = rustCatalog.duplicates (
+    map (entry: entry.name) rustBuildEntries ++ builtins.attrNames aggregateEntries
+  );
   checkNameValidation =
     if duplicateCheckNames == [ ] then
       null
     else
       throw "Rust check names collide with reserved aggregates: ${builtins.toJSON duplicateCheckNames}";
 in
-{
-  inherit subjects;
-  producer = ciCheck.mkBuildProducer {
-    owner = "Rust checks";
-    entries = builtins.seq rustInventoryValidation (
-      builtins.seq rustSubjectValidation (builtins.seq checkNameValidation (lib.listToAttrs checkEntries))
-    );
-  };
+ciCheck.mkBuildProducer {
+  owner = "Rust checks";
+  entries = builtins.seq rustInventoryValidation (
+    builtins.seq checkNameValidation (rustBuildChecks // aggregateEntries)
+  );
 }

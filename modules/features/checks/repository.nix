@@ -6,11 +6,19 @@
 }:
 let
   ciCheck = import ../ci/_interface/check.nix { inherit lib; };
-  composeUniqueChecks = import ./_lib/compose.nix { inherit ciCheck lib; };
-  modulesRoot = ../..;
+  repoRoot = ../../..;
+  inherit (config) flake;
+  configurationTargets = config.dotfiles.targets;
+  entityContexts = {
+    darwin = configurationTargets.aarch64-darwin;
+    linuxX86 = configurationTargets.x86_64-linux;
+    linuxAarch64 = configurationTargets.aarch64-linux;
+  };
   testDiscovery = import ./_lib/test-discovery.nix { inherit lib; };
+  files = testDiscovery.discoverRepository repoRoot;
   evalInventory = import ./_interface/eval/inventory.nix {
-    inherit modulesRoot testDiscovery;
+    inherit testDiscovery;
+    inherit (files) moduleTests;
   };
   externallyOwnedCheckNames = [
     "app-scripts"
@@ -27,61 +35,53 @@ let
     "nixos-wsl-tarball-builder"
     "treefmt"
   ];
-  repositoryChecks =
-    { pkgs, system }:
+in
+{
+  imports = [ ../ci/_interface/options.nix ];
+  perSystem =
+    { pkgs, system, ... }:
     let
-      entityContext = config.dotfiles.targets.${system};
-      username = entityContext.username;
-      entityContexts = {
-        darwin = config.dotfiles.targets."aarch64-darwin";
-        linuxX86 = config.dotfiles.targets."x86_64-linux";
-        linuxAarch64 = config.dotfiles.targets."aarch64-linux";
+      runContracts = system == "x86_64-linux";
+      contractArgs = {
+        inherit
+          entityContexts
+          flake
+          lib
+          pkgs
+          ;
       };
-      moduleSuiteProducer =
-        if system == "x86_64-linux" then
-          (import ./_lib/eval/module-suite-harness.nix {
-            inherit
-              ciCheck
-              inputs
-              lib
-              pkgs
-              ;
-            repoRoot = ../../..;
-          }).producer
-            evalInventory.moduleSuiteFiles
-        else
-          {
-            buildEntries = { };
-            evaluationCompleteChecks = { };
-          };
-      repositoryEvaluationCompleteChecks = lib.optionalAttrs (system == "x86_64-linux") {
+      moduleSuites = import ./_lib/eval/module-suite-harness.nix {
+        inherit (evalInventory) moduleSuiteFiles;
+        inherit
+          ciCheck
+          inputs
+          lib
+          pkgs
+          repoRoot
+          ;
+      };
+      contracts = {
         ci-required-gates-contract = import ../ci/_tests/required-gates-contract.nix {
-          checks = config.flake.checks;
+          checks = flake.checks;
           inherit lib pkgs;
         };
-        home-feature-contract = import ./_interface/home-contract.nix {
-          inherit
-            entityContexts
-            inputs
-            lib
-            pkgs
-            ;
-          flake = config.flake;
-          repoRoot = ../../..;
-        };
-        platform-feature-contract = import ../platform/_tests/feature-contract.nix {
-          inherit
-            entityContexts
-            lib
-            pkgs
-            ;
-          featuresRoot = ../.;
-          flake = config.flake;
-        };
+        home-feature-contract = import ./_interface/home-contract.nix (
+          contractArgs
+          // {
+            inherit inputs;
+            contracts = files.contracts "Home";
+          }
+        );
+        platform-feature-contract = import ../platform/_tests/feature-contract.nix (
+          contractArgs
+          // {
+            contracts = files.contracts "Platform";
+          }
+        );
         flake-public-api-contract = import ../../flake/_tests/public-api-contract.nix {
           inherit lib pkgs;
           systems = config.systems;
-          inherit (config.flake)
+          inherit (flake)
             apps
             darwinConfigurations
             devShells
@@ -90,107 +90,69 @@ let
             nixosConfigurations
             packages
             ;
-          rootPackagesPresent = config.flake ? packages;
-          rootHestiaCiPresent =
-            config.flake ? lib && config.flake.lib ? hestiaJobs && config.flake.lib.hestiaJobs ? ci;
-          rootHydraCiPresent = config.flake ? hydraJobs && config.flake.hydraJobs ? ci;
+          rootPackagesPresent = flake ? packages;
+          rootHestiaCiPresent = flake ? lib.hestiaJobs.ci;
+          rootHydraCiPresent = flake ? hydraJobs.ci;
         };
       };
-      repositoryBuildEntries = lib.optionalAttrs (system == "x86_64-linux") {
-        windows-class-contract = ciCheck.buildEntry (ciCheck.targets.linux "configurations") (
-          import ../windows/_tests/class-contract.nix {
-            inherit
-              entityContexts
-              lib
-              pkgs
-              ;
-            flake = config.flake;
-          }
-        );
-      };
-      repositoryOwnedNames =
-        builtins.attrNames repositoryBuildEntries
-        ++ builtins.attrNames moduleSuiteProducer.buildEntries
-        ++ builtins.attrNames repositoryEvaluationCompleteChecks
-        ++ builtins.attrNames moduleSuiteProducer.evaluationCompleteChecks;
-      testCheckSet = import ./_interface/repository-tests.nix {
-        configurationTargets = config.dotfiles.targets;
+      tests = import ./_interface/repository-tests.nix {
         inherit
           ciCheck
+          configurationTargets
+          evalInventory
+          files
+          flake
           inputs
           lib
           pkgs
-          username
+          repoRoot
+          testDiscovery
           ;
-        advisoryDb = inputs.rustsec-advisory-db;
-        advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;
-        flake = config.flake;
-        homeManager = inputs.home-manager;
-        llmAgents = inputs.llm-agents;
-        publicApps = config.flake.apps.${system};
-        repoRoot = ../../..;
-        reservedCheckNames = externallyOwnedCheckNames ++ repositoryOwnedNames;
       };
-      evaluationCompleteComposition = ciCheck.composeEvaluationCompleteProducers [
-        {
-          owner = "repository base checks";
-          checks = repositoryEvaluationCompleteChecks;
-        }
-        {
-          owner = "Module suites";
-          checks = moduleSuiteProducer.evaluationCompleteChecks;
-        }
-        {
-          owner = "repository test checks";
-          checks = testCheckSet.evaluationCompleteChecks;
-        }
-      ];
-      buildComposition = composeUniqueChecks {
-        producers = [
-          (ciCheck.mkBuildProducer {
-            owner = "repository base checks";
-            entries = repositoryBuildEntries;
-          })
-          (ciCheck.mkBuildProducer {
-            owner = "Module suites";
-            entries = moduleSuiteProducer.buildEntries;
-          })
+      evaluation = ciCheck.composeEvaluationCompleteProducers (
+        lib.optionals runContracts [
           {
-            owner = "repository test checks";
-            checks = testCheckSet.buildChecks;
-            routes = testCheckSet.buildRoutes;
+            owner = "repository base checks";
+            checks = contracts;
           }
-        ];
-        reservedCheckNames = externallyOwnedCheckNames ++ evaluationCompleteComposition.checkNames;
+          {
+            owner = "Module suites";
+            checks = moduleSuites.evaluationCompleteChecks;
+          }
+        ]
+        ++ tests.evaluationCompleteProducers
+      );
+      build = ciCheck.composeBuildProducers {
+        producers =
+          lib.optionals runContracts [
+            (ciCheck.mkBuildProducer {
+              owner = "repository base checks";
+              entries.windows-class-contract = ciCheck.buildEntry (ciCheck.targets.linux "configurations") (
+                import ../windows/_tests/class-contract.nix contractArgs
+              );
+            })
+            (ciCheck.mkBuildProducer {
+              owner = "Module suites";
+              entries = moduleSuites.buildEntries;
+            })
+          ]
+          ++ tests.buildProducers;
+        reservedCheckNames = externallyOwnedCheckNames ++ evaluation.checkNames;
       };
     in
     {
-      buildChecks = buildComposition.checks;
-      buildRoutes = buildComposition.routes;
-      evaluationCompleteChecks = evaluationCompleteComposition.values;
-    };
-in
-{
-  imports = [ ../ci/_interface/options.nix ];
-
-  perSystem =
-    { pkgs, system, ... }:
-    let
-      checks = repositoryChecks { inherit pkgs system; };
-    in
-    {
-      checks = checks.buildChecks;
+      inherit (build) checks;
       dotfiles.ci = {
         evaluationCompleteCheckProducers = [
           {
             owner = "repository checks";
-            checks = checks.evaluationCompleteChecks;
+            checks = evaluation.values;
           }
         ];
         buildRouteProducers = [
           {
             owner = "repository checks";
-            routes = checks.buildRoutes;
+            inherit (build) routes;
           }
         ];
       };

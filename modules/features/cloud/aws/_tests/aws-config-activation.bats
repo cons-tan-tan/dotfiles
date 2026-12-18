@@ -1,28 +1,15 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
   require_nix_fixture AWS_CONFIG_RECONCILE_TEST_PACKAGE "aws-config-reconcile package"
 
-  TEST_TMPDIR="$(mktemp -d)"
-  HOME="$TEST_TMPDIR/home"
+  HOME="$BATS_TEST_TMPDIR/home"
   export HOME
   mkdir -m 700 -p "$HOME/.aws"
   TARGET="$HOME/.aws/config"
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
-}
-
-file_mode() {
-  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"
-}
-
-file_inode() {
-  stat -c %i "$1" 2>/dev/null || stat -f %i "$1"
 }
 
 run_reconcile() {
@@ -44,7 +31,8 @@ run_reconcile() {
   grep -Fx 'region = baseline' "$TARGET"
   grep -Fx 'output = json' "$TARGET"
   grep -Fx 'login_session = fixture-session' "$TARGET"
-  ! grep -F 'unknown' "$TARGET"
+  run grep -F 'unknown' "$TARGET"
+  [ "$status" -eq 1 ]
   [ "$(file_mode "$TARGET")" = 600 ]
 }
 
@@ -63,8 +51,8 @@ run_reconcile() {
   [ "$(file_inode "$TARGET")" = "$inode" ]
 
   printf '%s\n' '[profile test]' 'malformed' >"$TARGET"
-  cp "$TARGET" "$TEST_TMPDIR/before"
+  cp "$TARGET" "$BATS_TEST_TMPDIR/before"
   run_reconcile
   [ "$status" -eq 1 ]
-  cmp "$TEST_TMPDIR/before" "$TARGET"
+  cmp "$BATS_TEST_TMPDIR/before" "$TARGET"
 }

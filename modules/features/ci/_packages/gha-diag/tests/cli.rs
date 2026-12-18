@@ -1,75 +1,66 @@
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
+use std::sync::LazyLock;
 
-fn node() -> String {
-    std::env::var("GHA_DIAG_TEST_NODE").unwrap_or_else(|_| "node".to_owned())
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerPin {
+    version: String,
+    experimental_features: Vec<String>,
 }
 
-fn language_server_version() -> String {
-    let metadata: Value = serde_json::from_str(include_str!("../language-server.json"))
-        .expect("language server metadata");
-    metadata["version"]
-        .as_str()
-        .expect("language server version")
-        .to_owned()
+const GHA_DIAG: &str = env!("CARGO_BIN_EXE_gha-diag");
+const VALID_WORKFLOW: &str = include_str!("fixtures/valid.yaml");
+
+static SERVER: LazyLock<ServerPin> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../language-server.json")).expect("language server metadata")
+});
+
+fn validation_command(repository: &tempfile::TempDir) -> Command {
+    let node = std::env::var("GHA_DIAG_TEST_NODE").unwrap_or_else(|_| "node".to_owned());
+    let mut command = Command::new(GHA_DIAG);
+    command
+        .current_dir(repository.path())
+        .args(["--node", &node]);
+    command
 }
 
-fn experimental_features() -> Vec<String> {
-    let metadata: Value = serde_json::from_str(include_str!("../language-server.json"))
-        .expect("language server metadata");
-    metadata["experimentalFeatures"]
-        .as_array()
-        .expect("experimental feature inventory")
-        .iter()
-        .map(|feature| {
-            feature
-                .as_str()
-                .expect("experimental feature name")
-                .to_owned()
-        })
-        .collect()
+fn repository_with_workflows() -> tempfile::TempDir {
+    let repository = tempfile::tempdir().expect("repository");
+    let workflows = repository.path().join(".github/workflows");
+    fs::create_dir_all(&workflows).expect("workflow directory");
+    fs::write(workflows.join("valid.yaml"), VALID_WORKFLOW).expect("valid workflow");
+    fs::write(
+        workflows.join("invalid.yaml"),
+        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
+    )
+    .expect("invalid workflow");
+    repository
 }
 
 #[test]
 fn reports_versions_without_starting_node() {
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let output = Command::new(GHA_DIAG)
         .arg("--version")
         .output()
         .expect("run gha-diag");
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8");
     assert!(stdout.contains(&format!("gha-diag {}", env!("CARGO_PKG_VERSION"))));
-    assert!(stdout.contains(&format!(
-        "@actions/languageserver {}",
-        language_server_version()
-    )));
+    assert!(stdout.contains(&format!("@actions/languageserver {}", SERVER.version)));
 }
 
 #[test]
 fn text_output_lists_checked_files_and_a_machine_readable_summary() {
-    let repository = tempfile::tempdir().expect("repository");
-    let workflows = repository.path().join(".github/workflows");
-    fs::create_dir_all(&workflows).expect("workflow directory");
-    fs::write(
-        workflows.join("valid.yaml"),
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("valid workflow");
-    fs::write(
-        workflows.join("invalid.yaml"),
-        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
-    )
-    .expect("invalid workflow");
+    let repository = repository_with_workflows();
     fs::write(
         repository.path().join("action.yml"),
         "name: Example action\ndescription: Test action discovery\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo ok\n",
     )
     .expect("valid action metadata");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node()])
+    let output = validation_command(&repository)
         .output()
         .expect("run gha-diag");
     assert_eq!(
@@ -87,7 +78,7 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     assert!(!stdout.contains("[enabled ]"));
     assert!(stdout.contains(&format!(
         "Validator: @actions/languageserver {} (experimental=all; fail-on=error)",
-        language_server_version()
+        SERVER.version
     )));
     assert!(stdout.contains("Result: FAIL (exit_code=1, blocking_diagnostics="));
     assert!(stdout.contains("Summary: files=3 workflows=2 actions=1 diagnostics="));
@@ -101,9 +92,8 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     assert!(validator < result);
     assert!(result < summary);
 
-    let verbose = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node(), "--verbose"])
+    let verbose = validation_command(&repository)
+        .arg("--verbose")
         .output()
         .expect("run verbose gha-diag");
     assert_eq!(verbose.status.code(), Some(1));
@@ -113,7 +103,7 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     assert!(verbose_stdout.contains(&format!("Tool: gha-diag {}", env!("CARGO_PKG_VERSION"))));
     assert!(verbose_stdout.contains("Language server: @actions/languageserver"));
     assert!(verbose_stdout.contains("Experimental features: all"));
-    for feature in experimental_features() {
+    for feature in &SERVER.experimental_features {
         assert!(verbose_stdout.contains(&format!("[enabled ] {feature}")));
     }
     assert!(verbose_stdout.contains("Failure threshold: error"));
@@ -128,20 +118,30 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
 }
 
 #[test]
-fn validates_with_the_bundled_language_server() {
+#[cfg(unix)]
+fn starts_the_language_server_with_a_symlinked_tmpdir() {
     let repository = tempfile::tempdir().expect("repository");
+    let link = repository.path().join("tmp");
+    fs::create_dir(repository.path().join("real")).expect("temporary directory");
+    std::os::unix::fs::symlink("real", &link).expect("TMPDIR symlink");
+    fs::write(repository.path().join("workflow.yaml"), VALID_WORKFLOW).expect("workflow");
+
+    let output = validation_command(&repository)
+        .env("TMPDIR", &link)
+        .arg("workflow.yaml")
+        .output()
+        .expect("run gha-diag");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn validates_with_the_bundled_language_server() {
+    let repository = repository_with_workflows();
     let workflows = repository.path().join(".github/workflows");
-    fs::create_dir_all(&workflows).expect("workflow directory");
-    fs::write(
-        workflows.join("valid.yaml"),
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("valid workflow");
-    fs::write(
-        workflows.join("invalid.yaml"),
-        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
-    )
-    .expect("invalid workflow");
     fs::write(
         workflows.join("caller.yaml"),
         "on: push\njobs:\n  reusable:\n    uses: ./.github/workflows/reusable.yaml\n",
@@ -153,11 +153,8 @@ fn validates_with_the_bundled_language_server() {
     )
     .expect("reusable workflow");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
+    let output = validation_command(&repository)
         .args([
-            "--node",
-            &node(),
             "--format",
             "json",
             ".github/workflows/caller.yaml",
@@ -175,7 +172,7 @@ fn validates_with_the_bundled_language_server() {
     assert_eq!(report["schemaVersion"], "gha-diag-report-v1");
     assert_eq!(
         report["languageServer"]["experimentalFeatures"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
     assert_eq!(
         report["languageServer"]["experimentalFeaturePolicy"]["mode"],
@@ -190,10 +187,7 @@ fn validates_with_the_bundled_language_server() {
             .as_u64()
             .is_some_and(|count| count > 0)
     );
-    assert_eq!(
-        report["languageServer"]["version"],
-        language_server_version()
-    );
+    assert_eq!(report["languageServer"]["version"], SERVER.version);
     assert_eq!(
         report["languageServer"]["bundleReproduction"]["byteForByte"],
         true
@@ -242,12 +236,21 @@ fn validates_with_the_bundled_language_server() {
         dependency["path"] == ".github/workflows/reusable.yaml"
             && dependency["sha256"].as_str().map(str::len) == Some(64)
     }));
+
+    let discovered = validation_command(&repository)
+        .args(["--format", "json"])
+        .output()
+        .expect("check all workflows including the reusable workflow");
+    assert_eq!(discovered.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&discovered.stdout).expect("JSON report");
+    assert_eq!(report["files"].as_array().map(Vec::len), Some(4));
+    assert_eq!(report["readDependencies"], serde_json::json!([]));
 }
 
 #[test]
 fn lists_effective_experimental_features_without_starting_node() {
-    let inventory = experimental_features();
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let inventory = &SERVER.experimental_features;
+    let output = Command::new(GHA_DIAG)
         .env("GHA_DIAG_NODE", "/definitely/not/a/node")
         .args(["features", "--format", "json"])
         .output()
@@ -262,21 +265,14 @@ fn lists_effective_experimental_features_without_starting_node() {
     assert_eq!(report["policy"], "all");
     let features = report["features"].as_array().expect("features");
     assert_eq!(features.len(), inventory.len());
-    assert_eq!(
-        features
-            .iter()
-            .map(|feature| feature["name"].as_str().expect("feature name"))
-            .collect::<Vec<_>>(),
-        inventory.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    assert!(
-        features
-            .iter()
-            .all(|feature| { feature["enabled"] == true && feature["overridden"] == false })
-    );
+    for (feature, name) in features.iter().zip(inventory) {
+        assert_eq!(feature["name"], name.as_str());
+        assert_eq!(feature["enabled"], true);
+        assert_eq!(feature["overridden"], false);
+    }
 
     if let Some(feature) = inventory.first() {
-        let overridden = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        let overridden = Command::new(GHA_DIAG)
             .args([
                 "features",
                 "--format",
@@ -298,7 +294,7 @@ fn lists_effective_experimental_features_without_starting_node() {
         }));
     }
 
-    let text = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let text = Command::new(GHA_DIAG)
         .args(["features", "--no-experimental-features"])
         .output()
         .expect("list disabled features");
@@ -311,8 +307,36 @@ fn lists_effective_experimental_features_without_starting_node() {
 }
 
 #[test]
+fn reports_partial_feature_overrides_without_starting_node() {
+    let inventory = &SERVER.experimental_features;
+    let Some((disabled, enabled)) = inventory.split_first() else {
+        return;
+    };
+    let repository = tempfile::tempdir().expect("repository");
+    let output = Command::new(GHA_DIAG)
+        .current_dir(repository.path())
+        .args([
+            "--allow-empty",
+            "--format",
+            "json",
+            "--disable-experimental-feature",
+            disabled,
+        ])
+        .output()
+        .expect("report partial feature override");
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let server = &report["languageServer"];
+    assert_eq!(server["experimentalFeatures"], serde_json::json!(enabled));
+    assert_eq!(
+        server["experimentalFeaturePolicy"]["disabled"],
+        serde_json::json!([disabled])
+    );
+}
+
+#[test]
 fn rejects_unknown_experimental_feature_names() {
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let output = Command::new(GHA_DIAG)
         .args([
             "features",
             "--disable-experimental-feature",
@@ -328,16 +352,10 @@ fn rejects_unknown_experimental_feature_names() {
 #[test]
 fn records_default_and_opt_out_feature_policies() {
     let repository = tempfile::tempdir().expect("repository");
-    let workflow = repository.path().join("workflow.yaml");
-    fs::write(
-        &workflow,
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("workflow");
+    fs::write(repository.path().join("workflow.yaml"), VALID_WORKFLOW).expect("workflow");
 
-    let enabled = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node(), "--format", "json", "workflow.yaml"])
+    let enabled = validation_command(&repository)
+        .args(["--format", "json", "workflow.yaml"])
         .output()
         .expect("validate with all features");
     assert!(
@@ -354,14 +372,11 @@ fn records_default_and_opt_out_feature_policies() {
     );
     assert_eq!(
         enabled_report["languageServer"]["experimentalFeatures"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
 
-    let disabled = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
+    let disabled = validation_command(&repository)
         .args([
-            "--node",
-            &node(),
             "--format",
             "json",
             "--no-experimental-features",
@@ -377,17 +392,42 @@ fn records_default_and_opt_out_feature_policies() {
     );
     assert_eq!(
         disabled_report["languageServer"]["experimentalFeaturePolicy"]["disabled"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
     assert_eq!(
         disabled_report["languageServer"]["experimentalFeatures"],
         serde_json::json!([])
     );
+
+    // workflow.yaml is outside .github/workflows, so discovery has no inputs.
+    let empty = Command::new(GHA_DIAG)
+        .current_dir(repository.path())
+        .args([
+            "--node",
+            "./missing-node",
+            "--format",
+            "json",
+            "--no-experimental-features",
+            "--allow-empty",
+        ])
+        .output()
+        .expect("report an empty repository without Node.js");
+    assert!(empty.status.success());
+    assert!(empty.stderr.is_empty());
+    let empty_report: Value = serde_json::from_slice(&empty.stdout).expect("empty report");
+    assert_eq!(
+        empty_report["languageServer"],
+        disabled_report["languageServer"]
+    );
+    assert_eq!(empty_report["emptyInputAllowed"], true);
+    assert_eq!(empty_report["conclusion"], "success");
+    assert_eq!(empty_report["exitCode"], 0);
 }
 
 #[test]
 fn warnings_are_reported_but_only_fail_at_the_requested_threshold() {
-    if !experimental_features()
+    if !SERVER
+        .experimental_features
         .iter()
         .any(|feature| feature == "blockScalarChompingWarning")
     {
@@ -400,9 +440,8 @@ fn warnings_are_reported_but_only_fail_at_the_requested_threshold() {
     )
     .expect("workflow with block scalar warning");
 
-    let default = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node(), "--format", "json", "workflow.yaml"])
+    let default = validation_command(&repository)
+        .args(["--format", "json", "workflow.yaml"])
         .output()
         .expect("default threshold");
     assert!(default.status.success());
@@ -416,9 +455,8 @@ fn warnings_are_reported_but_only_fail_at_the_requested_threshold() {
             .any(|diagnostic| diagnostic["severity"] == "warning")
     }));
 
-    let strict = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node(), "--fail-on", "warning", "workflow.yaml"])
+    let strict = validation_command(&repository)
+        .args(["--fail-on", "warning", "workflow.yaml"])
         .output()
         .expect("warning threshold");
     assert_eq!(strict.status.code(), Some(1));
@@ -447,9 +485,8 @@ fn discovers_action_metadata_and_uses_the_action_validator() {
     )
     .expect("workflow named action.yml");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
-        .current_dir(repository.path())
-        .args(["--node", &node(), "--format", "json"])
+    let output = validation_command(&repository)
+        .args(["--format", "json"])
         .output()
         .expect("run gha-diag");
     assert_eq!(
@@ -489,19 +526,29 @@ fn discovers_action_metadata_and_uses_the_action_validator() {
 #[test]
 fn rejects_an_empty_repository_unless_explicitly_allowed() {
     let repository = tempfile::tempdir().expect("repository");
-    let rejected = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let rejected = Command::new(GHA_DIAG)
         .current_dir(repository.path())
         .arg("--format")
         .arg("json")
         .output()
         .expect("run gha-diag");
     assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stderr.is_empty());
     let report: Value = serde_json::from_slice(&rejected.stdout).expect("JSON report");
     assert_eq!(report["emptyInputAllowed"], false);
     assert_eq!(report["conclusion"], "failure");
     assert_eq!(report["exitCode"], 2);
     assert_eq!(report["blockingDiagnostics"], 0);
-    assert_eq!(report["runtime"], Value::Null);
+    assert_eq!(report.get("runtime"), Some(&Value::Null));
+    assert_eq!(report.get("hardening"), Some(&Value::Null));
+    assert_eq!(report["files"], serde_json::json!([]));
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+    assert_eq!(
+        report["limitations"],
+        serde_json::json!([
+            "No GitHub Actions files were discovered, so the language server was not executed."
+        ])
+    );
     assert_eq!(
         report["languageServer"]["bundleReproduction"]["byteForByte"],
         true
@@ -512,7 +559,19 @@ fn rejects_an_empty_repository_unless_explicitly_allowed() {
     );
     assert_eq!(report["readDependencies"].as_array().map(Vec::len), Some(0));
 
-    let allowed = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let quiet = Command::new(GHA_DIAG)
+        .current_dir(repository.path())
+        .arg("--quiet")
+        .output()
+        .expect("run quiet gha-diag");
+    assert_eq!(quiet.status.code(), Some(2));
+    assert!(quiet.stdout.is_empty());
+    assert_eq!(
+        quiet.stderr,
+        b"gha-diag: no GitHub Actions files were discovered\n"
+    );
+
+    let allowed = Command::new(GHA_DIAG)
         .current_dir(repository.path())
         .arg("--allow-empty")
         .output()
@@ -529,7 +588,7 @@ fn rejects_an_empty_repository_unless_explicitly_allowed() {
             .ends_with("Summary: files=0 workflows=0 actions=0 diagnostics=0")
     );
 
-    let verbose = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+    let verbose = Command::new(GHA_DIAG)
         .current_dir(repository.path())
         .args(["--allow-empty", "--verbose"])
         .output()

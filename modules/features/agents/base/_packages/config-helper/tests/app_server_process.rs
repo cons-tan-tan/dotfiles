@@ -10,8 +10,7 @@ use agent_config_helper::app_server::fetch_hooks_list_with_timeout;
 use agent_config_helper::hook_state::{HookSpec, build_payload_for_specs};
 use tempfile::TempDir;
 
-const NORMAL_TEST_TIMEOUT: Duration = Duration::from_secs(5);
-const STALL_TEST_TIMEOUT: Duration = Duration::from_millis(300);
+const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Fixture {
     directory: TempDir,
@@ -58,19 +57,9 @@ fn fetch(
     Fixture,
     agent_config_helper::error::Result<agent_config_helper::hook_state::HooksListResponse>,
 ) {
-    fetch_with_timeout(mode, NORMAL_TEST_TIMEOUT)
-}
-
-fn fetch_with_timeout(
-    mode: &str,
-    timeout: Duration,
-) -> (
-    Fixture,
-    agent_config_helper::error::Result<agent_config_helper::hook_state::HooksListResponse>,
-) {
     let fixture = Fixture::new(mode);
-    let cwd = fixture.directory.path().to_path_buf();
-    let result = fetch_hooks_list_with_timeout(&fixture.executable, &cwd, timeout);
+    let result =
+        fetch_hooks_list_with_timeout(&fixture.executable, fixture.directory.path(), TEST_TIMEOUT);
     (fixture, result)
 }
 
@@ -129,25 +118,42 @@ fn pipe_holding_grandchild_is_terminated_with_the_app_server_group() {
     assert_reaped(fixture.grandchild_pid());
 }
 
+fn assert_returns_hooks(mode: &str) {
+    let (fixture, result) = fetch(mode);
+    assert_eq!(result.unwrap().data.len(), 1, "{mode}");
+    assert_reaped(fixture.pid());
+}
+
 #[test]
 fn coalesced_noise_notifications_and_other_ids_are_skipped() {
-    let (fixture, result) = fetch("noisy-single-write");
-    assert_eq!(result.unwrap().data.len(), 1);
-    assert_reaped(fixture.pid());
+    assert_returns_hooks("noisy-single-write");
 }
 
 #[test]
 fn a_same_id_server_request_is_not_mistaken_for_a_response() {
-    let (fixture, result) = fetch("same-id-server-request");
-    assert_eq!(result.unwrap().data.len(), 1);
-    assert_reaped(fixture.pid());
+    assert_returns_hooks("same-id-server-request");
+}
+
+#[test]
+fn a_null_initialize_result_is_a_present_response() {
+    assert_returns_hooks("null-result");
 }
 
 #[test]
 fn malformed_matching_envelopes_and_non_object_json_are_rejected() {
-    for mode in ["malformed-envelope", "non-object-json"] {
+    let invalid_envelope = "expected exactly one of result or error";
+    for (mode, expected) in [
+        ("malformed-envelope", invalid_envelope),
+        ("missing-response-fields", invalid_envelope),
+        (
+            "null-error",
+            "malformed error in codex app-server response 1",
+        ),
+        ("non-object-json", "non-object JSON frame"),
+    ] {
         let (fixture, result) = fetch(mode);
-        assert!(result.is_err(), "{mode}");
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(expected), "{mode}: {message}");
         assert_reaped(fixture.pid());
     }
 }
@@ -179,7 +185,8 @@ fn eof_and_nonzero_exit_are_reported_and_reaped() {
 
 #[test]
 fn partial_frames_time_out_and_oversized_frames_fail_without_hanging() {
-    let (partial_fixture, partial) = fetch_with_timeout("partial-stall", STALL_TEST_TIMEOUT);
+    // The response deadline includes process startup, which can be slow on a cold build.
+    let (partial_fixture, partial) = fetch("partial-stall");
     assert!(partial.unwrap_err().to_string().contains("timed out"));
     assert_reaped(partial_fixture.pid());
 
@@ -219,8 +226,7 @@ fn child_closing_stdin_during_the_handshake_is_an_error_not_a_panic() {
 
 #[test]
 fn relative_codex_binary_paths_are_rejected_before_spawn() {
-    let error =
-        fetch_hooks_list_with_timeout(Path::new("codex"), Path::new("/tmp"), NORMAL_TEST_TIMEOUT)
-            .unwrap_err();
+    let error = fetch_hooks_list_with_timeout(Path::new("codex"), Path::new("/tmp"), TEST_TIMEOUT)
+        .unwrap_err();
     assert!(error.to_string().contains("absolute path"));
 }

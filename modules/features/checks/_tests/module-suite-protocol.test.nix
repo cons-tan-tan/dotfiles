@@ -1,42 +1,22 @@
-{ lib, repoRoot }:
+{ lib }:
 let
-  harness = import ../_lib/eval/module-suite-harness.nix {
-    ciCheck = { };
-    inputs = { };
-    inherit lib repoRoot;
-    pkgs = { };
-  };
-  fixture = {
-    meta = {
-      checkName = "fixture-module-suite-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
-    };
-    tests.testExample = {
-      expr = 1;
-      expected = 1;
-    };
-    failureCases.exampleFailure = {
-      expression = throw "fixture failure";
-      expectedFragments = [ "fixture failure" ];
-    };
-  };
+  protocol = import ../_lib/eval/module-suite-protocol.nix { inherit lib; };
+  fixture = import ./fixtures/module-suite-protocol.nix;
+  validate = protocol.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix";
 in
 {
   testAcceptsSelfDescribingSuite = {
-    expr = harness.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix" fixture;
+    expr = validate fixture;
     expected = null;
   };
 
   testAcceptsSuiteWithoutFailureCases = {
-    expr = harness.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix" (
-      fixture // { failureCases = { }; }
-    );
+    expr = validate (fixture // { failureCases = { }; });
     expected = null;
   };
 
   testAcceptsEvaluationCompleteSuiteWithoutFailureCases = {
-    expr = harness.validateFixture "/repo/modules/feature/_tests/fixture.suite.nix" (
+    expr = validate (
       fixture
       // {
         meta = fixture.meta // {
@@ -50,7 +30,7 @@ in
   };
 
   testAcceptsUniqueSuiteIdentities = {
-    expr = harness.validateSuiteIdentities [
+    expr = protocol.validateSuiteIdentities [
       {
         path = "/repo/modules/feature-a/_tests/dataflow.suite.nix";
         inherit fixture;

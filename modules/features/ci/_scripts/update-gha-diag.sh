@@ -122,24 +122,17 @@ GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
 test "$(git -C "$source_checkout" rev-parse HEAD)" = "$git_head"
 test "$(jq -er .version "$source_checkout/languageserver/package.json")" = "$version"
 
+isolated_npm() {
+  HOME="$temporary/home" \
+    npm_config_cache="$temporary/npm-cache" \
+    npm_config_userconfig=/dev/null \
+    npm "$@" --registry="$registry"
+}
+
 package_lock_sha256=$(sha256sum "$source_checkout/package-lock.json" | cut -d ' ' -f 1)
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm ci \
-  --prefix "$source_checkout" \
-  --ignore-scripts \
-  --omit=dev \
-  --no-audit \
-  --no-fund \
-  --registry="$registry"
+isolated_npm ci --prefix "$source_checkout" --ignore-scripts --omit=dev --no-audit --no-fund
 test "$(sha256sum "$source_checkout/package-lock.json" | cut -d ' ' -f 1)" = "$package_lock_sha256"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm audit signatures \
-  --prefix "$source_checkout" \
-  --registry="$registry"
+isolated_npm audit signatures --prefix "$source_checkout"
 
 prefetched=$(nix store prefetch-file --json "$tarball")
 archive=$(jq -er .storePath <<<"$prefetched")
@@ -240,54 +233,46 @@ jq -n \
       esbuild: $esbuild_version
     }
   }' >"$reproduction_tool/package.json"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm install \
-  --prefix "$reproduction_tool" \
-  --ignore-scripts \
-  --no-audit \
-  --no-fund \
-  --registry="$registry"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm audit signatures \
-  --prefix "$reproduction_tool" \
-  --registry="$registry"
+isolated_npm install --prefix "$reproduction_tool" --ignore-scripts --no-audit --no-fund
+isolated_npm audit signatures --prefix "$reproduction_tool"
 
-if ! jq -e \
-  --arg version "$version" \
-  --arg integrity "$integrity" \
-  --arg tarball "$tarball" \
-  '.packages["node_modules/@actions/languageserver"] | .version == $version and .integrity == $integrity and .resolved == $tarball' \
-  "$reproduction_tool/package-lock.json" >/dev/null; then
+matches_lock_entry() {
+  jq -e \
+    --arg path "node_modules/$1" \
+    --arg version "$2" \
+    --arg integrity "$3" \
+    --arg resolved "$4" \
+    '.packages[$path] | .version == $version and .integrity == $integrity and .resolved == $resolved' \
+    "$reproduction_tool/package-lock.json" >/dev/null
+}
+
+matches_actions_manifest() {
+  jq -e \
+    --arg name "$1" \
+    --arg version "$version" \
+    '
+      .name == $name and
+      .version == $version and
+      .license == "MIT" and
+      .engines.node == ">= 20" and
+      ((if (.repository | type) == "object" then .repository.url else .repository end) |
+        sub("^git\\+"; "") | sub("\\.git$"; "")) ==
+        "https://github.com/actions/languageservices"
+    ' "$reproduction_tool/node_modules/$1/package.json" >/dev/null
+}
+
+if ! matches_lock_entry "$package" "$version" "$integrity" "$tarball"; then
   fail "installed language server does not match registry metadata"
 fi
-if ! jq -e \
-  --arg version "$version" \
-  '
-    .name == "@actions/languageserver" and
-    .version == $version and
-    .license == "MIT" and
-    .engines.node == ">= 20" and
-    ((if (.repository | type) == "object" then .repository.url else .repository end) |
-      sub("^git\\+"; "") | sub("\\.git$"; "")) ==
-      "https://github.com/actions/languageservices"
-  ' "$reproduction_tool/node_modules/@actions/languageserver/package.json" >/dev/null; then
+if ! matches_actions_manifest "$package"; then
   fail "installed language server manifest mismatch"
 fi
 cmp "$temporary/published-cli.bundle.cjs" \
-  "$reproduction_tool/node_modules/@actions/languageserver/dist/cli.bundle.cjs"
+  "$reproduction_tool/node_modules/$package/dist/cli.bundle.cjs"
 cmp "$temporary/LICENSE" \
-  "$reproduction_tool/node_modules/@actions/languageserver/LICENSE"
+  "$reproduction_tool/node_modules/$package/LICENSE"
 
-if ! jq -e \
-  --arg version "$esbuild_version" \
-  --arg integrity "$esbuild_integrity" \
-  --arg resolved "$esbuild_resolved" \
-  '.packages["node_modules/esbuild"] | .version == $version and .integrity == $integrity and .resolved == $resolved' \
-  "$reproduction_tool/package-lock.json" >/dev/null; then
+if ! matches_lock_entry esbuild "$esbuild_version" "$esbuild_integrity" "$esbuild_resolved"; then
   fail "installed esbuild does not match the upstream lock"
 fi
 if ! jq -e \
@@ -304,29 +289,11 @@ for unscoped in "${internal_packages[@]}"; do
   internal_metadata="$temporary/$unscoped-metadata.json"
   internal_integrity=$(jq -er .dist.integrity "$internal_metadata")
   internal_tarball=$(jq -er .dist.tarball "$internal_metadata")
-  internal_lock_path="node_modules/$internal_name"
-  if ! jq -e \
-    --arg path "$internal_lock_path" \
-    --arg version "$version" \
-    --arg integrity "$internal_integrity" \
-    --arg tarball "$internal_tarball" \
-    '.packages[$path] | .version == $version and .integrity == $integrity and .resolved == $tarball' \
-    "$reproduction_tool/package-lock.json" >/dev/null; then
+  if ! matches_lock_entry "$internal_name" "$version" "$internal_integrity" "$internal_tarball"; then
     fail "installed package does not match registry metadata: $internal_name"
   fi
   installed_package="$reproduction_tool/node_modules/$internal_name"
-  if ! jq -e \
-    --arg name "$internal_name" \
-    --arg version "$version" \
-    '
-      .name == $name and
-      .version == $version and
-      .license == "MIT" and
-      .engines.node == ">= 20" and
-      ((if (.repository | type) == "object" then .repository.url else .repository end) |
-        sub("^git\\+"; "") | sub("\\.git$"; "")) ==
-        "https://github.com/actions/languageservices"
-    ' "$installed_package/package.json" >/dev/null; then
+  if ! matches_actions_manifest "$internal_name"; then
     fail "installed package manifest mismatch: $internal_name"
   fi
   test -s "$installed_package/LICENSE"

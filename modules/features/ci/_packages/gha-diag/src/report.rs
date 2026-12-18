@@ -1,6 +1,7 @@
 use crate::discovery::DocumentKind;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::sync::OnceLock;
 
 pub const LANGUAGE_SERVER_BUNDLE: &[u8] = include_bytes!("../vendor/cli.bundle.cjs");
@@ -18,24 +19,24 @@ pub struct LanguageServerMetadata {
     pub provenance_predicate_type: String,
     pub registry_signature_key_id: String,
     pub upstream_package_lock_sha256: String,
-    pub registry_verification: RegistryVerificationMetadata,
-    pub bundle_reproduction: BundleReproductionMetadata,
+    pub registry_verification: RegistryVerification,
+    pub bundle_reproduction: BundleReproduction,
     pub experimental_features: Vec<String>,
     pub bundle_sha256: String,
     pub node_licenses_sha256: String,
     pub node_licenses_inventory_sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RegistryVerificationMetadata {
+pub struct RegistryVerification {
     pub source_dependencies: bool,
     pub reproduction_dependencies: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BundleReproductionMetadata {
+pub struct BundleReproduction {
     pub byte_for_byte: bool,
     pub esbuild_version: String,
 }
@@ -90,8 +91,8 @@ pub struct Report {
     pub schema_version: &'static str,
     pub tool: Tool,
     pub language_server: LanguageServer,
-    pub runtime: Runtime,
-    pub hardening: Hardening,
+    pub runtime: Option<Runtime>,
+    pub hardening: Option<Hardening>,
     pub failure_threshold: Severity,
     pub empty_input_allowed: bool,
     pub conclusion: &'static str,
@@ -122,12 +123,12 @@ pub struct LanguageServer {
     pub provenance_predicate_type: &'static str,
     pub registry_signature_key_id: &'static str,
     pub upstream_package_lock_sha256: &'static str,
-    pub registry_verification: RegistryVerification,
-    pub bundle_reproduction: BundleReproduction,
-    pub bundle_sha256: String,
+    pub registry_verification: &'static RegistryVerification,
+    pub bundle_reproduction: &'static BundleReproduction,
+    pub bundle_sha256: &'static str,
     pub license_evidence: LicenseEvidence,
     pub position_encoding: &'static str,
-    pub experimental_features: Vec<String>,
+    pub experimental_features: Vec<&'static str>,
     pub experimental_feature_policy: ExperimentalFeaturePolicy,
 }
 
@@ -135,22 +136,8 @@ pub struct LanguageServer {
 #[serde(rename_all = "camelCase")]
 pub struct ExperimentalFeaturePolicy {
     pub mode: &'static str,
-    pub available: Vec<String>,
-    pub disabled: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RegistryVerification {
-    pub source_dependencies: bool,
-    pub reproduction_dependencies: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BundleReproduction {
-    pub byte_for_byte: bool,
-    pub esbuild_version: &'static str,
+    pub available: &'static [String],
+    pub disabled: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,9 +180,15 @@ pub struct CheckedFileEvidence {
     pub kind: DocumentKind,
 }
 
+pub fn report_path(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 pub fn format_text(diagnostic: &Diagnostic) -> String {

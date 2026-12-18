@@ -18,30 +18,20 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [
-      pkgs.coreutils
-      pkgs.yq-go
-      testPackage
-    ];
-    environment = {
-      HERDR_WRAPPER_TEST_PACKAGE = testPackage;
-      HERDR_SKILL_TEST_PACKAGE = pkgs.dotfilesPackages.herdr.agent.skill;
-      HERDR_SKILL_TEST_SOURCE = pkgs.dotfilesPackages.herdr.agent.skill.src;
-    };
-    requiredEnvironment = [
-      "HERDR_WRAPPER_TEST_PACKAGE"
-      "HERDR_SKILL_TEST_PACKAGE"
-      "HERDR_SKILL_TEST_SOURCE"
-    ];
+  nativeBuildInputs = [
+    pkgs.coreutils
+    pkgs.yq-go
+  ];
+  environment = {
+    HERDR_WRAPPER_TEST_PACKAGE = testPackage;
+    HERDR_SKILL_TEST_PACKAGE = pkgs.dotfilesPackages.herdr.agent.skill;
+    HERDR_SKILL_TEST_SOURCE = pkgs.dotfilesPackages.herdr.agent.skill.src;
   };
-  shard = {
-    testFiles = [
-      "modules/features/agents/herdr/_tests/herdr-wrapper.bats"
-      "modules/features/agents/herdr/_tests/herdr-skill.bats"
-    ];
-    sourceFiles = [
-      "modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
-    ];
-  };
+  testFiles = [
+    "modules/features/agents/herdr/_tests/herdr-wrapper.bats"
+    "modules/features/agents/herdr/_tests/herdr-skill.bats"
+  ];
+  sourceFiles = [
+    "modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
+  ];
 }

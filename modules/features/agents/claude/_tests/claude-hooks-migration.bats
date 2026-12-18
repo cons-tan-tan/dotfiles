@@ -1,17 +1,12 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
 
 setup() {
-  TEST_ROOT="$(mktemp -d)"
-  CLAUDE_HOME="$TEST_ROOT/home/.claude"
-  DOTFILES_DIR="$TEST_ROOT/dotfiles"
+  CLAUDE_HOME="$BATS_TEST_TMPDIR/home/.claude"
+  DOTFILES_DIR="$BATS_TEST_TMPDIR/dotfiles"
   mkdir -p "$CLAUDE_HOME" "$DOTFILES_DIR/claude/hooks"
-}
-
-teardown() {
-  rm -rf "$TEST_ROOT"
 }
 
 run_migration() {
@@ -43,9 +38,9 @@ run_migration() {
 }
 
 @test "removes a dangling link inherited from the old Home Manager generation" {
-  OLD_GEN_PATH="$TEST_ROOT/old-generation"
+  OLD_GEN_PATH="$BATS_TEST_TMPDIR/old-generation"
   mkdir -p "$OLD_GEN_PATH/home-files/.claude"
-  ln -s "$TEST_ROOT/removed-store-hooks" "$OLD_GEN_PATH/home-files/.claude/hooks"
+  ln -s "$BATS_TEST_TMPDIR/removed-store-hooks" "$OLD_GEN_PATH/home-files/.claude/hooks"
   ln -s "$OLD_GEN_PATH/home-files/.claude/hooks" "$CLAUDE_HOME/hooks"
 
   run_migration
@@ -54,9 +49,19 @@ run_migration() {
   [ ! -L "$CLAUDE_HOME/hooks" ]
 }
 
+@test "preserves a dangling link when the old generation has no hooks entry" {
+  OLD_GEN_PATH="$BATS_TEST_TMPDIR/old-generation"
+  ln -s "$OLD_GEN_PATH/home-files/.claude/hooks" "$CLAUDE_HOME/hooks"
+
+  run_migration
+
+  [ "$status" -eq 0 ]
+  [ -L "$CLAUDE_HOME/hooks" ]
+}
+
 @test "preserves an unrelated hooks link" {
-  mkdir -p "$TEST_ROOT/custom-hooks"
-  ln -s "$TEST_ROOT/custom-hooks" "$CLAUDE_HOME/hooks"
+  mkdir -p "$BATS_TEST_TMPDIR/custom-hooks"
+  ln -s "$BATS_TEST_TMPDIR/custom-hooks" "$CLAUDE_HOME/hooks"
 
   run_migration
 

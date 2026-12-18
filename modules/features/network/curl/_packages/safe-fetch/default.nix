@@ -6,21 +6,13 @@
   rustPlatform,
 }:
 let
-  core = rustPlatform.buildRustPackage {
-    pname = "safe-fetch-core";
-    version = "0.1.0";
-
-    src = lib.fileset.toSource {
-      root = ./.;
-      fileset = lib.fileset.unions [
-        ./Cargo.toml
-        ./Cargo.lock
-        ./src
-        ./tests
-      ];
-    };
-
-    cargoLock.lockFile = ./Cargo.lock;
+  crate = import ../../../../../_lib/rust-crate.nix {
+    inherit lib;
+    root = ./.;
+    extraFiles = [ ./tests ];
+  };
+  core = crate.build rustPlatform {
+    pname = "${crate.package.name}-core";
     cargoTestFlags = [
       "--all-targets"
       "--all-features"

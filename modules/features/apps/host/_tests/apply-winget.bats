@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
@@ -96,6 +96,7 @@ run_apply_winget() {
 }
 
 @test "Nix public app pins the Windows home and owner script" {
+  [[ ${HOST_APP_KIND:-} != darwin ]] || skip "Linux only"
   require_nix_fixture APPLY_WINGET_PUBLIC_BIN "Linux apply-winget app"
 
   local public_script

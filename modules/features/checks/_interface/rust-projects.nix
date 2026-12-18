@@ -1,63 +1,87 @@
 {
   ciCheck,
+  files,
   lib,
   pkgs,
+  repoRoot,
 }:
 let
-  featuresRoot = ../..;
-  difference = left: right: builtins.filter (value: !(builtins.elem value right)) left;
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
   inventoryDiff = discovered: declared: {
-    missing = difference discovered declared;
-    stale = difference declared discovered;
+    missing = lib.subtractLists declared discovered;
+    stale = lib.subtractLists discovered declared;
     duplicate = duplicates declared;
   };
-  inventory =
+  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
+  cargoFiles =
+    name: map relativePath (builtins.filter (path: baseNameOf path == name) files.moduleFiles);
+  inventory = {
+    manifests = inventoryDiff (cargoFiles "Cargo.toml") (
+      builtins.filter (path: path != null) (map (project: project.manifest) projects)
+    );
+    lockfiles = inventoryDiff (cargoFiles "Cargo.lock") (map (project: project.lock.path) projects);
+  };
+
+  mkProject =
     {
-      discoveredManifests,
-      discoveredLockfiles,
-      projectList ? projects,
+      name,
+      root,
+      package ? pkgs.callPackage root { },
+      checkPrefix ? name,
+      extraBuilds ? [ ],
+      clippyPackage ? package,
+      ciTargets ? ciCheck.targets.both "rust-and-bats",
+      enabled ? true,
+      clippyFlags ? [
+        "--all-targets"
+        "--all-features"
+      ],
     }:
     let
-      declaredManifests = builtins.filter (path: path != null) (
-        map (project: project.manifest) projectList
-      );
-      declaredLockfiles = map (project: project.lock.path) projectList;
+      directory = relativePath root;
     in
     {
-      manifests = inventoryDiff discoveredManifests declaredManifests;
-      lockfiles = inventoryDiff discoveredLockfiles declaredLockfiles;
+      inherit name ciTargets enabled;
+      manifest = "${directory}/Cargo.toml";
+      advisoryOnly = false;
+      lock = {
+        owner = name;
+        path = "${directory}/Cargo.lock";
+        ignoredAdvisories = [ ];
+      };
+      buildVariants = extraBuilds ++ [
+        {
+          checkName = "${checkPrefix}-rust";
+          inherit package;
+        }
+      ];
+      clippyVariants = [
+        {
+          checkName = checkPrefix;
+          package = clippyPackage;
+          inherit clippyFlags;
+        }
+      ];
     };
 
-  projectFiles = lib.sort builtins.lessThan (
-    builtins.filter (
-      path:
-      lib.hasInfix "/_tests/" (toString path)
-      && builtins.elem (baseNameOf path) [
-        "rust-project.nix"
-        "rust-projects.nix"
-      ]
-    ) (lib.filesystem.listFilesRecursive featuresRoot)
-  );
+  projectFiles = files.descriptors [
+    "rust-project.nix"
+    "rust-projects.nix"
+  ];
   loadProjects =
     path:
     let
-      declaration = import path { inherit ciCheck pkgs; };
-      projectsForOwner = if builtins.isList declaration then declaration else [ declaration ];
+      declaration = import ../_lib/call-descriptor.nix {
+        source = path;
+        kind = "Rust project";
+        context = { inherit ciCheck mkProject pkgs; };
+      };
+      projectsForOwner = lib.toList declaration;
     in
-    if
-      projectsForOwner != [ ]
-      && builtins.all (
-        project: builtins.isAttrs project && builtins.isAttrs (project.subjects or { })
-      ) projectsForOwner
-    then
+    if projectsForOwner != [ ] && builtins.all builtins.isAttrs projectsForOwner then
       projectsForOwner
     else
-      throw "${toString path} must declare a Rust project, or a non-empty list of Rust projects, with an optional subjects attrset";
+      throw "${toString path} must declare a Rust project or a non-empty list of Rust projects";
   projects = lib.concatMap loadProjects projectFiles;
 in
 {
@@ -65,7 +89,6 @@ in
     duplicates
     inventory
     inventoryDiff
-    projectFiles
     projects
     ;
 }

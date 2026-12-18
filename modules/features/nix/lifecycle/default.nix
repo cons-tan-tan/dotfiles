@@ -19,7 +19,6 @@ in
       # Home Manager owns cleanup only for standalone Linux. WSL delegates it
       # to its system or switch app, while Darwin keeps automatic cleanup off.
       enableUserCleanup = platform.environment == "linux" && platform.standalone;
-      enableUserResultRootCleanup = enableUserCleanup;
       cleanupArgs = lib.escapeShellArgs cleanupPolicy.arguments;
       nixPackage =
         if config.nix.enable && config.nix.package != null then config.nix.package else pkgs.nix;
@@ -40,34 +39,30 @@ in
           inherit (config.programs.nh) osFlake homeFlake darwinFlake;
         };
         clean = {
-          # WSL owns cleanup outside Home Manager; Darwin leaves it disabled.
           enable = enableUserCleanup;
           dates = if platform.environment == "darwin" then "weekly" else cleanupPolicy.dates;
           extraArgs = cleanupArgs;
         };
       };
 
-      systemd.user.services =
-        lib.optionalAttrs enableUserResultRootCleanup {
-          nh-clean-result-roots = {
-            Unit.Description = "Prune stale Nix build result roots";
-            Service = {
-              Type = "oneshot";
-              ExecStart = "${resultRootPruner}/bin/nh-prune-result-roots --keep-minutes ${toString cleanupPolicy.resultRoots.keepMinutes}";
-              Nice = 10;
-              IOSchedulingClass = "idle";
-            };
-          };
-        }
-        // lib.optionalAttrs enableUserCleanup {
-          nh-clean.Service = {
-            ExecStart = lib.mkForce "${userCleanupRunner}/bin/nh-clean-user";
+      systemd.user.services = lib.optionalAttrs enableUserCleanup {
+        nh-clean-result-roots = {
+          Unit.Description = "Prune stale Nix build result roots";
+          Service = {
+            Type = "oneshot";
+            ExecStart = "${lib.getExe resultRootPruner} --keep-minutes ${toString cleanupPolicy.resultRoots.keepMinutes}";
             Nice = 10;
             IOSchedulingClass = "idle";
           };
         };
+        nh-clean.Service = {
+          ExecStart = lib.mkForce (lib.getExe userCleanupRunner);
+          Nice = 10;
+          IOSchedulingClass = "idle";
+        };
+      };
 
-      systemd.user.timers = lib.optionalAttrs enableUserResultRootCleanup {
+      systemd.user.timers = lib.optionalAttrs enableUserCleanup {
         nh-clean-result-roots = {
           Unit.Description = "Weekly cleanup of stale Nix build result roots";
           Timer = {
@@ -121,12 +116,6 @@ in
       growthRunner = pkgs.callPackage ./_packages/clean-growth-runner {
         checker = growthChecker;
         cleanupCommand = lib.getExe storeCleanupRunner;
-        inherit (growth)
-          maximumAgeSeconds
-          queryTimeout
-          retryIntervalSeconds
-          thresholdBytes
-          ;
       };
     in
     {

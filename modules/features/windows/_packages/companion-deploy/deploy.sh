@@ -1,10 +1,13 @@
 set -euo pipefail
+# Keep the deployment and its cleanup traps in this shell while checking jq failures.
+shopt -s lastpipe
 
 manifest=${1:?usage: windows-companion-deploy MANIFEST}
 root_prefix=${WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX:?missing deployment root prefix}
 mv_bin=${WINDOWS_COMPANION_DEPLOY_MV_BIN:?missing mv executable}
 rsync_bin=${WINDOWS_COMPANION_DEPLOY_RSYNC_BIN:?missing rsync executable}
-root=$(jq -er '.root | select(type == "string")' "$manifest")
+jq -se --raw-output0 'select(length == 1) | .[0].root | strings' "$manifest" |
+  IFS= read -r -d '' root
 username=${root#"$root_prefix"/}
 
 if [[ $root == "$username" || -z $username || $username == */* || $username == . || $username == .. ]]; then
@@ -25,12 +28,6 @@ validate_relative() {
   fi
 }
 
-active_stage=
-active_backup=
-rollback_source=
-rollback_target=
-rollback_remove_target=0
-
 remove_tree() {
   local path=$1
   if [[ -e $path ]]; then
@@ -45,31 +42,26 @@ cleanup_active_stage() {
   trap - EXIT HUP INT TERM
 
   if [[ -n $rollback_target ]]; then
-    if ((rollback_remove_target)); then
+    if [[ -z $backup ]]; then
       remove_tree "$rollback_target"
-    elif [[ -n $rollback_source && -d $rollback_source ]]; then
-      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete --delay-updates -- "$rollback_source/" "$rollback_target/"; then
-        echo "windows-companion-deploy: rollback failed; recovery snapshot kept at $rollback_source" >&2
+    elif [[ -d $backup/original ]]; then
+      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete --delay-updates -- "$backup/original/" "$rollback_target/"; then
+        echo "windows-companion-deploy: rollback failed; recovery snapshot kept at $backup/original" >&2
         restored=0
         status=1
       fi
     fi
   fi
-  if [[ -n $active_stage && -e $active_stage ]]; then
-    remove_tree "$active_stage"
-  fi
-  if ((restored)) && [[ -n $active_backup && -e $active_backup ]]; then
-    remove_tree "$active_backup"
+  remove_tree "$stage"
+  if ((restored)); then
+    remove_tree "$backup"
   fi
   exit "$status"
 }
 
 arm_stage_cleanup() {
-  active_stage=$1
-  active_backup=
-  rollback_source=
+  backup=
   rollback_target=
-  rollback_remove_target=0
   trap cleanup_active_stage EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -77,11 +69,6 @@ arm_stage_cleanup() {
 }
 
 disarm_stage_cleanup() {
-  active_stage=
-  active_backup=
-  rollback_source=
-  rollback_target=
-  rollback_remove_target=0
   trap - EXIT HUP INT TERM
 }
 
@@ -89,6 +76,7 @@ ensure_directory() {
   local relative=$1
   local current=$root
   local component
+  local -a components
   validate_relative "$relative"
   IFS=/ read -r -a components <<<"$relative"
   for component in "${components[@]}"; do
@@ -111,69 +99,67 @@ ensure_directory() {
   done
 }
 
-while IFS= read -r relative; do
-  ensure_directory "$relative"
-done < <(jq -er '.directories[] | select(type == "string")' "$manifest")
+ensure_parent() {
+  local relative=$1
+  validate_relative "$relative"
+  if [[ $relative == */* ]]; then
+    ensure_directory "${relative%/*}"
+  fi
+}
 
-while IFS=$'\t' read -r source destination mode; do
-  validate_relative "$destination"
-  parent=${destination%/*}
-  if [[ $parent == "$destination" ]]; then
-    parent=.
-  else
-    ensure_directory "$parent"
-  fi
-  target="$root/$destination"
-  if [[ -L $target || -d $target ]]; then
-    echo "windows-companion-deploy: unsafe file destination: $target" >&2
-    exit 1
-  fi
-  stage=$(mktemp "$root/$parent/.deploy-file.XXXXXX")
-  arm_stage_cleanup "$stage"
-  if ! install -m "$mode" -- "$source" "$stage"; then
-    exit 1
-  fi
-  "$mv_bin" -f -T -- "$stage" "$target"
-  disarm_stage_cleanup
-done < <(jq -er '.files[] | [.source, .destination, (.mode // "0644")] | @tsv' "$manifest")
+jq --raw-output0 '.directories[] | strings' "$manifest" |
+  while IFS= read -r -d '' relative; do
+    ensure_directory "$relative"
+  done
 
-while IFS= read -r encoded; do
-  tree=$(printf '%s' "$encoded" | base64 --decode)
-  source=$(jq -er '.source' <<<"$tree")
-  destination=$(jq -er '.destination' <<<"$tree")
-  validate_relative "$destination"
-  parent=${destination%/*}
-  base=${destination##*/}
-  if [[ $parent == "$destination" ]]; then
-    parent=.
-  else
-    ensure_directory "$parent"
-  fi
+jq --raw-output0 '.files[] | (.source // ""), (.destination // ""), (.mode // "0644")' "$manifest" |
+  while IFS= read -r -d '' source; do
+    IFS= read -r -d '' destination
+    IFS= read -r -d '' mode
+    ensure_parent "$destination"
+    target="$root/$destination"
+    if [[ -L $target || -d $target ]]; then
+      echo "windows-companion-deploy: unsafe file destination: $target" >&2
+      exit 1
+    fi
+    stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
+    arm_stage_cleanup
+    if ! install -m "$mode" -- "$source" "$stage"; then
+      exit 1
+    fi
+    "$mv_bin" -f -T -- "$stage" "$target"
+    disarm_stage_cleanup
+  done
+
+jq -c '.trees[]' "$manifest" | while IFS= read -r tree; do
+  jq --raw-output0 '
+    (.source // ""), (.destination // ""), ((.excludes // [])[] | "--exclude=" + .)
+  ' <<<"$tree" | {
+    IFS= read -r -d '' source
+    IFS= read -r -d '' destination
+    mapfile -d '' -t excludes
+  }
+  : "${source:?missing tree source}"
+  ensure_parent "$destination"
   target="$root/$destination"
   if [[ -L $target || (-e $target && ! -d $target) ]]; then
     echo "windows-companion-deploy: unsafe tree destination: $target" >&2
     exit 1
   fi
-  stage=$(mktemp -d "$root/$parent/.${base}.new.XXXXXX")
-  arm_stage_cleanup "$stage"
-  rsync_args=(-aL --chmod=u+w --delete --delete-excluded)
-  while IFS= read -r exclude; do
-    rsync_args+=("--exclude=$exclude")
-  done < <(jq -er '.excludes[]?' <<<"$tree")
-  if ! "$rsync_bin" "${rsync_args[@]}" -- "$source/" "$stage/"; then
+  staging_prefix="${target%/*}/.${target##*/}"
+  stage=$(mktemp -d "$staging_prefix.new.XXXXXX")
+  arm_stage_cleanup
+  if ! "$rsync_bin" -aL --chmod=u+w --delete --delete-excluded "${excludes[@]}" -- "$source/" "$stage/"; then
     exit 1
   fi
-  backup=$(mktemp -d "$root/$parent/.${base}.backup.XXXXXX")
-  active_backup=$backup
   if [[ -e $target ]]; then
+    backup=$(mktemp -d "$staging_prefix.backup.XXXXXX")
     mkdir -- "$backup/original"
     if ! "$rsync_bin" -a --delete -- "$target/" "$backup/original/"; then
       exit 1
     fi
-    rollback_source="$backup/original"
   else
     mkdir -- "$target"
-    rollback_remove_target=1
   fi
   rollback_target=$target
 
@@ -186,4 +172,4 @@ while IFS= read -r encoded; do
   remove_tree "$stage"
   remove_tree "$backup"
   disarm_stage_cleanup
-done < <(jq -r '.trees[] | @base64' "$manifest")
+done

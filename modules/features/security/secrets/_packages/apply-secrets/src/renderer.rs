@@ -26,16 +26,13 @@ fn render_host(host: &Value, output: &mut String) -> Result<(), String> {
     let object = host
         .as_object()
         .ok_or_else(|| "host entries must be objects".to_owned())?;
-    let patterns = host_patterns(object)?;
+    render_host_patterns(object, output)?;
     let options = object
         .get("options")
         .ok_or_else(|| "host entries must define options".to_owned())?
         .as_object()
         .ok_or_else(|| "options must be an object".to_owned())?;
 
-    output.push_str("Host ");
-    output.push_str(&patterns.join(" "));
-    output.push('\n');
     for (name, value) in options {
         if value.is_null() {
             continue;
@@ -46,46 +43,48 @@ fn render_host(host: &Value, output: &mut String) -> Result<(), String> {
         output.push_str("    ");
         output.push_str(name);
         output.push(' ');
-        output.push_str(&option_value(value)?);
+        match value {
+            Value::String(text) if text.contains(['\r', '\n']) => {
+                return Err("option values must not contain line breaks".to_owned());
+            }
+            Value::String(text) => output.push_str(text),
+            Value::Number(number) => output.push_str(&jq_number(number)?),
+            Value::Bool(enabled) => output.push_str(if *enabled { "yes" } else { "no" }),
+            _ => return Err("option values must be scalar".to_owned()),
+        }
         output.push('\n');
     }
     output.push('\n');
     Ok(())
 }
 
-fn host_patterns(object: &Map<String, Value>) -> Result<Vec<&str>, String> {
-    let values: Vec<&Value> = if let Some(patterns) = object.get("patterns_unencrypted") {
+fn render_host_patterns(object: &Map<String, Value>, output: &mut String) -> Result<(), String> {
+    let values: &[Value] = if let Some(patterns) = object.get("patterns_unencrypted") {
         patterns
             .as_array()
             .ok_or_else(|| "patterns_unencrypted must be an array".to_owned())?
-            .iter()
-            .collect()
     } else if let Some(host) = object.get("host_unencrypted") {
-        vec![host]
+        std::slice::from_ref(host)
     } else {
         return Err("host entries must define host_unencrypted or patterns_unencrypted".to_owned());
     };
 
-    values
-        .into_iter()
-        .map(|value| {
-            let pattern = value.as_str().ok_or_else(|| {
+    output.push_str("Host ");
+    for (index, value) in values.iter().enumerate() {
+        let pattern = value.as_str().unwrap_or_default();
+        if pattern.is_empty() || pattern.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(
                 "host patterns must be non-empty strings without whitespace or control characters"
-                    .to_owned()
-            })?;
-            if pattern.is_empty()
-                || pattern
-                    .chars()
-                    .any(|character| character.is_whitespace() || character.is_control())
-            {
-                return Err(
-                    "host patterns must be non-empty strings without whitespace or control characters"
-                        .to_owned(),
-                );
-            }
-            Ok(pattern)
-        })
-        .collect()
+                    .to_owned(),
+            );
+        }
+        if index > 0 {
+            output.push(' ');
+        }
+        output.push_str(pattern);
+    }
+    output.push('\n');
+    Ok(())
 }
 
 fn valid_option_name(name: &str) -> bool {
@@ -94,25 +93,11 @@ fn valid_option_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric())
 }
 
-fn option_value(value: &Value) -> Result<String, String> {
-    let rendered = match value {
-        Value::String(value) => value.clone(),
-        Value::Number(value) => jq_number(value)?,
-        Value::Bool(true) => "yes".to_owned(),
-        Value::Bool(false) => "no".to_owned(),
-        _ => return Err("option values must be scalar".to_owned()),
-    };
-    if rendered.contains(['\r', '\n']) {
-        return Err("option values must not contain line breaks".to_owned());
-    }
-    Ok(rendered)
-}
-
 fn jq_number(value: &serde_json::Number) -> Result<String, String> {
-    let raw = value.to_string();
+    let raw = value.as_str();
     let (negative, unsigned) = raw
         .strip_prefix('-')
-        .map_or((false, raw.as_str()), |value| (true, value));
+        .map_or((false, raw), |value| (true, value));
     let (mantissa, explicit_exponent) =
         if let Some((mantissa, exponent)) = unsigned.split_once(['e', 'E']) {
             let exponent = exponent
@@ -126,16 +111,13 @@ fn jq_number(value: &serde_json::Number) -> Result<String, String> {
         .split_once('.')
         .map_or(0usize, |(_, fraction)| fraction.len());
     let mut coefficient = mantissa
-        .bytes()
-        .filter(|byte| *byte != b'.')
-        .collect::<Vec<_>>();
-    let first_nonzero = coefficient.iter().position(|byte| *byte != b'0');
-    let all_zero = first_nonzero.is_none();
-    if let Some(index) = first_nonzero {
-        coefficient.drain(..index);
-    } else {
-        coefficient.clear();
-        coefficient.push(b'0');
+        .chars()
+        .filter(|c| *c != '.')
+        .skip_while(|c| *c == '0')
+        .collect::<String>();
+    let all_zero = coefficient.is_empty();
+    if all_zero {
+        coefficient.push('0');
     }
 
     let digit_count =
@@ -148,8 +130,6 @@ fn jq_number(value: &serde_json::Number) -> Result<String, String> {
     let adjusted_exponent = exponent
         .checked_add(digit_count - 1)
         .ok_or_else(|| "number exponent is out of range".to_owned())?;
-    let coefficient =
-        String::from_utf8(coefficient).map_err(|_| "number is not ASCII".to_owned())?;
 
     let mut rendered = if exponent > 0 || adjusted_exponent < -6 {
         let mut scientific = String::new();
@@ -234,6 +214,27 @@ Host lab lab.local
     }
 
     #[test]
+    fn pattern_lists_take_precedence_even_when_malformed() {
+        let mut host = serde_json::json!({
+            "host_unencrypted": "fallback",
+            "patterns_unencrypted": ["one", "two"],
+            "options": {}
+        });
+        let mut output = String::new();
+        render_host(&host, &mut output).unwrap();
+        assert_eq!(output, "Host one two\n\n");
+
+        for invalid in [
+            serde_json::json!("one"),
+            serde_json::json!([42]),
+            serde_json::json!([""]),
+        ] {
+            host["patterns_unencrypted"] = invalid;
+            assert!(render_host(&host, &mut String::new()).is_err());
+        }
+    }
+
+    #[test]
     fn rejects_invalid_shapes_and_injection() {
         for fixture in [
             br#"{"#.as_slice(),
@@ -259,6 +260,8 @@ Host lab lab.local
               "Exponent": 1e20,
               "Shifted": 1.50e2,
               "Small": 1e-7,
+              "Fraction": -0.00120,
+              "DecimalZero": -0.00,
               "Zero": -0e3
             }
           }]
@@ -268,6 +271,8 @@ Host lab lab.local
         assert!(rendered.contains("    Exponent 1E+20\n"));
         assert!(rendered.contains("    Shifted 150\n"));
         assert!(rendered.contains("    Small 1E-7\n"));
+        assert!(rendered.contains("    Fraction -0.00120\n"));
+        assert!(rendered.contains("    DecimalZero 0.00\n"));
         assert!(rendered.contains("    Zero 0E+3\n"));
     }
 }

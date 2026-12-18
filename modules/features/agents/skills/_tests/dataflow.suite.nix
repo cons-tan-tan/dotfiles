@@ -38,6 +38,13 @@ let
         name = "external";
         definition.root = repoRoot + "/agents/skills/missing-tools";
         provenance = "external";
+        enable = config: config.dotfiles.platform.environment == "linux";
+      }
+      {
+        name = "wsl-only";
+        definition.root = throw "a disabled skill must not be rendered";
+        provenance = "external";
+        enable = config: config.dotfiles.platform.environment == "wsl";
       }
     ];
   };

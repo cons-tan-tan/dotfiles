@@ -4,11 +4,9 @@
   repoRoot,
 }:
 {
-  environment,
-  initializeGit ? false,
+  environment ? { },
   name,
   nativeBuildInputs,
-  requiredEnvironment,
   sourceFiles,
   testFiles,
 }:
@@ -16,9 +14,10 @@ let
   batsPath = relative: repoRoot + "/${relative}";
   shardSource = lib.fileset.toSource {
     root = repoRoot;
-    fileset = lib.fileset.unions (map batsPath (testFiles ++ sourceFiles));
+    fileset = lib.fileset.unions (map batsPath requiredFiles);
   };
   requiredFiles = testFiles ++ sourceFiles;
+  requiredEnvironment = builtins.attrNames environment;
 in
 pkgs.runCommand name
   (
@@ -39,6 +38,7 @@ pkgs.runCommand name
     chmod -R u+w repo
     cd repo
     export DOTFILES_TEST_REPO_ROOT=$PWD
+    export DOTFILES_TEST_REQUIRE_FIXTURES=1
 
     for required in ${lib.escapeShellArgs requiredFiles}; do
       if [[ ! -e "$required" ]]; then
@@ -56,7 +56,6 @@ pkgs.runCommand name
       done
     ''}
 
-    ${lib.optionalString initializeGit "git init -q"}
     bats --print-output-on-failure ${lib.escapeShellArgs testFiles}
     touch "$out"
   ''

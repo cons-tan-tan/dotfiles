@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Stream nix-eval-jobs to Hestia and reject conflicting group assignments."""
 
 from __future__ import annotations
@@ -42,14 +40,12 @@ def capture(arguments: list[str]) -> int:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(record, dict):
-                continue
-            drv_path = record.get("drvPath")
-            meta = record.get("meta")
-            hestia = meta.get("hestia") if isinstance(meta, dict) else None
-            group = hestia.get("group") if isinstance(hestia, dict) else None
-            if isinstance(drv_path, str) and isinstance(group, str):
-                groups_by_drv.setdefault(drv_path, set()).add(group)
+            match record:
+                case {
+                    "drvPath": str() as drv_path,
+                    "meta": {"hestia": {"group": str() as group}},
+                }:
+                    groups_by_drv.setdefault(drv_path, set()).add(group)
         return_code = process.wait()
 
     conflicting_drv_paths = sorted(

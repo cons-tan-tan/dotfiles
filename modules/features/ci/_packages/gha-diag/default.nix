@@ -9,7 +9,18 @@
   rustPlatform,
 }:
 let
-  manifest = fromTOML (builtins.readFile ./Cargo.toml);
+  crate = import ../../../../_lib/rust-crate.nix {
+    inherit lib;
+    root = ./.;
+    extraFiles = [
+      ./about.hbs
+      ./about.toml
+      ./deny.toml
+      ./tests
+      ./language-server.json
+      ./vendor
+    ];
+  };
   languageServer = builtins.fromJSON (builtins.readFile ./language-server.json);
   nodeLicenseInventory = builtins.fromJSON (builtins.readFile ./vendor/third-party-licenses.json);
   updater = callPackage ../../_scripts/update-gha-diag.nix { };
@@ -25,26 +36,7 @@ assert
   nodeLicenseInventory.reproduction.esbuildVersion
   == languageServer.bundleReproduction.esbuildVersion;
 assert nodeLicenseInventory.packages != [ ];
-rustPlatform.buildRustPackage {
-  pname = manifest.package.name;
-  inherit (manifest.package) version;
-
-  src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./about.hbs
-      ./about.toml
-      ./deny.toml
-      ./src
-      ./tests
-      ./language-server.json
-      ./vendor
-    ];
-  };
-
-  cargoLock.lockFile = ./Cargo.lock;
+crate.build rustPlatform {
   nativeBuildInputs = [
     cargo-about
     makeWrapper
@@ -99,7 +91,7 @@ rustPlatform.buildRustPackage {
     runHook preInstallCheck
 
     "$out/bin/gha-diag" --help >/dev/null
-    "$out/bin/gha-diag" --version | grep -Fx 'gha-diag ${manifest.package.version}'
+    "$out/bin/gha-diag" --version | grep -Fx 'gha-diag ${crate.package.version}'
     "$out/bin/gha-diag" --version | grep -Fx '@actions/languageserver ${languageServer.version}'
     "$out/bin/gha-diag" features --format json > features.json
     grep -F '"schemaVersion": "gha-diag-features-v1"' features.json
@@ -152,7 +144,7 @@ rustPlatform.buildRustPackage {
   };
 
   meta = {
-    description = manifest.package.description;
+    inherit (crate.package) description;
     homepage = "https://github.com/cons-tan-tan/dotfiles";
     license = [
       lib.licenses.cc0

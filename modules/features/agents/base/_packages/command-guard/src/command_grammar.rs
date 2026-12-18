@@ -16,13 +16,9 @@ pub enum Classification {
     },
 }
 
-enum StageMatch {
-    Matched {
-        token: String,
-        next_index: usize,
-        selector_index: usize,
-    },
-    Stop,
+struct StageMatch {
+    token: String,
+    index: usize,
 }
 
 enum TerminalScan {
@@ -36,76 +32,72 @@ pub fn classify(
     words: &[Word],
     grammars: &BTreeMap<String, CommandGrammar>,
 ) -> Result<Classification> {
-    let Some(grammar) = grammars.get(executable) else {
-        return Ok(Classification::NotApplicable);
+    Ok(classify_with_boundary(executable, words, grammars.get(executable))?.0)
+}
+
+/// The boundary is the index of the launcher's -c or --command in the original words.
+pub(crate) fn classify_with_boundary(
+    executable: &str,
+    words: &[Word],
+    grammar: Option<&CommandGrammar>,
+) -> Result<(Classification, Option<usize>)> {
+    let Some(grammar) = grammar else {
+        return Ok((Classification::NotApplicable, None));
     };
 
-    let mut canonical = vec![Some(executable.to_owned())];
     let mut path = Vec::new();
     let mut selector_indices = Vec::new();
     let mut word_index = 1;
-    let mut matched_any = false;
     while let Some(stage) = grammar.stages.iter().find(|stage| stage.at == path) {
-        match scan_stage(&words[word_index..], grammar, stage)? {
-            StageMatch::Matched {
-                token,
-                next_index,
-                selector_index,
-            } => {
-                path.push(token.clone());
-                canonical.push(Some(token));
-                selector_indices.push(word_index + selector_index);
-                word_index += next_index;
-                matched_any = true;
-            }
-            StageMatch::Stop => break,
+        let Some(matched) = scan_stage(&words[word_index..], grammar, stage)? else {
+            break;
+        };
+        path.push(matched.token);
+        let selector_index = word_index + matched.index;
+        selector_indices.push(selector_index);
+        word_index = selector_index + 1;
+    }
+    let boundary = match (
+        executable,
+        path.first().map(String::as_str),
+        selector_indices.first(),
+    ) {
+        ("nix", Some("develop" | "shell"), Some(index)) => {
+            nix_command_boundary(words, index + 1, grammar)?
         }
-    }
-    let terminal_words = terminal_scan_words(executable, words, grammar, &path, &selector_indices)?;
-    let terminal = scan_terminal_option(terminal_words, grammar)?;
+        _ => None,
+    };
+    let outer = &words[1..boundary.unwrap_or(words.len())];
+    let terminal = scan_terminal_option(outer, grammar)?;
     if matches!(terminal, TerminalScan::Safe) {
-        return Ok(Classification::Terminal);
+        return Ok((Classification::Terminal, None));
     }
-
-    if matched_any && let TerminalScan::Ambiguous(reason) = terminal {
-        Err(GuardError::Policy(reason))
-    } else if matched_any {
-        Ok(Classification::Canonical {
-            words: canonical,
-            selector_indices,
-        })
-    } else {
-        Ok(Classification::NotApplicable)
+    if path.is_empty() {
+        return Ok((Classification::NotApplicable, None));
     }
+    if let TerminalScan::Ambiguous(reason) = terminal {
+        return Err(GuardError::Policy(reason));
+    }
+    let canonical = Classification::Canonical {
+        words: std::iter::once(executable.to_owned())
+            .chain(path)
+            .map(Some)
+            .collect(),
+        selector_indices,
+    };
+    Ok((canonical, boundary))
 }
 
-fn terminal_scan_words<'a>(
-    executable: &str,
-    words: &'a [Word],
-    grammar: &CommandGrammar,
-    path: &[String],
-    selector_indices: &[usize],
-) -> Result<&'a [Word]> {
-    if executable != "nix"
-        || !path
-            .first()
-            .is_some_and(|subcommand| matches!(subcommand.as_str(), "develop" | "shell"))
-    {
-        return Ok(&words[1..]);
-    }
-    let Some(argument_start) = selector_indices.first().map(|index| index + 1) else {
-        return Ok(&words[1..]);
-    };
-    let Some(boundary) = find_option_boundary(
-        &words[argument_start..],
-        grammar,
-        &["-c", "--command"],
-        "nix shell argument before --command",
-    )?
-    else {
-        return Ok(&words[1..]);
-    };
-    Ok(&words[1..argument_start + boundary])
+pub(crate) fn long_option(value: &str) -> Option<(&str, Option<&str>)> {
+    value.starts_with("--").then(|| {
+        value
+            .split_once('=')
+            .map_or((value, None), |(option, arg)| (option, Some(arg)))
+    })
+}
+
+pub(crate) fn is_terminal_option(grammar: &CommandGrammar, option: &str) -> bool {
+    grammar.terminal_options.iter().any(|known| known == option)
 }
 
 fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<TerminalScan> {
@@ -123,24 +115,25 @@ fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<Term
         if value == "--" {
             break;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, false), |(name, _)| (name, true));
-            let option = format!("--{name}");
-            if grammar.terminal_options.contains(&option) {
+        if let Some((option, attached)) = long_option(value) {
+            if is_terminal_option(grammar, option) {
                 return Ok(ambiguity.map_or(TerminalScan::Safe, TerminalScan::Ambiguous));
             }
-            if let Some(arity) = grammar.options.get(&option).copied() {
-                let Some(next) =
-                    consume_terminal_option_values(words, index, arity, attached, &option)?
+            if let Some(arity) = grammar.options.get(option).copied() {
+                let Some(next) = consume_terminal_option_values(
+                    words,
+                    index,
+                    arity,
+                    attached.is_some(),
+                    option,
+                )?
                 else {
                     return Ok(TerminalScan::Absent);
                 };
                 index = next;
                 continue;
             }
-            if is_option_selector(grammar, &option) && !attached {
+            if is_option_selector(grammar, option) && attached.is_none() {
                 index += 1;
                 continue;
             }
@@ -155,7 +148,7 @@ fn scan_terminal_option(words: &[Word], grammar: &CommandGrammar) -> Result<Term
             let mut consumed_to = index + 1;
             while let Some((_offset, name)) = chars.next() {
                 let option = format!("-{name}");
-                if grammar.terminal_options.contains(&option) {
+                if is_terminal_option(grammar, &option) {
                     return Ok(ambiguity.map_or(TerminalScan::Safe, TerminalScan::Ambiguous));
                 }
                 if let Some(arity) = grammar.options.get(&option).copied() {
@@ -199,9 +192,9 @@ fn scan_stage(
     words: &[Word],
     grammar: &CommandGrammar,
     stage: &CommandGrammarStage,
-) -> Result<StageMatch> {
+) -> Result<Option<StageMatch>> {
     let mut index = 0;
-    let mut option_selector: Option<(String, usize)> = None;
+    let mut option_selector = None;
     let mut deferred_unknown: Option<String> = None;
     while let Some(word) = words.get(index) {
         let Some(value) = word.static_value() else {
@@ -220,92 +213,65 @@ fn scan_stage(
             index += 1;
             continue;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, false), |(name, _)| (name, true));
-            let option = format!("--{name}");
+        let mut scan_option = |option: &str| -> Result<Option<usize>> {
             if stage.selector == SelectorKind::Option
-                && let Some(token) = stage.aliases.get(&option)
+                && let Some(token) = stage.aliases.get(option)
             {
-                record_option_selector(&mut option_selector, token, index + 1)?;
-                index += 1;
-                continue;
+                record_option_selector(&mut option_selector, token, index)?;
+                return Ok(None);
             }
-            if grammar.terminal_options.contains(&option) {
-                index += 1;
-                continue;
+            if is_terminal_option(grammar, option) {
+                return Ok(None);
             }
-            if let Some(arity) = grammar.options.get(&option).copied() {
-                index = consume_option_values(words, index, arity, attached, &option)?;
-                continue;
+            if let Some(&arity) = grammar.options.get(option) {
+                return Ok(Some(arity));
             }
-            match stage.unknown_option {
-                UnknownBehavior::Deny => {
-                    let reason =
-                        format!("unknown option {option} before a guarded command selector");
-                    if stage.selector == SelectorKind::Positional
-                        && stage.unknown_selector == UnknownBehavior::Ignore
-                    {
-                        deferred_unknown.get_or_insert(reason);
-                        index += 1;
-                        continue;
-                    }
+
+            // An unknown flag can be unrelated to a guarded positional branch,
+            // or a modifier of a known operation. Keep the first pending error.
+            if stage.unknown_option == UnknownBehavior::Deny {
+                let reason = format!("unknown option {option} before a guarded command selector");
+                if stage.selector != SelectorKind::Positional
+                    || stage.unknown_selector != UnknownBehavior::Ignore
+                {
                     return Err(GuardError::Policy(reason));
                 }
-                UnknownBehavior::Ignore => {
-                    if stage.selector == SelectorKind::Option
-                        && stage.unknown_selector == UnknownBehavior::Deny
-                    {
-                        deferred_unknown.get_or_insert_with(|| {
-                            format!("unknown command selector option {option} at {:?}", stage.at)
-                        });
-                    }
-                    index += 1;
-                    continue;
-                }
+                deferred_unknown.get_or_insert(reason);
+            } else if stage.selector == SelectorKind::Option
+                && stage.unknown_selector == UnknownBehavior::Deny
+            {
+                deferred_unknown.get_or_insert_with(|| {
+                    format!("unknown command selector option {option} at {:?}", stage.at)
+                });
             }
+            Ok(None)
+        };
+
+        if let Some((option, attached)) = long_option(value) {
+            index = match scan_option(option)? {
+                Some(arity) => {
+                    consume_option_values(words, index, arity, attached.is_some(), option)?
+                }
+                None => index + 1,
+            };
+            continue;
         }
         if value.starts_with('-') && value.len() > 1 {
-            let mut chars = value[1..].char_indices().peekable();
+            let mut chars = value[1..].chars().peekable();
             let mut consumed_to = index + 1;
-            while let Some((_offset, name)) = chars.next() {
+            while let Some(name) = chars.next() {
                 let option = format!("-{name}");
-                if stage.selector == SelectorKind::Option
-                    && let Some(token) = stage.aliases.get(&option)
+                if let Some(arity) = scan_option(&option)?
+                    && arity > 0
                 {
-                    record_option_selector(&mut option_selector, token, index + 1)?;
-                    continue;
-                }
-                if grammar.terminal_options.contains(&option) {
-                    continue;
-                }
-                if let Some(arity) = grammar.options.get(&option).copied() {
-                    if arity > 0 {
-                        let attached = chars.peek().is_some();
-                        consumed_to =
-                            consume_option_values(words, index, arity, attached, &option)?;
-                        break;
-                    }
-                    continue;
-                }
-                if stage.unknown_option == UnknownBehavior::Deny {
-                    let reason =
-                        format!("unknown option {option} before a guarded command selector");
-                    if stage.selector == SelectorKind::Positional
-                        && stage.unknown_selector == UnknownBehavior::Ignore
-                    {
-                        deferred_unknown.get_or_insert(reason);
-                        continue;
-                    }
-                    return Err(GuardError::Policy(reason));
-                }
-                if stage.selector == SelectorKind::Option
-                    && stage.unknown_selector == UnknownBehavior::Deny
-                {
-                    deferred_unknown.get_or_insert_with(|| {
-                        format!("unknown command selector option {option} at {:?}", stage.at)
-                    });
+                    consumed_to = consume_option_values(
+                        words,
+                        index,
+                        arity,
+                        chars.peek().is_some(),
+                        &option,
+                    )?;
+                    break;
                 }
             }
             index = consumed_to;
@@ -317,54 +283,49 @@ fn scan_stage(
                 if let Some(reason) = deferred_unknown {
                     return Err(GuardError::Policy(reason));
                 }
-                return Ok(StageMatch::Matched {
+                return Ok(Some(StageMatch {
                     token: token.clone(),
-                    next_index: index + 1,
-                    selector_index: index,
-                });
+                    index,
+                }));
             }
             if deferred_unknown.is_some() {
                 index += 1;
                 continue;
             }
-            return unknown(
-                stage.unknown_selector,
-                &format!("unknown command selector {value:?} at {:?}", stage.at),
-            );
+            return match stage.unknown_selector {
+                UnknownBehavior::Deny => Err(GuardError::Policy(format!(
+                    "unknown command selector {value:?} at {:?}",
+                    stage.at
+                ))),
+                UnknownBehavior::Ignore => Ok(None),
+            };
         }
         index += 1;
     }
 
-    if let Some((token, next_index)) = option_selector {
-        Ok(StageMatch::Matched {
-            token,
-            selector_index: next_index - 1,
-            next_index,
-        })
-    } else if let Some(reason) = deferred_unknown {
-        if stage.selector == SelectorKind::Positional
-            && stage.unknown_selector == UnknownBehavior::Ignore
-        {
-            Ok(StageMatch::Stop)
-        } else {
-            Err(GuardError::Policy(reason))
-        }
-    } else {
-        Ok(StageMatch::Stop)
+    if option_selector.is_none()
+        && let Some(reason) = deferred_unknown
+        && stage.selector == SelectorKind::Option
+    {
+        return Err(GuardError::Policy(reason));
     }
+    Ok(option_selector)
 }
 
 fn record_option_selector(
-    selected: &mut Option<(String, usize)>,
+    selected: &mut Option<StageMatch>,
     token: &str,
-    next_index: usize,
+    index: usize,
 ) -> Result<()> {
     if selected.is_some() {
         return Err(GuardError::Policy(
             "multiple operation selectors were found in one guarded command".to_owned(),
         ));
     }
-    *selected = Some((token.to_owned(), next_index));
+    *selected = Some(StageMatch {
+        token: token.to_owned(),
+        index,
+    });
     Ok(())
 }
 
@@ -377,15 +338,12 @@ pub(crate) fn skip_known_option(
         .get(option_index)
         .and_then(Word::static_value)
         .ok_or_else(|| GuardError::Policy("a command option is dynamic".to_owned()))?;
-    if let Some(long) = value.strip_prefix("--") {
-        let (name, attached) = long
-            .split_once('=')
-            .map_or((long, false), |(name, _)| (name, true));
-        let option = format!("--{name}");
-        let Some(arity) = grammar.options.get(&option).copied() else {
+    if let Some((option, attached)) = long_option(value) {
+        let Some(arity) = grammar.options.get(option).copied() else {
             return Ok(None);
         };
-        return consume_option_values(words, option_index, arity, attached, &option).map(Some);
+        return consume_option_values(words, option_index, arity, attached.is_some(), option)
+            .map(Some);
     }
     if !value.starts_with('-') || value == "-" {
         return Ok(None);
@@ -411,25 +369,20 @@ pub(crate) fn skip_known_option(
     Ok(Some(option_index + 1))
 }
 
-pub(crate) fn find_option_boundary(
+fn nix_command_boundary(
     words: &[Word],
+    mut index: usize,
     grammar: &CommandGrammar,
-    boundaries: &[&str],
-    context: &str,
 ) -> Result<Option<usize>> {
-    let mut index = 0;
+    let context = "nix shell argument before --command";
     while let Some(word) = words.get(index) {
         let value = word
             .static_value()
             .ok_or_else(|| GuardError::Policy(format!("{context} follows a dynamic argument")))?;
-        if boundaries.contains(&value) {
+        if matches!(value, "-c" | "--command") {
             return Ok(Some(index));
         }
-        if grammar
-            .terminal_options
-            .iter()
-            .any(|option| option == value)
-        {
+        if is_terminal_option(grammar, value) {
             return Ok(None);
         }
         if let Some(next) = skip_known_option(words, index, grammar)? {
@@ -508,24 +461,13 @@ fn option_values_end(
     Ok(option_index + 1 + remaining)
 }
 
-fn unknown(behavior: UnknownBehavior, reason: &str) -> Result<StageMatch> {
-    match behavior {
-        UnknownBehavior::Deny => Err(GuardError::Policy(reason.to_owned())),
-        UnknownBehavior::Ignore => Ok(StageMatch::Stop),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::policy::{CommandGrammarStage, SelectorKind, UnknownBehavior};
 
-    fn word(value: &str) -> Word {
-        Word::synthetic(value)
-    }
-
-    fn fixture_grammar() -> CommandGrammar {
-        CommandGrammar {
+    fn positional_grammar() -> BTreeMap<String, CommandGrammar> {
+        let grammar = CommandGrammar {
             executable_aliases: BTreeMap::new(),
             options: BTreeMap::from([
                 ("--flag".into(), 0),
@@ -555,19 +497,42 @@ mod tests {
                     unknown_selector: UnknownBehavior::Deny,
                 },
             ],
-        }
+        };
+        BTreeMap::from([("tool".into(), grammar)])
+    }
+
+    fn option_grammar(
+        unknown_option: UnknownBehavior,
+        unknown_selector: UnknownBehavior,
+    ) -> BTreeMap<String, CommandGrammar> {
+        let grammar = CommandGrammar {
+            executable_aliases: BTreeMap::new(),
+            options: BTreeMap::new(),
+            terminal_options: vec![],
+            stages: vec![CommandGrammarStage {
+                at: vec![],
+                selector: SelectorKind::Option,
+                aliases: BTreeMap::from([
+                    ("--read".into(), "read".into()),
+                    ("-r".into(), "read".into()),
+                ]),
+                unknown_option,
+                unknown_selector,
+            }],
+        };
+        BTreeMap::from([("legacy".into(), grammar)])
     }
 
     #[test]
     fn positional_stages_skip_options_by_arity() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
+        let grammars = positional_grammar();
         for args in [
             vec!["tool", "--flag", "group", "mutate"],
             vec!["tool", "--two", "group", "mutate", "group", "mutate"],
             vec!["tool", "group", "--one=raw", "mutate"],
             vec!["tool", "-x", "group", "--target", "tmp", "mutate"],
         ] {
-            let words = args.into_iter().map(word).collect::<Vec<_>>();
+            let words = args.into_iter().map(Word::synthetic).collect::<Vec<_>>();
             assert!(matches!(
                 classify("tool", &words, &grammars).unwrap(),
                 Classification::Canonical { words, .. }
@@ -582,29 +547,21 @@ mod tests {
 
     #[test]
     fn terminal_options_do_not_match_when_consumed_as_values() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let terminal = ["tool", "group", "mutate", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let grammars = positional_grammar();
+        let terminal = ["tool", "group", "mutate", "--help"].map(Word::synthetic);
         assert_eq!(
             classify("tool", &terminal, &grammars).unwrap(),
             Classification::Terminal
         );
 
-        let value = ["tool", "--two", "name", "--help", "group", "read"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let value = ["tool", "--two", "name", "--help", "group", "read"].map(Word::synthetic);
         assert!(matches!(
             classify("tool", &value, &grammars).unwrap(),
             Classification::Canonical { .. }
         ));
 
-        let terminal_as_value = ["tool", "group", "mutate", "--output", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let terminal_as_value =
+            ["tool", "group", "mutate", "--output", "--help"].map(Word::synthetic);
         assert!(matches!(
             classify("tool", &terminal_as_value, &grammars).unwrap(),
             Classification::Canonical { .. }
@@ -613,11 +570,9 @@ mod tests {
 
     #[test]
     fn ambiguous_terminal_options_fail_closed_on_guarded_branches() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let unknown_option = ["tool", "group", "mutate", "--future-output", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let grammars = positional_grammar();
+        let unknown_option =
+            ["tool", "group", "mutate", "--future-output", "--help"].map(Word::synthetic);
         assert!(classify("tool", &unknown_option, &grammars).is_err());
 
         let parsed = crate::shell::parse(r#"tool group mutate target "$OPTION" --help"#).unwrap();
@@ -626,75 +581,57 @@ mod tests {
 
     #[test]
     fn dynamic_option_selector_is_rejected() {
-        let grammars = BTreeMap::from([(
-            "legacy".into(),
-            CommandGrammar {
-                executable_aliases: BTreeMap::new(),
-                options: BTreeMap::new(),
-                terminal_options: vec![],
-                stages: vec![CommandGrammarStage {
-                    at: vec![],
-                    selector: SelectorKind::Option,
-                    aliases: BTreeMap::from([("--read".into(), "read".into())]),
-                    unknown_option: UnknownBehavior::Deny,
-                    unknown_selector: UnknownBehavior::Ignore,
-                }],
-            },
-        )]);
+        let grammars = option_grammar(UnknownBehavior::Deny, UnknownBehavior::Ignore);
         let parsed = crate::shell::parse(r#"legacy "$OPERATION" target"#).unwrap();
         assert_eq!(parsed.commands[0].words[1].static_value(), None);
-        assert!(classify("legacy", &parsed.commands[0].words, &grammars).is_err());
+        assert!(matches!(
+            classify("legacy", &parsed.commands[0].words, &grammars),
+            Err(GuardError::Policy(reason)) if reason.contains("selector is dynamic")
+        ));
     }
 
     #[test]
     fn unknown_options_only_fail_a_relevant_positional_branch() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let unrelated = ["tool", "--future-option", "other"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            classify("tool", &unrelated, &grammars).unwrap(),
-            Classification::NotApplicable
-        );
+        let grammars = positional_grammar();
+        for option in ["--future-option", "-f"] {
+            let unrelated = ["tool", option, "other"].map(Word::synthetic);
+            assert_eq!(
+                classify("tool", &unrelated, &grammars).unwrap(),
+                Classification::NotApplicable
+            );
 
-        let guarded = ["tool", "--future-option", "group", "mutate"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(classify("tool", &guarded, &grammars).is_err());
+            let guarded = ["tool", option, "group", "mutate"].map(Word::synthetic);
+            assert!(matches!(
+                classify("tool", &guarded, &grammars),
+                Err(GuardError::Policy(reason)) if reason.contains(option)
+            ));
+        }
     }
 
     #[test]
     fn option_selectors_can_ignore_modifiers_but_reject_unknown_operations() {
-        let grammars = BTreeMap::from([(
-            "legacy".into(),
-            CommandGrammar {
-                executable_aliases: BTreeMap::new(),
-                options: BTreeMap::new(),
-                terminal_options: vec![],
-                stages: vec![CommandGrammarStage {
-                    at: vec![],
-                    selector: SelectorKind::Option,
-                    aliases: BTreeMap::from([("--read".into(), "read".into())]),
-                    unknown_option: UnknownBehavior::Ignore,
-                    unknown_selector: UnknownBehavior::Deny,
-                }],
-            },
-        )]);
-        let query = ["legacy", "--read", "--modifier", "path"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(matches!(
-            classify("legacy", &query, &grammars).unwrap(),
-            Classification::Canonical { .. }
-        ));
+        let grammars = option_grammar(UnknownBehavior::Ignore, UnknownBehavior::Deny);
+        for (args, index) in [
+            (["legacy", "--read", "--modifier", "path"], 1),
+            (["legacy", "--modifier", "--read", "path"], 2),
+            (["legacy", "-vr", "-q", "path"], 1),
+        ] {
+            let query = args.map(Word::synthetic);
+            assert_eq!(
+                classify("legacy", &query, &grammars).unwrap(),
+                Classification::Canonical {
+                    words: vec![Some("legacy".into()), Some("read".into())],
+                    selector_indices: vec![index],
+                }
+            );
+        }
 
-        let future_operation = ["legacy", "--future-operation", "path"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(classify("legacy", &future_operation, &grammars).is_err());
+        for option in ["--future-operation", "-f"] {
+            let future = ["legacy", option, "path"].map(Word::synthetic);
+            assert!(matches!(
+                classify("legacy", &future, &grammars),
+                Err(GuardError::Policy(reason)) if reason.contains(option)
+            ));
+        }
     }
 }

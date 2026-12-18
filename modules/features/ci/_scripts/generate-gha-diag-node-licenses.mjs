@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
-import { constants } from "node:fs";
 import {
-  access,
   lstat,
   readFile,
   readdir,
@@ -55,20 +53,12 @@ async function readJson(file) {
   return JSON.parse(raw);
 }
 
-async function licenseFiles(sourceRoot, packageRoot) {
+async function licenseFiles(packageRoot) {
   const entries = await readdir(packageRoot, { withFileTypes: true });
-  let files = entries
+  const files = entries
     .filter((entry) => entry.isFile() && LICENSE_FILE.test(entry.name))
     .map((entry) => path.join(packageRoot, entry.name))
     .sort(compareAscii);
-
-  const relativeRoot = path.relative(sourceRoot, packageRoot);
-  const workspacePackage = !relativeRoot.split(path.sep).includes("node_modules");
-  if (files.length === 0 && workspacePackage) {
-    const repositoryLicense = path.join(sourceRoot, "LICENSE");
-    await access(repositoryLicense, constants.R_OK);
-    files = [repositoryLicense];
-  }
 
   if (files.length === 0) {
     throw new Error(`package has no LICENSE, COPYING, or NOTICE file: ${packageRoot}`);
@@ -135,7 +125,7 @@ function bundledCommentPackages(bundle) {
   return packages;
 }
 
-function internalOwner(sourceRoot, input) {
+function internalPackageName(sourceRoot, input) {
   for (const [workspace, name] of INTERNAL_WORKSPACES) {
     const directory = path.join(
       sourceRoot,
@@ -143,7 +133,7 @@ function internalOwner(sourceRoot, input) {
       workspace === "languageserver" ? "src" : "dist",
     );
     if (isInside(directory, input)) {
-      return { name, workspace };
+      return name;
     }
   }
   return null;
@@ -151,9 +141,6 @@ function internalOwner(sourceRoot, input) {
 
 async function externalOwner(sourceRoot, input) {
   const relative = path.relative(sourceRoot, input);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`bundle input resolves outside source tree: ${input}`);
-  }
   const { name, packagePath } = packagePathFromSourcePath(
     relative.split(path.sep).join("/"),
   );
@@ -226,9 +213,9 @@ async function collect(sourceRoot, bundle, metafile) {
     if (!isInside(sourceRoot, input)) {
       throw new Error(`bundle input resolves outside source tree: ${inputPath}`);
     }
-    const internal = internalOwner(sourceRoot, input);
+    const internal = internalPackageName(sourceRoot, input);
     if (internal) {
-      internalInputs.add(internal.name);
+      internalInputs.add(internal);
       continue;
     }
 
@@ -251,9 +238,10 @@ async function collect(sourceRoot, bundle, metafile) {
   }
 
   const comments = bundledCommentPackages(bundle);
-  const metafilePaths = [...sourcePackages.keys()].sort(compareAscii);
-  const commentPaths = [...comments.keys()].sort(compareAscii);
-  if (JSON.stringify(metafilePaths) !== JSON.stringify(commentPaths)) {
+  if (
+    comments.size !== sourcePackages.size ||
+    [...sourcePackages.keys()].some((lockPath) => !comments.has(lockPath))
+  ) {
     throw new Error("esbuild metafile and bundled source comments disagree");
   }
   for (const [lockPath, owner] of sourcePackages) {
@@ -303,10 +291,10 @@ async function collect(sourceRoot, bundle, metafile) {
       integrity: locked.integrity ?? null,
       bytesInOutput: owner.bytesInOutput,
       inputCount: owner.inputCount,
-      files: await licenseFiles(sourceRoot, owner.packageRoot),
+      files: await licenseFiles(owner.packageRoot),
     };
-    const previous = packages.get(key);
-    if (previous && JSON.stringify(previous) !== JSON.stringify(item)) {
+    // Each owner already represents a distinct lock path.
+    if (packages.has(key)) {
       throw new Error(`inconsistent duplicate package metadata: ${key}`);
     }
     packages.set(key, item);
@@ -391,9 +379,6 @@ async function main() {
   }
   const metafile = JSON.parse(metafileRaw.toString("utf8"));
   const evidence = await collect(sourceRoot, rebuiltBundle.toString("utf8"), metafile);
-  if (evidence.packages.length === 0) {
-    throw new Error("no production dependencies were discovered");
-  }
   const rendered = render(evidence.packages, revision);
   if (Buffer.byteLength(rendered) > MAX_OUTPUT_BYTES) {
     throw new Error(`generated notice exceeds ${MAX_OUTPUT_BYTES} bytes`);

@@ -22,7 +22,6 @@ in
 
   integrations = callFamilyPart ./integrations.nix {
     herdr = package;
-    inherit (release) platforms version;
   };
 
   wrappedPackage = callPackage ./wrapped-package.nix {

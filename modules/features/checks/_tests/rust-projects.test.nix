@@ -3,25 +3,19 @@
   lib,
   pkgs,
   repoRoot,
+  repositoryFiles,
 }:
 let
-  modulesRoot = repoRoot + "/modules";
   catalog = import ../_interface/rust-projects.nix {
-    inherit ciCheck lib pkgs;
+    inherit
+      ciCheck
+      lib
+      pkgs
+      repoRoot
+      ;
+    files = repositoryFiles;
   };
   inherit (catalog) projects;
-
-  sourceFiles = lib.filesystem.listFilesRecursive modulesRoot;
-  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
-  discoveredManifests = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.toml") sourceFiles
-  );
-  discoveredLockfiles = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.lock") sourceFiles
-  );
-  currentInventory = catalog.inventory {
-    inherit discoveredLockfiles discoveredManifests;
-  };
 
   localProjects = builtins.filter (project: !project.advisoryOnly) projects;
   advisoryOnlyProjects = builtins.filter (project: project.advisoryOnly) projects;
@@ -31,16 +25,12 @@ let
       project.manifest == null
       || project.buildVariants == [ ]
       || project.clippyVariants == [ ]
-      || !(builtins.isFunction project.platformPredicate)
+      || !(builtins.isBool project.enabled)
     ) localProjects
   );
   invalidAdvisoryOnlyProjects = map (project: project.name) (
     builtins.filter (
-      project:
-      project.manifest != null
-      || project.buildVariants != [ ]
-      || project.clippyVariants != [ ]
-      || project.packages != { }
+      project: project.manifest != null || project.buildVariants != [ ] || project.clippyVariants != [ ]
     ) advisoryOnlyProjects
   );
 
@@ -50,7 +40,6 @@ let
   clippyCheckNames = lib.concatMap (
     project: map (variant: variant.checkName) project.clippyVariants
   ) projects;
-  subjectNames = lib.concatMap (project: builtins.attrNames (project.subjects or { })) projects;
   invalidAdvisories = lib.concatMap (
     project:
     map
@@ -63,7 +52,7 @@ let
           advisory:
           !(builtins.isAttrs advisory)
           ||
-            lib.sort lib.lessThan (builtins.attrNames advisory) != [
+            builtins.attrNames advisory != [
               "expiresAt"
               "id"
               "reviewedAt"
@@ -79,7 +68,7 @@ let
 in
 {
   testProjectInventory = {
-    expr = currentInventory;
+    expr = catalog.inventory;
     expected = {
       manifests = {
         missing = [ ];
@@ -147,11 +136,6 @@ in
 
   testClippyCheckNamesAreUnique = {
     expr = catalog.duplicates clippyCheckNames;
-    expected = [ ];
-  };
-
-  testRustSubjectNamesAreUnique = {
-    expr = catalog.duplicates subjectNames;
     expected = [ ];
   };
 

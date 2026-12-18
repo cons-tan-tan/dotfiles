@@ -1,106 +1,59 @@
 {
   entityContexts,
-  featuresRoot,
+  contracts,
   flake,
   lib,
   pkgs,
 }:
 let
-  username = entityContexts.darwin.username;
-  subjectUsername = entityContexts.linuxX86.username;
-  standaloneLinuxResult = flake.homeConfigurations.${entityContexts.linuxX86.home.linux};
-  standaloneLinux = standaloneLinuxResult.config;
-  standaloneWsl = flake.homeConfigurations.${entityContexts.linuxX86.home.wsl}.config;
-  integratedWslSystem = flake.nixosConfigurations.${entityContexts.linuxX86.nixosWsl}.config;
-  integratedWsl = integratedWslSystem.home-manager.users.${subjectUsername};
-  integratedWslAarch64System =
-    flake.nixosConfigurations.${entityContexts.linuxAarch64.nixosWsl}.config;
+  inherit (entityContexts) linuxX86;
+  inherit (entityContexts.darwin) username;
+  integratedWslSystem = flake.nixosConfigurations.${linuxX86.nixosWsl}.config;
   darwinResult = flake.darwinConfigurations.${entityContexts.darwin.darwin};
   darwinSystem = darwinResult.config;
-  darwin = darwinSystem.home-manager.users.${entityContexts.darwin.username};
 
-  mkContract =
-    {
-      actual,
-      expected,
-      name,
-    }:
-    assert lib.assertMsg (actual == expected) ''
-      ${name} Platform contract mismatch:
-      expected ${builtins.toJSON expected}
-      actual ${builtins.toJSON actual}
-    '';
-    pkgs.runCommand "${name}-platform-contract" { } ''touch "$out"'';
-
-  contractSuffix = ".platform-contract.nix";
-  contractFiles = builtins.filter (
-    path: lib.hasSuffix contractSuffix (baseNameOf path) && lib.hasInfix "/_tests/" (toString path)
-  ) (lib.filesystem.listFilesRecursive featuresRoot);
-  contractName = path: lib.removeSuffix contractSuffix (baseNameOf path);
-  contractNames = map contractName contractFiles;
-  duplicateNames = builtins.filter (
-    name: builtins.length (builtins.filter (candidate: candidate == name) contractNames) > 1
-  ) (lib.unique contractNames);
   context = {
     inherit
-      darwin
       darwinResult
       darwinSystem
-      integratedWsl
-      integratedWslAarch64System
       integratedWslSystem
       lib
-      standaloneLinux
-      standaloneLinuxResult
-      standaloneWsl
       username
       ;
+    darwin = darwinSystem.home-manager.users.${username};
+    integratedWsl = integratedWslSystem.home-manager.users.${linuxX86.username};
+    integratedWslAarch64System =
+      flake.nixosConfigurations.${entityContexts.linuxAarch64.nixosWsl}.config;
+    standaloneLinux = flake.homeConfigurations.${linuxX86.home.linux}.config;
+    standaloneWsl = flake.homeConfigurations.${linuxX86.home.wsl}.config;
   };
-  loadContract =
-    path:
+  check =
+    { name, source }:
     let
-      declaration = import path;
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name context
-      ) (builtins.attrNames functionArgs);
-      name = contractName path;
-      descriptor =
-        if builtins.isFunction declaration then
-          declaration (builtins.intersectAttrs functionArgs context)
-        else
-          declaration;
-      descriptorNames = if builtins.isAttrs descriptor then builtins.attrNames descriptor else [ ];
+      descriptor = import ../../checks/_lib/call-descriptor.nix {
+        inherit context source;
+        kind = "Platform contract";
+      };
     in
-    if missingRequiredArgs != [ ] then
-      throw "${toString path} requires unavailable Platform contract arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if !builtins.isAttrs descriptor then
-      throw "${toString path} must return a Platform contract descriptor"
+    if !builtins.isAttrs descriptor then
+      throw "${toString source} must return a Platform contract descriptor"
     else if
-      descriptorNames != [
+      builtins.attrNames descriptor != [
         "actual"
         "expected"
       ]
     then
-      throw "${toString path} Platform contract descriptor must contain exactly actual and expected"
+      throw "${toString source} Platform contract descriptor must contain exactly actual and expected"
     else
-      mkContract {
-        inherit (descriptor) actual expected;
+      {
         inherit name;
+        path =
+          assert lib.assertMsg (descriptor.actual == descriptor.expected) ''
+            ${name} Platform contract mismatch:
+            expected ${builtins.toJSON descriptor.expected}
+            actual ${builtins.toJSON descriptor.actual}
+          '';
+          pkgs.runCommand "${name}-platform-contract" { } ''touch "$out"'';
       };
-  validation =
-    if contractFiles == [ ] then
-      throw "No Feature-owned Platform contracts were discovered"
-    else if duplicateNames != [ ] then
-      throw "Duplicate Feature-owned Platform contract names: ${builtins.toJSON duplicateNames}"
-    else
-      null;
 in
-builtins.seq validation (
-  pkgs.linkFarm "platform-feature-contract" (
-    map (path: {
-      name = contractName path;
-      path = loadContract path;
-    }) contractFiles
-  )
-)
+pkgs.linkFarm "platform-feature-contract" (map check contracts)

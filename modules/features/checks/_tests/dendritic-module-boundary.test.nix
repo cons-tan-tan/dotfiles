@@ -2,15 +2,13 @@
   inputs,
   lib,
   repoRoot,
+  repositoryFiles,
 }:
 let
   modulesRoot = repoRoot + "/modules";
-  allNixFiles = builtins.filter (path: lib.hasSuffix ".nix" (toString path)) (
-    lib.filesystem.listFilesRecursive modulesRoot
-  );
-  allBatsFiles = builtins.filter (path: lib.hasSuffix ".bats" (toString path)) (
-    lib.filesystem.listFilesRecursive repoRoot
-  );
+  allNixFiles = builtins.filter (
+    path: lib.hasSuffix ".nix" (toString path)
+  ) repositoryFiles.moduleFiles;
   expectedModuleFiles = builtins.filter (path: !lib.hasInfix "/_" (toString path)) allNixFiles;
   actualModuleFiles = inputs.import-tree.leaves modulesRoot;
   isSupportPath =
@@ -23,21 +21,7 @@ let
       value = import path;
     in
     builtins.isFunction value || (builtins.isAttrs value && builtins.attrNames value != [ ]);
-  architectureSourceFiles = [
-    (repoRoot + "/flake.nix")
-  ]
-  ++ builtins.filter (path: lib.hasSuffix ".nix" (toString path)) (
-    lib.filesystem.listFilesRecursive modulesRoot
-  );
-  matchingFilesBy =
-    files: predicate:
-    builtins.concatMap (
-      path:
-      let
-        contents = builtins.readFile path;
-      in
-      lib.optional (predicate contents) (relativePath path)
-    ) files;
+  architectureSourceFiles = [ (repoRoot + "/flake.nix") ] ++ allNixFiles;
   sanitizeNixSource =
     source:
     let
@@ -81,13 +65,14 @@ let
           else
             emit blank { }
         else if accumulator.state == "indented-string" then
-          if token.character == "'" && token.nextCharacter == "'" && !escapedIndentedCharacter then
-            emit blank {
-              state = "normal";
-              skip = 1;
-            }
-          else if token.character == "'" && token.nextCharacter == "'" && escapedIndentedCharacter then
-            emit blank { skip = 2; }
+          if token.character == "'" && token.nextCharacter == "'" then
+            if escapedIndentedCharacter then
+              emit blank { skip = 2; }
+            else
+              emit blank {
+                state = "normal";
+                skip = 1;
+              }
           else
             emit blank { }
         else if token.character == "#" then
@@ -138,19 +123,22 @@ let
           ]
           (sanitizeNixSource contents);
     in
-    builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
-    != null;
-  broadUnfreePolicyFiles = matchingFilesBy productionArchitectureSourceFiles hasBroadUnfreePolicy;
+    # Sanitizing only blanks characters, so an absent key cannot appear later.
+    lib.hasInfix "allowUnfree" contents
+    &&
+      builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
+      != null;
+  broadUnfreePolicyFiles = map relativePath (
+    builtins.filter (
+      path: hasBroadUnfreePolicy (builtins.readFile path)
+    ) productionArchitectureSourceFiles
+  );
 in
 {
   testBatsSourcesStayWithFeatureOwner = {
-    expr = map relativePath (
-      builtins.filter (
-        path:
-        !(lib.hasPrefix "${toString modulesRoot}/features/" (toString path))
-        || !(lib.hasInfix "/_tests/" (toString path))
-      ) allBatsFiles
-    );
+    expr = builtins.filter (
+      path: !(lib.hasPrefix "modules/features/" path && lib.hasInfix "/_tests/" path)
+    ) repositoryFiles.batsFiles;
     expected = [ ];
   };
 
@@ -192,6 +180,9 @@ in
       ("option = \"allow" + "Unfree = true;\";")
       ("/* allow" + "Unfree = true; */")
       ("allow" + "UnfreePredicate = package: package.pname == \"example\";")
+      "unrelated = true;"
+      "script = ''allowUnfree = true;'';"
+      "script = ''example''; allowUnfree /* policy */ = true;"
     ];
     expected = [
       true
@@ -203,6 +194,9 @@ in
       false
       false
       false
+      false
+      false
+      true
     ];
   };
 }

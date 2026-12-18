@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 setup() {
-  local repo_root=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+  local repo_root=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
   wrapper="$repo_root/modules/features/platform/wsl/_scripts/wsl-compact.sh"
   export script='/mnt/c/User Files/Compact-WslDisk.ps1'
   export WSL_DISTRO_NAME=DifferentDistro

@@ -19,20 +19,16 @@ if [[ $state_directory != /* ]]; then
   exit 2
 fi
 
+query=(timeout --signal=TERM --kill-after=30s "$query_timeout" "$growth_checker")
+paths=(--state-directory "$state_directory" --store-path "$store_path")
+
 case $action in
 check)
-  if timeout --signal=TERM --kill-after=30s "$query_timeout" \
-    "$growth_checker" check \
-    --state-directory "$state_directory" \
-    --store-path "$store_path" \
+  if "${query[@]}" check "${paths[@]}" \
     --growth-threshold-bytes "$threshold_bytes" \
     --maximum-age-seconds "$maximum_age_seconds" \
     --retry-interval-seconds "$retry_interval_seconds"; then
     "${cleanup_command[@]}"
-    exec timeout --signal=TERM --kill-after=30s "$query_timeout" \
-      "$growth_checker" record \
-      --state-directory "$state_directory" \
-      --store-path "$store_path"
   else
     status=$?
     # A status of one is the checker's normal "cleanup not needed" result.
@@ -40,14 +36,11 @@ check)
     exit "$status"
   fi
   ;;
-record)
-  exec timeout --signal=TERM --kill-after=30s "$query_timeout" \
-    "$growth_checker" record \
-    --state-directory "$state_directory" \
-    --store-path "$store_path"
-  ;;
+record) ;;
 *)
   echo "unknown action: $action" >&2
   usage
   ;;
 esac
+
+exec "${query[@]}" record "${paths[@]}"

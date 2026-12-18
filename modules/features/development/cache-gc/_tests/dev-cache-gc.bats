@@ -2,7 +2,7 @@
 
 setup() {
   [[ "$OSTYPE" == linux* ]] || skip "requires Linux process and mount information"
-  local repo_root=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+  local repo_root=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
   script="$repo_root/modules/features/development/cache-gc/_scripts/dev-cache-gc.py"
   test_home="$BATS_TEST_TMPDIR/user"
   npm_tmp="$test_home/.npm/_cacache/tmp"

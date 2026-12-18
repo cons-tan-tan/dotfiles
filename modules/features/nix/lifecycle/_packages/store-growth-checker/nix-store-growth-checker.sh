@@ -25,8 +25,11 @@ is_uint63() {
   [[ $value < $maximum || $value == "$maximum" ]]
 }
 
-is_positive_uint63() {
-  [[ $1 != 0 ]] && is_uint63 "$1"
+require_positive() {
+  if [[ $2 == 0 ]] || ! is_uint63 "$2"; then
+    echo "$1 must be a positive integer for check" >&2
+    exit 2
+  fi
 }
 
 command=${1:-}
@@ -41,36 +44,18 @@ retry_interval_seconds=
 
 while (($# > 0)); do
   case "$1" in
-  --state-directory)
-    (($# >= 2)) || usage
-    state_directory=$2
-    shift 2
-    ;;
-  --store-path)
-    (($# >= 2)) || usage
-    store_path=$2
-    shift 2
-    ;;
-  --growth-threshold-bytes)
-    (($# >= 2)) || usage
-    growth_threshold_bytes=$2
-    shift 2
-    ;;
-  --maximum-age-seconds)
-    (($# >= 2)) || usage
-    maximum_age_seconds=$2
-    shift 2
-    ;;
-  --retry-interval-seconds)
-    (($# >= 2)) || usage
-    retry_interval_seconds=$2
-    shift 2
-    ;;
+  --state-directory) state_directory=${2-} ;;
+  --store-path) store_path=${2-} ;;
+  --growth-threshold-bytes) growth_threshold_bytes=${2-} ;;
+  --maximum-age-seconds) maximum_age_seconds=${2-} ;;
+  --retry-interval-seconds) retry_interval_seconds=${2-} ;;
   *)
     echo "unknown argument: $1" >&2
     usage
     ;;
   esac
+  (($# >= 2)) || usage
+  shift 2
 done
 
 case "$command" in
@@ -89,19 +74,15 @@ if [[ $store_path != /* || ! -d $store_path ]]; then
   echo "--store-path must name an existing absolute directory" >&2
   exit 2
 fi
-if [[ $command == check ]] && ! is_positive_uint63 "$growth_threshold_bytes"; then
-  echo "--growth-threshold-bytes must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == check ]] && ! is_positive_uint63 "$maximum_age_seconds"; then
-  echo "--maximum-age-seconds must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == check ]] && ! is_positive_uint63 "$retry_interval_seconds"; then
-  echo "--retry-interval-seconds must be a positive integer for check" >&2
-  exit 2
-fi
-if [[ $command == record && (-n $growth_threshold_bytes || -n $maximum_age_seconds || -n $retry_interval_seconds) ]]; then
+if [[ $command == check ]]; then
+  # The runner reserves status 1 for the explicit "no cleanup" exits below.
+  # A failed command, including one inside a function, must fail the service.
+  set -E
+  trap 'if (( $? == 1 )); then exit 2; fi' ERR
+  require_positive --growth-threshold-bytes "$growth_threshold_bytes"
+  require_positive --maximum-age-seconds "$maximum_age_seconds"
+  require_positive --retry-interval-seconds "$retry_interval_seconds"
+elif [[ -n $growth_threshold_bytes || -n $maximum_age_seconds || -n $retry_interval_seconds ]]; then
   echo "growth, maximum age, and retry options are only valid for check" >&2
   exit 2
 fi
@@ -133,22 +114,32 @@ store_mtime() {
 }
 
 store_nar_bytes() {
+  local bytes
   local json_format_arguments=()
 
   if [[ ${NIX_STORE_GROWTH_JSON_FORMAT_1:-false} == true ]]; then
     json_format_arguments=(--json-format 1)
   fi
-  "${NIX_STORE_GROWTH_NIX:-nix}" path-info --store daemon --json \
-    "${json_format_arguments[@]}" --all |
-    jq --exit-status --raw-output '
-    if type != "object" then
-      error("nix path-info did not return an object")
-    elif all(.[]; (.narSize | type) == "number" and .narSize >= 0) then
-      [.[] | .narSize] | add // 0
-    else
-      error("nix path-info returned an invalid narSize")
-    end
-  '
+  bytes=$(
+    "${NIX_STORE_GROWTH_NIX:-nix}" path-info --store daemon --json \
+      "${json_format_arguments[@]}" --all |
+      jq --exit-status --raw-output '
+        def checked_size:
+          if type == "number" and . >= 0 then .
+          else error("nix path-info returned an invalid narSize")
+          end;
+        if type != "object" then
+          error("nix path-info did not return an object")
+        else
+          add(.[].narSize | checked_size) // 0
+        end
+      '
+  ) || return
+  is_uint63 "$bytes" || {
+    echo "invalid Nix store NAR size: $bytes" >&2
+    return 2
+  }
+  printf '%s\n' "$bytes"
 }
 
 write_state() {
@@ -192,10 +183,6 @@ record_baseline() {
   # remains visible to the next check instead of being hidden by this record.
   observed_mtime=$(store_mtime)
   current_bytes=$(store_nar_bytes)
-  is_uint63 "$current_bytes" || {
-    echo "invalid Nix store NAR size: $current_bytes" >&2
-    exit 2
-  }
 
   write_state "$current_bytes" "$observed_mtime" "$last_success_epoch" "$last_trigger_epoch"
   printf '%s: %s bytes\n' "$message" "$current_bytes"
@@ -246,10 +233,6 @@ if [[ $observed_mtime == "$previous_mtime" ]]; then
 fi
 
 current_bytes=$(store_nar_bytes)
-is_uint63 "$current_bytes" || {
-  echo "invalid Nix store NAR size: $current_bytes" >&2
-  exit 2
-}
 
 if ((current_bytes < baseline_bytes)); then
   # Accommodate a manual or externally initiated GC without repeatedly

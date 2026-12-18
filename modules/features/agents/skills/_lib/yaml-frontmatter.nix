@@ -10,10 +10,9 @@ rec {
 
   utf8CodePointLength =
     text:
-    let
-      bytes = lib.genList (index: builtins.substring index 1 text) (builtins.stringLength text);
-    in
-    builtins.length (lib.filter (byte: !builtins.elem byte utf8ContinuationBytes) bytes);
+    builtins.stringLength (
+      builtins.replaceStrings utf8ContinuationBytes (map (_: "") utf8ContinuationBytes) text
+    );
 
   trimLeft =
     text:
@@ -47,45 +46,23 @@ rec {
 
   isYamlBlockEmptyLine = line: builtins.match "^ *$" line != null;
 
-  leadingSpaceCount =
-    text:
-    let
-      length = builtins.stringLength text;
-      count =
-        index:
-        if index < length && builtins.substring index 1 text == " " then count (index + 1) else index;
-    in
-    count 0;
-
-  removeLeadingSpaces =
-    count: text:
-    if count == 0 || !lib.hasPrefix " " text then
-      text
-    else
-      removeLeadingSpaces (count - 1) (lib.removePrefix " " text);
-
-  # YAML の plain / quoted scalar にある、quote 外の inline comment だけを
-  # 除く。UTF-8 の非ASCII byteは構文判定せず、そのまま連結する。
+  # 引用符の外で、行頭か空白の直後にある # からコメントが始まる。
+  # 構文の判定には ASCII だけを使い、UTF-8 の値は元の文字列から切り出す。
   stripYamlInlineComment =
     text:
     let
       normalized = trimWhitespace text;
       length = builtins.stringLength normalized;
-      quoteStyle =
-        if lib.hasPrefix "'" normalized then
-          "single"
-        else if lib.hasPrefix "\"" normalized then
-          "double"
-        else
-          "plain";
+      first = builtins.substring 0 1 normalized;
+      quote = if first == "'" || first == "\"" then first else null;
       scan =
-        index: inSingleQuote: inDoubleQuote: escaped: result:
+        index: quoted: escaped:
         if index >= length then
-          trimRight result
+          normalized
         else
           let
             character = builtins.substring index 1 normalized;
-            nextCharacter = if index + 1 < length then builtins.substring (index + 1) 1 normalized else "";
+            nextCharacter = builtins.substring (index + 1) 1 normalized;
             previousIsWhitespace =
               index == 0
               || builtins.elem (builtins.substring (index - 1) 1 normalized) [
@@ -93,70 +70,66 @@ rec {
                 "\t"
               ];
           in
-          if !inSingleQuote && !inDoubleQuote && character == "#" && previousIsWhitespace then
-            trimRight result
-          else if inSingleQuote && character == "'" && nextCharacter == "'" then
-            scan (index + 2) true false false (result + "''")
-          else if quoteStyle == "single" && character == "'" then
-            scan (index + 1) (!inSingleQuote) false false (result + character)
-          else if quoteStyle == "double" && character == "\"" && !escaped then
-            scan (index + 1) false (!inDoubleQuote) false (result + character)
+          if !quoted && character == "#" && previousIsWhitespace then
+            trimRight (builtins.substring 0 index normalized)
+          else if quoted && quote == "'" && character == "'" && nextCharacter == "'" then
+            scan (index + 2) true false
+          else if character == quote && !escaped then
+            scan (index + 1) (!quoted) false
           else
-            scan (index + 1) inSingleQuote inDoubleQuote (inDoubleQuote && character == "\\" && !escaped) (
-              result + character
-            );
+            scan (index + 1) quoted (quoted && quote == "\"" && character == "\\" && !escaped);
     in
-    scan 0 false false false "";
+    if lib.hasInfix "#" normalized then scan 0 false false else normalized;
 
   takeWhile =
     predicate: values:
-    if values == [ ] || !predicate (builtins.head values) then
-      [ ]
-    else
-      [ (builtins.head values) ] ++ takeWhile predicate (builtins.tail values);
+    let
+      length = lib.lists.findFirstIndex (value: !predicate value) (builtins.length values) values;
+    in
+    lib.take length values;
 
   splitTrailingBlankLines =
     lines:
     let
-      reversed = lib.reverseList lines;
-      drop =
-        count: remaining:
-        if remaining != [ ] && isYamlBlockEmptyLine (builtins.head remaining) then
-          drop (count + 1) (builtins.tail remaining)
-        else
-          {
-            core = lib.reverseList remaining;
-            trailingBlankCount = count;
-          };
+      trailingBlankCount = lib.foldl' (
+        count: line: if isYamlBlockEmptyLine line then count + 1 else 0
+      ) 0 lines;
     in
-    drop 0 reversed;
+    {
+      inherit trailingBlankCount;
+      core = lib.take (builtins.length lines - trailingBlankCount) lines;
+    };
 
   foldYamlBlockLines =
     lines:
     let
       isEmpty = isYamlBlockEmptyLine;
       isMoreIndented = line: !isEmpty line && (lib.hasPrefix " " line || lib.hasPrefix "\t" line);
-      fold =
-        current: remaining:
-        if remaining == [ ] then
-          current
-        else
-          let
-            next = builtins.head remaining;
-            nextNonEmpty = lib.findFirst (line: !isEmpty line) null remaining;
-            separator =
-              if isEmpty current then
-                "\n"
-              else if isEmpty next then
-                if isMoreIndented current || (nextNonEmpty != null && isMoreIndented nextNonEmpty) then "\n" else ""
-              else if isMoreIndented current || isMoreIndented next then
-                "\n"
-              else
-                " ";
-          in
-          current + separator + fold next (builtins.tail remaining);
+      length = builtins.length lines;
+      appendSeparator =
+        index: current:
+        let
+          next = builtins.elemAt lines (index + 1);
+          nextNonEmpty =
+            if isEmpty next then
+              lib.findFirst (line: !isEmpty line) null (lib.drop (index + 2) lines)
+            else
+              next;
+          separator =
+            if index + 1 == length then
+              ""
+            else if
+              isEmpty current || isMoreIndented current || (nextNonEmpty != null && isMoreIndented nextNonEmpty)
+            then
+              "\n"
+            else if isEmpty next then
+              ""
+            else
+              " ";
+        in
+        current + separator;
     in
-    if lines == [ ] then "" else fold (builtins.head lines) (builtins.tail lines);
+    lib.concatStrings (lib.imap0 appendSeparator lines);
 
   normalizeText =
     text:
@@ -175,224 +148,165 @@ rec {
 
   # SKILL.md を YAML frontmatter と本文に分ける。frontmatter が無い場合は
   # 全体を本文として扱う。
-  splitFrontmatter =
+  parseFrontmatter =
     text:
     let
       normalized = normalizeText text;
-      lines = lib.splitString "\n" normalized;
-      hasOpeningDelimiter = lines != [ ] && builtins.head lines == "---";
-      findClosingDelimiter =
-        frontmatterLines: remaining:
-        if remaining == [ ] then
-          null
-        else if builtins.head remaining == "---" then
-          {
-            inherit frontmatterLines;
-            bodyLines = builtins.tail remaining;
-          }
-        else
-          findClosingDelimiter (frontmatterLines ++ [ (builtins.head remaining) ]) (builtins.tail remaining);
-      split = if hasOpeningDelimiter then findClosingDelimiter [ ] (builtins.tail lines) else null;
+      # The extra newline also matches a closing delimiter at EOF.
+      padded = normalized + "\n";
+      delimiter = "\n---\n";
+      sections = lib.splitString delimiter (lib.removePrefix "---" padded);
+      content = lib.removePrefix "\n" (builtins.head sections);
+      rest = builtins.tail sections;
     in
-    if hasOpeningDelimiter && split == null then
-      throw "unterminated skill frontmatter"
-    else if split == null then
+    if !lib.hasPrefix "---\n" padded then
       {
         frontmatter = "";
         body = normalized;
+        lines = [ ];
       }
+    else if rest == [ ] then
+      throw "unterminated skill frontmatter"
     else
       {
-        frontmatter = "---\n${lib.concatStringsSep "\n" split.frontmatterLines}\n---\n";
-        body = lib.concatStringsSep "\n" split.bodyLines;
+        lines = lib.splitString "\n" content;
+        frontmatter = renderFrontmatter content;
+        body = lib.removeSuffix "\n" (lib.concatStringsSep delimiter rest);
       };
+
+  renderFrontmatter = content: "---\n${content}\n---\n";
+
+  splitFrontmatter = text: removeAttrs (parseFrontmatter text) [ "lines" ];
 
   setFrontmatterField =
     key: value: original:
     let
-      s = splitFrontmatter original;
+      parsed = parseFrontmatter original;
       fieldLine = "${key}: ${value}";
       hasField = line: lib.hasPrefix "${key}:" line;
-    in
-    if s.frontmatter == "" then
-      "---\n${fieldLine}\n---\n${s.body}"
-    else
-      let
-        lines = lib.splitString "\n" s.frontmatter;
-        hasExistingField = lib.any hasField lines;
-        updateState =
-          state: line:
+      update =
+        state: line:
+        if state.skipContinuation && isContinuation line then
+          state
+        else
           let
-            isContinuation = line == "" || lib.hasPrefix " " line || lib.hasPrefix "\t" line;
+            replace = hasField line;
           in
-          if state.skipContinuation && isContinuation then
-            state
-          else if hasField line then
-            {
-              skipContinuation = true;
-              lines = state.lines ++ [ fieldLine ];
-            }
-          else
-            {
-              skipContinuation = false;
-              lines = state.lines ++ [ line ];
-            };
-        updatedLinesWithState =
-          if hasExistingField then
-            lib.foldl' updateState {
-              skipContinuation = false;
-              lines = [ ];
-            } lines
-          else
-            {
-              skipContinuation = false;
-              lines = [
-                (builtins.head lines)
-                fieldLine
-              ]
-              ++ builtins.tail lines;
-            };
-        updatedLines = updatedLinesWithState.lines;
-      in
-      lib.concatStringsSep "\n" updatedLines + s.body;
+          {
+            skipContinuation = replace;
+            lines = state.lines ++ [ (if replace then fieldLine else line) ];
+          };
+      updated =
+        if lib.any hasField parsed.lines then
+          (lib.foldl' update {
+            skipContinuation = false;
+            lines = [ ];
+          } parsed.lines).lines
+        else
+          [ fieldLine ] ++ parsed.lines;
+    in
+    renderFrontmatter (lib.concatStringsSep "\n" updated) + parsed.body;
+
+  isContinuation = line: line == "" || lib.hasPrefix " " line || lib.hasPrefix "\t" line;
+
+  fieldNamePattern = "[A-Za-z0-9_-]+";
+  isFrontmatterFieldName = name: builtins.match "^${fieldNamePattern}$" name != null;
+  fieldName =
+    line:
+    let
+      match = builtins.match "^(${fieldNamePattern}):.*$" line;
+    in
+    if match == null then null else builtins.head match;
 
   # top-level frontmatter のうち許可した field とその継続行だけを残す。
   # 未知の YAML 構文を field の継続として扱わないことで fail closed にする。
-  filterFrontmatterFields =
+  selectFrontmatterFields =
     allowedFields: original:
     let
-      s = splitFrontmatter original;
-      frontmatterContent = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" frontmatterContent;
-      filterState =
+      source = parseFrontmatter original;
+      scan =
         state: line:
         let
-          fieldMatch = builtins.match "^([A-Za-z0-9_-]+):.*$" line;
-          isField = fieldMatch != null;
-          isIndented = lib.hasPrefix " " line || lib.hasPrefix "\t" line;
-          isIgnorableTopLevel = line == "" || lib.hasPrefix "#" line;
+          name = fieldName line;
+          trimmed = trimLeft line;
+          supported =
+            name != null
+            || trimmed == ""
+            || lib.hasPrefix "#" trimmed
+            || (state.fields != [ ] && isContinuation line);
           keep =
-            if isField then
-              builtins.elem (builtins.head fieldMatch) allowedFields
-            else if !isIndented && !isIgnorableTopLevel then
-              false
+            if name != null then
+              builtins.elem name allowedFields
             else
-              state.keep;
+              state.keep && (isContinuation line || lib.hasPrefix "#" line);
         in
         {
           inherit keep;
           lines = state.lines ++ lib.optional keep line;
+          fields = state.fields ++ lib.optional (name != null) name;
+          invalidLines = state.invalidLines ++ lib.optional (!supported) line;
         };
-      filtered = lib.foldl' filterState {
+      result = lib.foldl' scan {
         keep = false;
         lines = [ ];
-      } lines;
+        fields = [ ];
+        invalidLines = [ ];
+      } source.lines;
     in
-    if s.frontmatter == "" then
-      original
-    else
-      "---\n${lib.concatStringsSep "\n" filtered.lines}\n---\n${s.body}";
-
-  frontmatterFieldNames =
-    original:
-    let
-      s = splitFrontmatter original;
-      frontmatterContent = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" frontmatterContent;
-      parsed =
-        lib.foldl'
-          (
-            state: line:
-            let
-              fieldMatch = builtins.match "^([A-Za-z0-9_-]+):.*$" line;
-              isIndented = lib.hasPrefix " " line || lib.hasPrefix "\t" line;
-              isIgnorable = trimWhitespace line == "" || lib.hasPrefix "#" (trimLeft line);
-            in
-            if fieldMatch != null then
-              {
-                hasField = true;
-                fields = state.fields ++ [ (builtins.head fieldMatch) ];
-                invalidLines = state.invalidLines;
-              }
-            else if isIgnorable || (isIndented && state.hasField) then
-              state
-            else
-              state
-              // {
-                invalidLines = state.invalidLines ++ [ line ];
-              }
-          )
-          {
-            hasField = false;
-            fields = [ ];
-            invalidLines = [ ];
-          }
-          lines;
-    in
-    assert lib.assertMsg (parsed.invalidLines == [ ])
-      "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " parsed.invalidLines}";
-    lib.unique parsed.fields;
-
-  isFrontmatterFieldName = name: builtins.match "^[A-Za-z0-9_-]+$" name != null;
-
-  findFrontmatterFields =
-    key: text:
-    let
-      s = splitFrontmatter text;
-      content = lib.removeSuffix "\n---\n" (lib.removePrefix "---\n" s.frontmatter);
-      lines = lib.splitString "\n" content;
-      findAll =
-        remaining:
-        if remaining == [ ] then
-          [ ]
+    {
+      inherit (source) frontmatter;
+      fields =
+        assert lib.assertMsg (result.invalidLines == [ ])
+          "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " result.invalidLines}";
+        lib.unique result.fields;
+      filtered =
+        if source.frontmatter == "" then
+          original
         else
-          let
-            line = builtins.head remaining;
-            match = builtins.match "^${key}:[ ]*(.*)$" line;
-            rest = findAll (builtins.tail remaining);
-          in
-          if match != null then
-            [
-              {
-                inlineValue = builtins.head match;
-                continuation = takeWhile (
-                  continuationLine:
-                  continuationLine == "" || lib.hasPrefix " " continuationLine || lib.hasPrefix "\t" continuationLine
-                ) (builtins.tail remaining);
-              }
-            ]
-            ++ rest
-          else
-            rest;
-    in
-    if s.frontmatter == "" then [ ] else findAll lines;
+          renderFrontmatter (lib.concatStringsSep "\n" result.lines) + source.body;
+    };
+
+  filterFrontmatterFields =
+    allowedFields: original: (selectFrontmatterFields allowedFields original).filtered;
+  frontmatterFieldNames = original: (selectFrontmatterFields [ ] original).fields;
+
+  findFieldsInLines =
+    key: lines:
+    lib.concatLists (
+      lib.imap0 (
+        index: line:
+        let
+          match = builtins.match "^${key}:[ ]*(.*)$" line;
+        in
+        lib.optional (match != null) {
+          inlineValue = builtins.head match;
+          continuation = takeWhile isContinuation (lib.drop (index + 1) lines);
+        }
+      ) lines
+    );
+
+  findFrontmatterFields = key: text: findFieldsInLines key (parseFrontmatter text).lines;
 
   frontmatterStringValue =
     field:
     let
-      inlineValue = trimWhitespace (stripYamlInlineComment field.inlineValue);
+      inlineValue = stripYamlInlineComment field.inlineValue;
       isBlockScalar = builtins.match "^[|>]([+-]?[1-9]?|[1-9][+-]?)$" inlineValue != null;
-      indicatorCharacters = lib.genList (index: builtins.substring index 1 inlineValue) (
-        builtins.stringLength inlineValue
+      explicitIndent = lib.findFirst (character: builtins.match "^[1-9]$" character != null) null (
+        lib.stringToCharacters inlineValue
       );
-      explicitIndentCharacter = lib.findFirst (
-        character: builtins.match "^[1-9]$" character != null
-      ) null indicatorCharacters;
       firstContentLine = lib.findFirst (line: !isYamlBlockEmptyLine line) null field.continuation;
-      blockIndent =
-        if explicitIndentCharacter != null then
-          builtins.fromJSON explicitIndentCharacter
+      indent =
+        if explicitIndent != null then
+          lib.strings.replicate (builtins.fromJSON explicitIndent) " "
         else if firstContentLine != null then
-          leadingSpaceCount firstContentLine
+          builtins.head (builtins.match "( *).*" firstContentLine)
         else
-          0;
+          "";
       hasValidBlockIndent =
-        blockIndent > 0
-        && lib.all (
-          line:
-          isYamlBlockEmptyLine line || (!lib.hasPrefix "\t" line && leadingSpaceCount line >= blockIndent)
-        ) field.continuation;
-      decodedBlockLines = map (removeLeadingSpaces blockIndent) field.continuation;
+        indent != ""
+        && lib.all (line: isYamlBlockEmptyLine line || lib.hasPrefix indent line) field.continuation;
+      decodedBlockLines = map (builtins.substring (builtins.stringLength indent) (-1)) field.continuation;
       blockHasValue = lib.any (line: trimWhitespace line != "") decodedBlockLines;
       keepTrailingLines = lib.hasInfix "+" inlineValue;
       stripTrailingLines = lib.hasInfix "-" inlineValue;
@@ -409,7 +323,7 @@ rec {
           1 + splitBlockLines.trailingBlankCount
         else
           1;
-      blockValue = blockContent + lib.concatStrings (lib.replicate trailingNewlineCount "\n");
+      blockValue = blockContent + lib.strings.replicate trailingNewlineCount "\n";
       isDoubleQuoted =
         builtins.stringLength inlineValue >= 2
         && lib.hasPrefix "\"" inlineValue
@@ -427,21 +341,8 @@ rec {
         && lib.hasPrefix "'" inlineValue
         && lib.hasSuffix "'" inlineValue;
       singleQuotedInner = lib.removeSuffix "'" (lib.removePrefix "'" inlineValue);
-      singleQuotedInnerLength = builtins.stringLength singleQuotedInner;
       hasValidSingleQuotePairs =
-        let
-          scan =
-            index:
-            if index >= singleQuotedInnerLength then
-              true
-            else if builtins.substring index 1 singleQuotedInner == "'" then
-              index + 1 < singleQuotedInnerLength
-              && builtins.substring (index + 1) 1 singleQuotedInner == "'"
-              && scan (index + 2)
-            else
-              scan (index + 1);
-        in
-        scan 0;
+        !lib.hasInfix "'" (builtins.replaceStrings [ "''" ] [ "" ] singleQuotedInner);
       singleQuotedValue = builtins.replaceStrings [ "''" ] [ "'" ] singleQuotedInner;
       lowerValue = lib.toLower inlineValue;
       isNonStringPlainScalar =

@@ -1,22 +1,16 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/pi/_packages/pi/package-manager.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/pi/_packages/pi/package-manager.sh"
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 
   write_bash_stub "$TEST_TMPDIR/pnpm" <<'SH'
 env | sort >"$TEST_TMPDIR/env"
 printf 'arg:%s\n' "$@" >"$TEST_TMPDIR/args"
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 @test "isolates pnpm state and forwards arguments" {

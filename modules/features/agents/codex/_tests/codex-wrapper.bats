@@ -1,23 +1,17 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/codex/_packages/codex/codex-wrapper.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/codex/_packages/codex/codex-wrapper.sh"
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
   unset HERDR_ENV
 
   write_bash_stub "$TEST_TMPDIR/codex" <<'SH'
 printf 'arg:%s\n' "$@" >"$TEST_TMPDIR/result"
 exit "${CODEX_TEST_EXIT_STATUS:-0}"
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 run_wrapper() {
@@ -74,11 +68,9 @@ run_wrapper() {
 }
 
 @test "Nix package pins the Codex child instead of using runtime overrides" {
-  if [[ -z ${CODEX_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "CODEX_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture CODEX_WRAPPER_TEST_PACKAGE "Codex wrapper"
 
-  run env TEST_TMPDIR="$TEST_TMPDIR" HERDR_ENV=1 CODEX_BIN=/missing/codex \
+  run env HERDR_ENV=1 CODEX_BIN=/missing/codex \
     "$CODEX_WRAPPER_TEST_PACKAGE/bin/codex" package-arg
 
   [ "$status" -eq 0 ]

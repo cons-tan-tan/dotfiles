@@ -5,28 +5,14 @@
 }:
 let
   lib = import (nixpkgsPath + "/lib");
-  sourceRoot = repoRoot + "/modules/features/agents/skills/_lib";
-  fm =
-    (import (sourceRoot + "/yaml-frontmatter.nix") { inherit lib; })
-    // (import (sourceRoot + "/skill-policy.nix") { inherit lib; });
-  policy = import (repoRoot + "/modules/features/agents/skills/_data/policy.nix") { inherit lib; };
-
-  defaultInheritedFields = policy.defaultInheritedFrontmatterFields;
-  prepare =
-    customization: original:
-    fm.prepareSkill {
-      name = "demo";
-      root = sourceRoot;
-      inherit defaultInheritedFields customization;
-    } original;
-  prepareStrict =
-    customization: original:
-    fm.prepareSkill {
-      name = "demo";
-      root = sourceRoot;
-      inherit defaultInheritedFields customization;
-      requireExplicitFieldDecisions = true;
-    } original;
+  inherit
+    (import (repoRoot + "/modules/features/agents/skills/_tests/skill-policy-fixture.nix") {
+      inherit lib;
+    })
+    prepare
+    prepareStrict
+    prepareWith
+    ;
   validSkill = ''
     ---
     name: demo
@@ -182,20 +168,13 @@ let
     };
 
     invalidDistributionName = {
-      expression =
-        fm.prepareSkill
-          {
-            name = "Invalid_Name";
-            root = sourceRoot;
-            inherit defaultInheritedFields;
-          }
-          ''
-            ---
-            name: Invalid_Name
-            description: Demo.
-            ---
-            body
-          '';
+      expression = prepareWith { name = "Invalid_Name"; } ''
+        ---
+        name: Invalid_Name
+        description: Demo.
+        ---
+        body
+      '';
       expectedFragment = "skill distribution name must use 1-64 lowercase letters, digits, and hyphens: Invalid_Name";
     };
 

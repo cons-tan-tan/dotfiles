@@ -1,15 +1,14 @@
 use crate::discovery::{DocumentKind, resolve_inputs};
-use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, inspect_node};
+use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect_node};
 use crate::report::{
-    BundleReproduction, CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence,
-    Hardening, LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, RegistryVerification,
-    Report, Runtime, Severity, Tool, format_text, language_server_metadata, sanitize_log_text,
-    sha256,
+    CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence, Hardening,
+    LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, Report, Runtime, Severity, Tool,
+    format_text, language_server_metadata, report_path, sanitize_log_text, sha256,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -66,8 +65,12 @@ struct Options {
     version: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default)]
 struct CheckOutcome {
+    files: Vec<CheckedFileEvidence>,
+    read_dependencies: Vec<FileEvidence>,
+    diagnostics: Vec<Diagnostic>,
+    runtime: Option<NodeRuntime>,
     exit_code: u8,
     blocking_diagnostics: usize,
 }
@@ -93,35 +96,56 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         return Ok(0);
     }
 
+    let outcome = check_files(&options)?;
+    let exit_code = outcome.exit_code;
+    if options.format == Format::Json {
+        let report = build_report(outcome, &options);
+        let json = if report.runtime.is_some() {
+            serde_json::to_string_pretty(&report)
+        } else {
+            // Empty reports have historically used the sorted keys of a JSON object.
+            serde_json::to_value(report).and_then(|value| serde_json::to_string_pretty(&value))
+        };
+        println!(
+            "{}",
+            json.map_err(|error| format!("cannot serialize report: {error}"))?
+        );
+    } else {
+        print_text_report(&outcome, &options);
+        if outcome.files.is_empty() && !options.allow_empty {
+            eprintln!("gha-diag: no GitHub Actions files were discovered");
+        }
+    }
+    Ok(exit_code)
+}
+
+fn check_files(options: &Options) -> Result<CheckOutcome, String> {
     let root = std::env::current_dir()
         .and_then(|path| path.canonicalize())
         .map_err(|error| format!("cannot resolve current directory: {error}"))?;
     let files = resolve_inputs(&root, &options.files)?;
     if files.is_empty() {
-        let exit_code = if options.allow_empty { 0 } else { 2 };
-        if options.format == Format::Json {
-            println!("{}", empty_report(&options, exit_code)?);
-        } else {
-            if !options.quiet {
-                print_empty_text(&options, exit_code);
-            }
-            if !options.allow_empty {
-                eprintln!("gha-diag: no GitHub Actions files were discovered");
-            }
-        }
-        return Ok(exit_code);
+        return Ok(CheckOutcome {
+            exit_code: if options.allow_empty { 0 } else { 2 },
+            ..CheckOutcome::default()
+        });
     }
 
     let temporary = tempfile::tempdir()
         .map_err(|error| format!("cannot create private temporary directory: {error}"))?;
-    let bundle = temporary.path().join("actions-languageserver.cjs");
+    // Node's permission model denies traversal of symlinks in the entry path.
+    let temporary_home = temporary
+        .path()
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve private temporary directory: {error}"))?;
+    let bundle = temporary_home.join("actions-languageserver.cjs");
     fs::write(&bundle, LANGUAGE_SERVER_BUNDLE)
         .map_err(|error| format!("cannot materialize bundled language server: {error}"))?;
     let environment_node = std::env::var_os("GHA_DIAG_NODE").map(PathBuf::from);
     let requested_node = options.node.as_deref().or(environment_node.as_deref());
     let runtime = inspect_node(
         requested_node,
-        temporary.path(),
+        &temporary_home,
         Duration::from_secs(options.timeout_seconds),
     )?;
 
@@ -129,18 +153,13 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         &runtime,
         &bundle,
         &root,
-        temporary.path(),
+        &temporary_home,
         Duration::from_secs(options.timeout_seconds),
         options.max_memory_mib,
     )?;
-    let disabled_experimental_features: Vec<_> = options
-        .disabled_experimental_features
-        .iter()
-        .cloned()
-        .collect();
     client.initialize(
         options.enable_all_experimental_features,
-        &disabled_experimental_features,
+        &options.disabled_experimental_features,
     )?;
 
     let mut diagnostics = Vec::new();
@@ -156,20 +175,20 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| format!("GitHub Actions file is not valid UTF-8: {}", file.display()))?;
         evidence.push(CheckedFileEvidence {
-            path: file
-                .strip_prefix(&root)
-                .unwrap_or(file)
-                .to_string_lossy()
-                .replace('\\', "/"),
+            path: report_path(&root, file),
             sha256: sha256(&bytes),
             kind: input.kind,
         });
         diagnostics.extend(client.diagnose(file, text)?);
     }
-    client.shutdown()?;
-    let mut read_dependencies = client.read_dependencies();
-    read_dependencies
-        .retain(|dependency| !evidence.iter().any(|file| file.path == dependency.path));
+    let mut dependencies = client.finish()?;
+    for file in &evidence {
+        dependencies.remove(&file.path);
+    }
+    let read_dependencies = dependencies
+        .into_iter()
+        .map(|(path, sha256)| FileEvidence { path, sha256 })
+        .collect();
     diagnostics.sort_by(|left, right| {
         left.file
             .cmp(&right.file)
@@ -183,74 +202,20 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         .iter()
         .filter(|diagnostic| diagnostic.severity <= options.fail_on)
         .count();
-    let outcome = CheckOutcome {
-        exit_code: if blocking_diagnostics > 0 { 1 } else { 0 },
+    Ok(CheckOutcome {
+        files: evidence,
+        read_dependencies,
+        diagnostics,
+        runtime: Some(runtime),
+        exit_code: u8::from(blocking_diagnostics > 0),
         blocking_diagnostics,
-    };
-
-    if options.format == Format::Json {
-        let report = build_report(
-            evidence,
-            read_dependencies,
-            diagnostics.clone(),
-            &runtime.executable,
-            runtime.version,
-            runtime.permission_model_restricts_network,
-            options.timeout_seconds,
-            options.max_memory_mib,
-            outcome,
-            &options,
-        );
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report)
-                .map_err(|error| format!("cannot serialize report: {error}"))?
-        );
-    } else {
-        print_text_report(
-            &evidence,
-            &read_dependencies,
-            &diagnostics,
-            &runtime.version,
-            runtime.permission_model_restricts_network,
-            outcome,
-            &options,
-        );
-    }
-    Ok(outcome.exit_code)
+    })
 }
 
-fn print_empty_text(options: &Options, exit_code: u8) {
-    println!("Checked GitHub Actions files:");
-    println!("  (none)");
-    println!();
-    if options.verbose {
-        print_execution_evidence(options, None, false);
-    } else {
-        print_validator_summary(options, false);
-    }
-    println!(
-        "Result: {} (exit_code={exit_code}, blocking_diagnostics=0)",
-        text_conclusion(exit_code)
-    );
-    if options.verbose {
-        println!(
-            "Summary: files=0 workflows=0 actions=0 passed=0 failed=0 with_diagnostics=0 diagnostics=0 errors=0 warnings=0 information=0 hints=0 dependencies=0"
-        );
-    } else {
-        println!("Summary: files=0 workflows=0 actions=0 diagnostics=0");
-    }
-}
-
-fn print_text_report(
-    files: &[CheckedFileEvidence],
-    read_dependencies: &[FileEvidence],
-    diagnostics: &[Diagnostic],
-    node_version: &str,
-    network_restricted: bool,
-    outcome: CheckOutcome,
-    options: &Options,
-) {
+fn print_text_report(outcome: &CheckOutcome, options: &Options) {
+    let files = &outcome.files;
+    let diagnostics = &outcome.diagnostics;
+    let read_dependencies = &outcome.read_dependencies;
     if options.quiet {
         for diagnostic in diagnostics {
             println!("{}", format_text(diagnostic));
@@ -259,17 +224,18 @@ fn print_text_report(
     }
 
     println!("Checked GitHub Actions files:");
+    if files.is_empty() {
+        println!("  (none)");
+    }
 
-    let mut passed = 0;
     let mut failed = 0;
     let mut with_diagnostics = 0;
     for file in files {
-        let file_diagnostics: Vec<_> = diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.file == file.path)
-            .collect();
+        // Diagnostics are sorted by file, even for inputs passed in a different order.
+        let start = diagnostics.partition_point(|diagnostic| diagnostic.file < file.path);
+        let end = diagnostics.partition_point(|diagnostic| diagnostic.file <= file.path);
+        let file_diagnostics = &diagnostics[start..end];
         if file_diagnostics.is_empty() {
-            passed += 1;
             println!(
                 "  [PASS] [{}] {}",
                 file.kind.as_str(),
@@ -282,7 +248,6 @@ fn print_text_report(
                 .filter(|diagnostic| diagnostic.severity <= options.fail_on)
                 .count();
             let status = if blocking == 0 {
-                passed += 1;
                 "PASS+DIAGNOSTICS"
             } else {
                 failed += 1;
@@ -308,18 +273,6 @@ fn print_text_report(
         }
     }
 
-    let mut errors = 0;
-    let mut warnings = 0;
-    let mut information = 0;
-    let mut hints = 0;
-    for diagnostic in diagnostics {
-        match diagnostic.severity {
-            Severity::Error => errors += 1,
-            Severity::Warning => warnings += 1,
-            Severity::Information => information += 1,
-            Severity::Hint => hints += 1,
-        }
-    }
     let workflows = files
         .iter()
         .filter(|file| file.kind == DocumentKind::Workflow)
@@ -327,9 +280,9 @@ fn print_text_report(
     let actions = files.len() - workflows;
     println!();
     if options.verbose {
-        print_execution_evidence(options, Some(node_version), network_restricted);
+        print_execution_evidence(options, outcome.runtime.as_ref());
     } else {
-        print_validator_summary(options, true);
+        print_validator_summary(options, outcome.runtime.is_some());
     }
     println!(
         "Result: {} (exit_code={}, blocking_diagnostics={})",
@@ -338,6 +291,19 @@ fn print_text_report(
         outcome.blocking_diagnostics
     );
     if options.verbose {
+        let passed = files.len() - failed;
+        let mut errors = 0;
+        let mut warnings = 0;
+        let mut information = 0;
+        let mut hints = 0;
+        for diagnostic in diagnostics {
+            match diagnostic.severity {
+                Severity::Error => errors += 1,
+                Severity::Warning => warnings += 1,
+                Severity::Information => information += 1,
+                Severity::Hint => hints += 1,
+            }
+        }
         println!(
             "Summary: files={} workflows={workflows} actions={actions} passed={passed} failed={failed} with_diagnostics={with_diagnostics} diagnostics={} errors={errors} warnings={warnings} information={information} hints={hints} dependencies={}",
             files.len(),
@@ -366,11 +332,7 @@ fn print_validator_summary(options: &Options, executed: bool) {
     );
 }
 
-fn print_execution_evidence(
-    options: &Options,
-    node_version: Option<&str>,
-    network_restricted: bool,
-) {
+fn print_execution_evidence(options: &Options, runtime: Option<&NodeRuntime>) {
     let metadata = language_server_metadata();
     println!("Execution evidence:");
     println!("  Tool: gha-diag {VERSION}");
@@ -381,10 +343,11 @@ fn print_execution_evidence(
     print_experimental_feature_evidence(options, "  ");
     println!("  Failure threshold: {}", options.fail_on.as_str());
     println!("  Empty input allowed: {}", options.allow_empty);
-    match node_version {
-        Some(version) => println!(
-            "  Runtime: Node.js {} (permission_model=enabled, network_restricted={network_restricted})",
-            sanitize_log_text(version)
+    match runtime {
+        Some(node) => println!(
+            "  Runtime: Node.js {} (permission_model=enabled, network_restricted={})",
+            sanitize_log_text(&node.version),
+            node.permission_model_restricts_network
         ),
         None => println!("  Runtime: not started (no files discovered)"),
     }
@@ -421,28 +384,9 @@ fn experimental_feature_policy_text(options: &Options) -> String {
     format!("{mode} ({overrides} CLI {suffix})")
 }
 
-fn enabled_experimental_features(options: &Options) -> Vec<String> {
-    if !options.enable_all_experimental_features {
-        return Vec::new();
-    }
-    language_server_metadata()
-        .experimental_features
-        .iter()
-        .filter(|feature| !options.disabled_experimental_features.contains(*feature))
-        .cloned()
-        .collect()
-}
-
-fn disabled_experimental_features(options: &Options) -> Vec<String> {
-    if options.enable_all_experimental_features {
-        options
-            .disabled_experimental_features
-            .iter()
-            .cloned()
-            .collect()
-    } else {
-        language_server_metadata().experimental_features.clone()
-    }
+fn feature_enabled(options: &Options, feature: &str) -> bool {
+    options.enable_all_experimental_features
+        && !options.disabled_experimental_features.contains(feature)
 }
 
 fn validate_experimental_feature_options(options: &Options) -> Result<(), String> {
@@ -454,16 +398,12 @@ fn validate_experimental_feature_options(options: &Options) -> Result<(), String
                 .to_owned(),
         );
     }
-    let available: BTreeSet<_> = language_server_metadata()
-        .experimental_features
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let available = &language_server_metadata().experimental_features;
     let unknown: Vec<_> = options
         .disabled_experimental_features
         .iter()
-        .filter(|feature| !available.contains(feature.as_str()))
-        .cloned()
+        .filter(|feature| available.binary_search(feature).is_err())
+        .map(String::as_str)
         .collect();
     if unknown.is_empty() {
         return Ok(());
@@ -471,7 +411,7 @@ fn validate_experimental_feature_options(options: &Options) -> Result<(), String
     Err(format!(
         "unknown experimental feature(s): {}; available features: {}",
         unknown.join(", "),
-        language_server_metadata().experimental_features.join(", ")
+        available.join(", ")
     ))
 }
 
@@ -480,9 +420,12 @@ fn print_experimental_feature_evidence(options: &Options, prefix: &str) {
         "{prefix}Experimental features: {}",
         experimental_feature_policy_text(options)
     );
-    let enabled: BTreeSet<_> = enabled_experimental_features(options).into_iter().collect();
+    print_feature_statuses(options, prefix);
+}
+
+fn print_feature_statuses(options: &Options, prefix: &str) {
     for feature in &language_server_metadata().experimental_features {
-        let status = if enabled.contains(feature) {
+        let status = if feature_enabled(options, feature) {
             "enabled "
         } else {
             "disabled"
@@ -498,7 +441,6 @@ fn print_experimental_feature_evidence(options: &Options, prefix: &str) {
 
 fn print_features(options: &Options) -> Result<(), String> {
     let metadata = language_server_metadata();
-    let enabled: BTreeSet<_> = enabled_experimental_features(options).into_iter().collect();
     if options.format == Format::Json {
         let features: Vec<_> = metadata
             .experimental_features
@@ -506,7 +448,7 @@ fn print_features(options: &Options) -> Result<(), String> {
             .map(|feature| {
                 serde_json::json!({
                     "name": feature,
-                    "enabled": enabled.contains(feature),
+                    "enabled": feature_enabled(options, feature),
                     "overridden": options.disabled_experimental_features.contains(feature)
                 })
             })
@@ -529,80 +471,11 @@ fn print_features(options: &Options) -> Result<(), String> {
     } else {
         println!("Language server experimental features:");
         println!("  Policy: {}", experimental_feature_policy_text(options));
-        for feature in &metadata.experimental_features {
-            let status = if enabled.contains(feature) {
-                "enabled "
-            } else {
-                "disabled"
-            };
-            let override_note = if options.disabled_experimental_features.contains(feature) {
-                " (CLI override)"
-            } else {
-                ""
-            };
-            println!("  [{status}] {feature}{override_note}");
-        }
+        print_feature_statuses(options, "");
         println!();
         println!("Language server: {} {}", metadata.package, metadata.version);
     }
     Ok(())
-}
-
-fn empty_report(options: &Options, exit_code: u8) -> Result<String, String> {
-    let metadata = language_server_metadata();
-    let enabled_features = enabled_experimental_features(options);
-    let disabled_features = disabled_experimental_features(options);
-    let report = serde_json::json!({
-        "schemaVersion": "gha-diag-report-v1",
-        "tool": { "name": "gha-diag", "version": VERSION },
-        "languageServer": {
-            "package": metadata.package,
-            "version": metadata.version,
-            "source": "bundled-release",
-            "integrity": metadata.integrity,
-            "gitHead": metadata.git_head,
-            "publishedAt": metadata.published_at,
-            "attestation": metadata.attestation,
-            "provenancePredicateType": metadata.provenance_predicate_type,
-            "registrySignatureKeyId": metadata.registry_signature_key_id,
-            "upstreamPackageLockSha256": metadata.upstream_package_lock_sha256,
-            "registryVerification": {
-                "sourceDependencies": metadata.registry_verification.source_dependencies,
-                "reproductionDependencies": metadata.registry_verification.reproduction_dependencies
-            },
-            "bundleReproduction": {
-                "byteForByte": metadata.bundle_reproduction.byte_for_byte,
-                "esbuildVersion": metadata.bundle_reproduction.esbuild_version
-            },
-            "bundleSha256": sha256(LANGUAGE_SERVER_BUNDLE),
-            "licenseEvidence": {
-                "nodeNoticeSha256": metadata.node_licenses_sha256,
-                "nodeInventorySha256": metadata.node_licenses_inventory_sha256
-            },
-            "positionEncoding": "utf-16",
-            "experimentalFeatures": enabled_features,
-            "experimentalFeaturePolicy": {
-                "mode": experimental_feature_mode(options),
-                "available": metadata.experimental_features,
-                "disabled": disabled_features
-            }
-        },
-        "runtime": null,
-        "hardening": null,
-        "failureThreshold": options.fail_on,
-        "emptyInputAllowed": options.allow_empty,
-        "conclusion": report_conclusion(exit_code),
-        "exitCode": exit_code,
-        "blockingDiagnostics": 0,
-        "files": [],
-        "readDependencies": [],
-        "diagnostics": [],
-        "limitations": [
-            "No GitHub Actions files were discovered, so the language server was not executed."
-        ]
-    });
-    serde_json::to_string_pretty(&report)
-        .map_err(|error| format!("cannot serialize report: {error}"))
 }
 
 fn verify_embedded_language_server() -> Result<(), String> {
@@ -640,20 +513,43 @@ fn valid_experimental_feature_name(feature: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_report(
-    files: Vec<CheckedFileEvidence>,
-    read_dependencies: Vec<FileEvidence>,
-    diagnostics: Vec<crate::report::Diagnostic>,
-    executable: &Path,
-    node_version: String,
-    network_restricted: bool,
-    timeout_seconds: u64,
-    max_memory_mib: u64,
-    outcome: CheckOutcome,
-    options: &Options,
-) -> Report {
+fn build_report(outcome: CheckOutcome, options: &Options) -> Report {
     let metadata = language_server_metadata();
+    let (enabled, disabled) = metadata
+        .experimental_features
+        .iter()
+        .map(String::as_str)
+        .partition(|feature| feature_enabled(options, feature));
+    let (runtime, hardening, limitations) = match outcome.runtime {
+        Some(node) => (
+            Some(Runtime {
+                implementation: "node",
+                version: node.version,
+                executable: node.executable.to_string_lossy().into_owned(),
+            }),
+            Some(Hardening {
+                environment_allowlist: true,
+                synthetic_home: true,
+                node_permission_model: true,
+                node_permission_model_restricts_network: node.permission_model_restricts_network,
+                lsp_operation_timeout_seconds: options.timeout_seconds,
+                max_old_space_size_mib: options.max_memory_mib,
+                max_lsp_message_bytes: MAX_LSP_MESSAGE_BYTES,
+            }),
+            vec![
+                "This report records static diagnostics from the bundled GitHub Actions language server; it does not prove that a workflow or action will run successfully.",
+                "Runner images, shell commands, remote actions, permissions, secrets, and external services are not fully validated.",
+                "Node.js Permission Model is defense in depth and is not a security boundary for malicious code.",
+            ],
+        ),
+        None => (
+            None,
+            None,
+            vec![
+                "No GitHub Actions files were discovered, so the language server was not executed.",
+            ],
+        ),
+    };
     Report {
         schema_version: "gha-diag-report-v1",
         tool: Tool {
@@ -671,54 +567,32 @@ fn build_report(
             provenance_predicate_type: &metadata.provenance_predicate_type,
             registry_signature_key_id: &metadata.registry_signature_key_id,
             upstream_package_lock_sha256: &metadata.upstream_package_lock_sha256,
-            registry_verification: RegistryVerification {
-                source_dependencies: metadata.registry_verification.source_dependencies,
-                reproduction_dependencies: metadata.registry_verification.reproduction_dependencies,
-            },
-            bundle_reproduction: BundleReproduction {
-                byte_for_byte: metadata.bundle_reproduction.byte_for_byte,
-                esbuild_version: &metadata.bundle_reproduction.esbuild_version,
-            },
-            bundle_sha256: sha256(LANGUAGE_SERVER_BUNDLE),
+            registry_verification: &metadata.registry_verification,
+            bundle_reproduction: &metadata.bundle_reproduction,
+            bundle_sha256: &metadata.bundle_sha256,
             license_evidence: LicenseEvidence {
                 node_notice_sha256: &metadata.node_licenses_sha256,
                 node_inventory_sha256: &metadata.node_licenses_inventory_sha256,
             },
             position_encoding: "utf-16",
-            experimental_features: enabled_experimental_features(options),
+            experimental_features: enabled,
             experimental_feature_policy: ExperimentalFeaturePolicy {
                 mode: experimental_feature_mode(options),
-                available: metadata.experimental_features.clone(),
-                disabled: disabled_experimental_features(options),
+                available: &metadata.experimental_features,
+                disabled,
             },
         },
-        runtime: Runtime {
-            implementation: "node",
-            version: node_version,
-            executable: executable.to_string_lossy().into_owned(),
-        },
-        hardening: Hardening {
-            environment_allowlist: true,
-            synthetic_home: true,
-            node_permission_model: true,
-            node_permission_model_restricts_network: network_restricted,
-            lsp_operation_timeout_seconds: timeout_seconds,
-            max_old_space_size_mib: max_memory_mib,
-            max_lsp_message_bytes: MAX_LSP_MESSAGE_BYTES,
-        },
+        runtime,
+        hardening,
         failure_threshold: options.fail_on,
         empty_input_allowed: options.allow_empty,
         conclusion: report_conclusion(outcome.exit_code),
         exit_code: outcome.exit_code,
         blocking_diagnostics: outcome.blocking_diagnostics,
-        files,
-        read_dependencies,
-        diagnostics,
-        limitations: vec![
-            "This report records static diagnostics from the bundled GitHub Actions language server; it does not prove that a workflow or action will run successfully.",
-            "Runner images, shell commands, remote actions, permissions, secrets, and external services are not fully validated.",
-            "Node.js Permission Model is defense in depth and is not a security boundary for malicious code.",
-        ],
+        files: outcome.files,
+        read_dependencies: outcome.read_dependencies,
+        diagnostics: outcome.diagnostics,
+        limitations,
     }
 }
 

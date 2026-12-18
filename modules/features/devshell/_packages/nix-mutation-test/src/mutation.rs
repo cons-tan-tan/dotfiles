@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use rnix::SyntaxKind;
-use rnix::ast::{self, BinOpKind, HasEntry};
+use rnix::ast::{self, HasEntry};
 use rowan::ast::AstNode;
 use sha2::{Digest, Sha256};
 
@@ -19,95 +19,82 @@ pub fn discover(
         return Err(format!("rnix could not parse {file}: {error}"));
     }
 
-    let syntax = parse.syntax();
-    let source_hash = hash(source.as_bytes());
-    let ignored_lines = ignored_marker_lines(&syntax, source);
+    let source_hash = hash(source);
     let mut candidates = Vec::new();
+    let mut ignored_lines = BTreeSet::new();
+    let mut cursor = Position { line: 0, column: 0 };
 
-    if group_selected(selected, OperatorGroup::Boolean) {
-        for node in syntax.descendants().filter_map(ast::Ident::cast) {
-            if !is_expression_identifier(&node) {
-                continue;
+    for token in parse
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+    {
+        let position = cursor.clone();
+        for (index, line) in token.text().split('\n').enumerate() {
+            if index > 0 {
+                cursor.line += 1;
+                cursor.column = 0;
             }
-            let Some(token) = node.ident_token() else {
-                continue;
-            };
-            if !is_unshadowed_boolean(&node, token.text()) {
-                continue;
+            cursor.column += line.chars().count();
+            if token.kind() == SyntaxKind::TOKEN_COMMENT && line.contains(IGNORE_MARKER) {
+                ignored_lines.insert(cursor.line);
             }
-            let (kind, replacement) = match token.text() {
-                "true" => (MutationKind::BooleanTrue, "false"),
-                "false" => (MutationKind::BooleanFalse, "true"),
-                _ => continue,
-            };
-            push_candidate(
-                &mut candidates,
-                file,
-                source,
-                &source_hash,
-                &ignored_lines,
-                kind,
-                token.text(),
-                replacement,
-                token.text_range(),
-            );
         }
+
+        let Some((kind, replacement)) = replacement_for(&token, selected) else {
+            continue;
+        };
+        let range = token.text_range();
+        let start = usize::from(range.start());
+        let end = usize::from(range.end());
+        let mutation = kind.name();
+        let id_material = format!("{file}\0{mutation}\0{start}\0{end}\0{source_hash}");
+        candidates.push(Candidate {
+            id: hash(&id_material)[..16].to_owned(),
+            file: file.to_owned(),
+            mutation: mutation.to_owned(),
+            operator: kind.group(),
+            text: token.text().to_owned(),
+            replacement: replacement.to_owned(),
+            range: Range {
+                start: position,
+                end: cursor.clone(),
+            },
+            replacement_offsets: Offsets { start, end },
+            source_hash: source_hash.clone(),
+        });
     }
 
-    for node in syntax.descendants().filter_map(ast::BinOp::cast) {
-        let Some(operator) = node.operator() else {
-            continue;
-        };
-        let (kind, token_kind, replacement) = match operator {
-            BinOpKind::And => (MutationKind::LogicalAnd, SyntaxKind::TOKEN_AND_AND, "||"),
-            BinOpKind::Or => (MutationKind::LogicalOr, SyntaxKind::TOKEN_OR_OR, "&&"),
-            BinOpKind::Equal => (MutationKind::EqualityEqual, SyntaxKind::TOKEN_EQUAL, "!="),
-            BinOpKind::NotEqual => (
-                MutationKind::EqualityNotEqual,
-                SyntaxKind::TOKEN_NOT_EQUAL,
-                "==",
-            ),
-            _ => continue,
-        };
-        if !group_selected(selected, kind.group()) {
-            continue;
-        }
-        let Some(token) = node
-            .syntax()
-            .children_with_tokens()
-            .filter_map(|element| element.into_token())
-            .find(|token| token.kind() == token_kind)
-        else {
-            continue;
-        };
-        push_candidate(
-            &mut candidates,
-            file,
-            source,
-            &source_hash,
-            &ignored_lines,
-            kind,
-            token.text(),
-            replacement,
-            token.text_range(),
-        );
-    }
-
-    candidates.sort_by(|left, right| {
-        (
-            &left.file,
-            left.replacement_offsets.start,
-            left.replacement_offsets.end,
-            &left.mutation,
-        )
-            .cmp(&(
-                &right.file,
-                right.replacement_offsets.start,
-                right.replacement_offsets.end,
-                &right.mutation,
-            ))
-    });
+    // A trailing comment can suppress earlier tokens on its line.
+    candidates.retain(|candidate| !ignored_lines.contains(&candidate.range.start.line));
     Ok(candidates)
+}
+
+fn replacement_for(
+    token: &rnix::SyntaxToken,
+    selected: &BTreeSet<OperatorGroup>,
+) -> Option<(MutationKind, &'static str)> {
+    let (kind, replacement) = match (token.kind(), token.text()) {
+        (SyntaxKind::TOKEN_IDENT, "true") => (MutationKind::BooleanTrue, "false"),
+        (SyntaxKind::TOKEN_IDENT, "false") => (MutationKind::BooleanFalse, "true"),
+        (SyntaxKind::TOKEN_AND_AND, _) => (MutationKind::LogicalAnd, "||"),
+        (SyntaxKind::TOKEN_OR_OR, _) => (MutationKind::LogicalOr, "&&"),
+        (SyntaxKind::TOKEN_EQUAL, _) => (MutationKind::EqualityEqual, "!="),
+        (SyntaxKind::TOKEN_NOT_EQUAL, _) => (MutationKind::EqualityNotEqual, "=="),
+        _ => return None,
+    };
+    if !selected.is_empty() && !selected.contains(&kind.group()) {
+        return None;
+    }
+    if kind.group() == OperatorGroup::Boolean {
+        let identifier = ast::Ident::cast(token.parent()?)?;
+        if !is_expression_identifier(&identifier)
+            || !is_unshadowed_boolean(&identifier, token.text())
+        {
+            return None;
+        }
+    }
+    Some((kind, replacement))
 }
 
 pub fn apply(source: &str, candidate: &Candidate) -> Result<String, String> {
@@ -129,10 +116,6 @@ pub fn apply(source: &str, candidate: &Candidate) -> Result<String, String> {
     mutated.push_str(&candidate.replacement);
     mutated.push_str(&source[end..]);
     Ok(mutated)
-}
-
-fn group_selected(selected: &BTreeSet<OperatorGroup>, group: OperatorGroup) -> bool {
-    selected.is_empty() || selected.contains(&group)
 }
 
 fn is_expression_identifier(identifier: &ast::Ident) -> bool {
@@ -183,11 +166,10 @@ fn is_unshadowed_boolean(identifier: &ast::Ident, name: &str) -> bool {
             }
             SyntaxKind::NODE_WITH => {
                 let with_expr = ast::With::cast(ancestor).expect("kind checked");
-                if with_expr.body().is_some_and(|body| {
-                    let body_range = body.syntax().text_range();
-                    body_range.start() <= identifier_range.start()
-                        && identifier_range.end() <= body_range.end()
-                }) {
+                if with_expr
+                    .body()
+                    .is_some_and(|body| body.syntax().text_range().contains_range(identifier_range))
+                {
                     // A with namespace is dynamic, so the built-in binding
                     // cannot be proven without evaluation.
                     return false;
@@ -246,102 +228,39 @@ fn ident_is(identifier: &ast::Ident, name: &str) -> bool {
         .is_some_and(|token| token.text() == name)
 }
 
-fn ignored_marker_lines(syntax: &rnix::SyntaxNode, source: &str) -> BTreeSet<usize> {
-    syntax
-        .descendants_with_tokens()
-        .filter_map(|element| element.into_token())
-        .filter(|token| token.kind() == SyntaxKind::TOKEN_COMMENT)
-        .flat_map(|token| {
-            let token_start = usize::from(token.text_range().start());
-            token
-                .text()
-                .match_indices(IGNORE_MARKER)
-                .map(move |(offset, _)| line_number_at(source, token_start + offset))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_candidate(
-    candidates: &mut Vec<Candidate>,
-    file: &str,
-    source: &str,
-    source_hash: &str,
-    ignored_lines: &BTreeSet<usize>,
-    kind: MutationKind,
-    text: &str,
-    replacement: &str,
-    text_range: rnix::TextRange,
-) {
-    let start = usize::from(text_range.start());
-    let end = usize::from(text_range.end());
-    if ignored_lines.contains(&line_number_at(source, start)) {
-        return;
-    }
-    let mutation = kind.name();
-    let id_material = format!("{file}\0{mutation}\0{start}\0{end}\0{source_hash}");
-    candidates.push(Candidate {
-        id: hash(id_material.as_bytes())[..16].to_owned(),
-        file: file.to_owned(),
-        mutation: mutation.to_owned(),
-        operator: kind.group(),
-        text: text.to_owned(),
-        replacement: replacement.to_owned(),
-        range: Range {
-            start: position_at(source, start),
-            end: position_at(source, end),
-        },
-        replacement_offsets: Offsets { start, end },
-        source_hash: source_hash.to_owned(),
-    });
-}
-
-fn line_number_at(source: &str, offset: usize) -> usize {
-    source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-}
-
-fn position_at(source: &str, offset: usize) -> Position {
-    let prefix = &source[..offset];
-    Position {
-        line: line_number_at(source, offset),
-        column: prefix
-            .rsplit_once('\n')
-            .map_or(prefix, |(_, line)| line)
-            .chars()
-            .count(),
-    }
-}
-
-fn hash(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+pub(crate) fn hash(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn groups(groups: &[OperatorGroup]) -> BTreeSet<OperatorGroup> {
-        groups.iter().copied().collect()
+    const TRUE_TO_FALSE: (&str, &str, &str) = ("true", "boolean-true", "false");
+    const FALSE_TO_TRUE: (&str, &str, &str) = ("false", "boolean-false", "true");
+
+    #[track_caller]
+    fn assert_boolean_candidates(source: &str, expected: &[(&str, &str, &str)]) {
+        let groups = BTreeSet::from([OperatorGroup::Boolean]);
+        let candidates = discover("target.nix", source, &groups).unwrap();
+        let actual = candidates
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.text.as_str(),
+                    candidate.mutation.as_str(),
+                    candidate.replacement.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "candidates for {source}");
     }
 
     #[test]
     fn boolean_candidates_exclude_strings_comments_and_attribute_names() {
         let source = r#"{ true = "true"; inherit false; value = true; # false
 other = false; }"#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-true", "boolean-false"]
-        );
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE, FALSE_TO_TRUE]);
     }
 
     #[test]
@@ -360,44 +279,63 @@ other = false; }"#;
     }
 
     #[test]
+    fn ignores_operator_text_inside_string_literals() {
+        let source = r#""!= &&" != "|| ==""#;
+        let candidates = discover("target.nix", source, &BTreeSet::new()).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].mutation, "equality-not-equal");
+        assert_eq!(
+            apply(source, &candidates[0]).unwrap(),
+            r#""!= &&" == "|| ==""#
+        );
+    }
+
+    #[test]
+    fn mixed_candidates_track_unicode_columns_and_byte_offsets_in_source_order() {
+        let source = "{ a = true; /* nix-mutation-test: ignore\r\n🎒 */ b = false || true; }";
+        let candidates = discover("target.nix", source, &BTreeSet::new()).unwrap();
+        let positions = candidates
+            .iter()
+            .map(|candidate| {
+                let range = &candidate.range;
+                let offsets = &candidate.replacement_offsets;
+                assert_eq!(&source[offsets.start..offsets.end], candidate.text);
+                (
+                    candidate.text.as_str(),
+                    range.start.line,
+                    range.start.column,
+                    range.end.column,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            positions,
+            [("false", 1, 9, 14), ("||", 1, 15, 17), ("true", 1, 18, 22)]
+        );
+    }
+
+    #[test]
     fn inline_ignore_marker_suppresses_only_that_line() {
         let source = "{ ignored = true; # nix-mutation-test: ignore\nobserved = false; }";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].mutation, "boolean-false");
+        assert_boolean_candidates(source, &[FALSE_TO_TRUE]);
     }
 
     #[test]
     fn ignore_marker_must_be_inside_a_comment() {
         let source = r#"{ note = "nix-mutation-test: ignore"; observed = true; }"#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].mutation, "boolean-true");
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE]);
     }
 
     #[test]
     fn identifiers_inside_interpolation_remain_expressions() {
         let source = r#""${if true then "yes" else "false"}""#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].text, "true");
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE]);
     }
 
     #[test]
     fn pattern_defaults_are_expressions_but_bound_names_are_not_booleans() {
         let source = "{ true ? false, enabled ? true }: true";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-false"]
-        );
+        assert_boolean_candidates(source, &[FALSE_TO_TRUE]);
     }
 
     #[test]
@@ -408,24 +346,14 @@ other = false; }"#;
             "rec { true = 4; value = true; }",
             "with namespace; true",
         ] {
-            let candidates =
-                discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-            assert!(candidates.is_empty(), "unexpected candidate in {source}");
+            assert_boolean_candidates(source, &[]);
         }
     }
 
     #[test]
     fn unrelated_bindings_do_not_hide_booleans() {
-        let source = "let answer = true; in { inherit answer; value = false; }";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-true", "boolean-false"]
-        );
+        let source = "let answer = true && 1 == 1; in { inherit answer; value = false; }";
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE, FALSE_TO_TRUE]);
     }
 
     #[test]

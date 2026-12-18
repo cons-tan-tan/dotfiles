@@ -89,6 +89,30 @@ let
   };
 in
 {
+  testLocalAvailabilityCanExceedCISelection =
+    let
+      check = {
+        name = "portable";
+        ciTargets = ciCheck.targets.linux "rust-and-bats";
+        package = throw "checking availability forced a package";
+      };
+      disabled = check // {
+        enabled = false;
+      };
+    in
+    {
+      expr = [
+        (ciCheck.isEnabledOn darwinSystem check)
+        (ciCheck.isEnabledOn darwinSystem disabled)
+        (ciCheck.isEnabledOn additionalSystem disabled)
+      ];
+      expected = [
+        true
+        false
+        false
+      ];
+    };
+
   testAnnotationPreservesMetadata = {
     expr = (ciCheck.annotate (ciCheck.targets.both "eval-tests") fakeCheck).meta.description;
     expected = "preserved metadata";
@@ -429,6 +453,28 @@ in
     );
     expected = [ "build" ];
   };
+
+  testSelectedJobDoesNotForceAnotherSelectedCheck =
+    let
+      routes = {
+        excluded = ciCheck.targets.darwin "eval-tests";
+        first = ciCheck.targets.linux "repo-quality";
+        second = ciCheck.targets.linux "eval-tests";
+      };
+      jobs = ciCheck.mkHestiaChecks {
+        inherit routes;
+        system = linuxSystem;
+        checks = {
+          excluded = ciCheck.annotate routes.excluded fakeCheck;
+          first = ciCheck.annotate routes.first fakeCheck;
+          second = throw "sibling build check was forced";
+        };
+      };
+    in
+    {
+      expr = jobs.first.meta.hestia.group;
+      expected = "linux-repo-quality";
+    };
 
   testHestiaJobsDoNotForceEvaluationCompleteChecks = {
     expr =

@@ -69,8 +69,7 @@ impl Workspace {
         let path = self.work.join(&candidate.file);
         let source = fs::read_to_string(&path)
             .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-        let actual_hash = source_hash(&source);
-        if actual_hash != candidate.source_hash {
+        if mutation::hash(&source) != candidate.source_hash {
             return Err(format!(
                 "{} source hash changed before mutation",
                 candidate.id
@@ -277,14 +276,6 @@ fn rsync(source: &Path, destination: &Path, delete: bool) -> Result<(), String> 
         ));
     }
     Ok(())
-}
-
-fn source_hash(source: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(source.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn set_nonblocking(file_descriptor: i32) -> Result<(), String> {

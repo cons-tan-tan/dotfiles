@@ -1,8 +1,10 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
+  check_nix_fixture NIX_STORE_GROWTH_CHECKER_BIN
   export CHECKER_SOURCE="$DOTFILES_TEST_REPO_ROOT/modules/features/nix/lifecycle/_packages/store-growth-checker/nix-store-growth-checker.sh"
   export STATE_DIRECTORY="$BATS_TEST_TMPDIR/state"
   export STORE_PATH="$BATS_TEST_TMPDIR/store"
@@ -229,6 +231,24 @@ state_field() {
   [ "$(state_field 2)" -eq 0 ]
 }
 
+@test "preserves the largest supported size and rejects invalid measurements without advancing state" {
+  set_store_size 9223372036854775807
+  run record_growth
+  [ "$status" -eq 0 ]
+  [ "$(state_field 2)" = 9223372036854775807 ]
+
+  local baseline size
+  baseline=$(cat "$STATE_DIRECTORY/state")
+  change_store 1000000001
+  for size in -1 null '"12"' 1.5 9223372036854775808; do
+    set_store_size "$size"
+    run check_growth
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"invalid"* ]]
+    [ "$(cat "$STATE_DIRECTORY/state")" = "$baseline" ]
+  done
+}
+
 @test "does not acknowledge a failed Nix query" {
   set_store_size 100
   run record_growth
@@ -299,6 +319,14 @@ state_field() {
 }
 
 @test "rejects unsafe or incomplete arguments" {
+  run run_checker check --store-path
+  [ "$status" -eq 2 ]
+  [[ "$output" == usage:* ]]
+
+  run run_checker check --unknown
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown argument: --unknown"* ]]
+
   run run_checker check --state-directory relative --store-path "$STORE_PATH" \
     --growth-threshold-bytes 50 --maximum-age-seconds 21600 --retry-interval-seconds 1800
   [ "$status" -eq 2 ]

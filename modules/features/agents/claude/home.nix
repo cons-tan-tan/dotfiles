@@ -33,19 +33,14 @@
         inherit (inputs) schemastore;
       };
       agentPackageSources = import ../base/_interface/package-sources.nix;
-      commandPolicyInterface = import ../base/_interface/command-policy.nix;
       agentConfigHelper = pkgs.callPackage agentPackageSources.configHelper { };
-      guardHook = commandPolicyInterface.mkGuard {
-        inherit lib pkgs;
-        policy = commandPolicy.guardPolicy;
-      };
 
       jsonFormat = pkgs.formats.json { };
 
       baseSettingsFile = jsonFormat.generate "claude-settings-base.json" (
         settingsLib.mkSettings {
           wslUserProfile = if platform.environment == "wsl" then platform.windows.homedir else null;
-          guardCommand = guardHook.command;
+          guardCommand = commandPolicy.guardHook.command;
           resumeHook =
             if platform.environment == "wsl" then
               herdrSettings.mkResumeHookCommand config.xdg.dataHome "claude"

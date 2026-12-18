@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# Keep mapfile in this shell so pipefail also catches jq and Git errors.
+shopt -s lastpipe
 
 usage() {
   cat <<'EOF'
@@ -16,32 +18,6 @@ EOF
 list_targets() {
   jq -r 'to_entries[] | "\(.key)\t\(.value.description)"' \
     "$UPDATE_PINS_REGISTRY"
-}
-
-run_target() {
-  local target=$1
-  local -a update_command
-
-  if ! jq -e --arg target "$target" 'has($target)' \
-    "$UPDATE_PINS_REGISTRY" >/dev/null; then
-    printf 'update-pins: unknown target: %s\n' "$target" >&2
-    return 2
-  fi
-
-  mapfile -d '' -t update_command < <(
-    jq -j --arg target "$target" \
-      '.[$target].command[] | ., "\u0000"' \
-      "$UPDATE_PINS_REGISTRY"
-  )
-  printf 'update-pins: updating %s\n' "$target"
-  "${update_command[@]}"
-}
-
-run_targets() {
-  local target
-  for target in "$@"; do
-    run_target "$target"
-  done
 }
 
 check=false
@@ -70,55 +46,62 @@ if $list; then
 fi
 
 if ((${#targets[@]} == 0)); then
-  mapfile -t targets < <(jq -r 'keys[]' "$UPDATE_PINS_REGISTRY")
+  jq --raw-output0 'keys[]' "$UPDATE_PINS_REGISTRY" | mapfile -d '' -t targets
+else
+  # Validate all requested targets before an updater can have side effects.
+  for target in "${targets[@]}"; do
+    if ! jq -e --arg target "$target" 'has($target)' \
+      "$UPDATE_PINS_REGISTRY" >/dev/null; then
+      printf 'update-pins: unknown target: %s\n' "$target" >&2
+      exit 2
+    fi
+  done
 fi
 
-for target in "${targets[@]}"; do
-  if ! jq -e --arg target "$target" 'has($target)' \
-    "$UPDATE_PINS_REGISTRY" >/dev/null; then
-    printf 'update-pins: unknown target: %s\n' "$target" >&2
-    exit 2
-  fi
-done
-
 repo_root=$(git rev-parse --show-toplevel)
-if [[ -n $(git -C "$repo_root" status --short) ]]; then
+repo_status=$(git -C "$repo_root" status --short)
+if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
 fi
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/update-pins.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
-git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
+patch_file=$(realpath -m -- "$work_dir/update.patch")
 
 (
+  # Git hooks can export paths belonging to the caller's worktree.
+  git rev-parse --local-env-vars | mapfile -t git_vars
+  unset "${git_vars[@]}"
+  git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
   cd "$work_dir/repo"
-  run_targets "${targets[@]}"
-)
+  for target in "${targets[@]}"; do
+    jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \
+      "$UPDATE_PINS_REGISTRY" | mapfile -d '' -t update_command
+    printf 'update-pins: updating %s\n' "$target"
+    "${update_command[@]}"
+  done
 
-clone_status=$(git -C "$work_dir/repo" status --short)
-if $check; then
-  if [[ -n $clone_status ]]; then
-    printf 'update-pins: managed pins are out of date\n' >&2
-    git -C "$work_dir/repo" status --short >&2
-    git -C "$work_dir/repo" diff -- >&2
+  if $check; then
+    clone_status=$(git status --short)
+    [[ -n $clone_status ]] || exit 0
+
+    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
+    git diff -- >&2
     exit 1
   fi
-  exit 0
-fi
 
-mapfile -t untracked < <(
-  git -C "$work_dir/repo" ls-files --others --exclude-standard
+  git ls-files --others --exclude-standard | mapfile -t untracked
+  if ((${#untracked[@]} > 0)); then
+    printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
+    printf '  %s\n' "${untracked[@]}" >&2
+    exit 1
+  fi
+
+  git diff --binary HEAD -- >"$patch_file"
 )
-if ((${#untracked[@]} > 0)); then
-  printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
-  printf '  %s\n' "${untracked[@]}" >&2
-  exit 1
-fi
 
-patch_file=$work_dir/update.patch
-git -C "$work_dir/repo" diff --binary HEAD -- >"$patch_file"
-if [[ ! -s $patch_file ]]; then
+if $check || [[ ! -s $patch_file ]]; then
   exit 0
 fi
 

@@ -1,7 +1,6 @@
-{ ciCheck }:
+{ ciCheck, pkgs }:
 {
   name = "ci-process-tests";
-  fixture = "ciProcess";
   ciTargets = ciCheck.targets.linux "rust-and-bats";
   testFiles = [ "modules/features/ci/_tests/ci-process.bats" ];
   sourceFiles = [
@@ -11,6 +10,8 @@
     "modules/features/ci/_scripts/validate_hestia_matrix.py"
     "modules/features/ci/_scripts/verify_binary_substituters.sh"
   ];
-  initializeGit = false;
-  platformPredicate = _platform: true;
+  nativeBuildInputs = [
+    pkgs.jq
+    pkgs.python3
+  ];
 }

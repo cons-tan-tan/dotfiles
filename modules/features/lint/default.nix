@@ -1,14 +1,8 @@
 {
-  ...
-}:
-let
-  appsFor = { pkgs, ... }: import ./_interface/app-set.nix { inherit pkgs; };
-in
-{
   perSystem =
     { pkgs, ... }:
     let
-      appSet = appsFor { inherit pkgs; };
+      appSet = import ./_interface/app-set.nix { inherit pkgs; };
     in
     {
       inherit (appSet) apps;

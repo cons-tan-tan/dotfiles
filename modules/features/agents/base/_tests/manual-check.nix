@@ -1,26 +1,14 @@
 {
   ciCheck,
-  currentTargets,
-  flake,
   lib,
   pkgs,
-  subjects,
-  username,
+  repositoryHome,
 }:
 let
   commandPolicyInterface = import ../_interface/command-policy.nix;
-  agentCommandGuard = subjects.agentCommandGuard;
-  repositoryHome =
-    if pkgs.stdenv.hostPlatform.isDarwin then
-      flake.darwinConfigurations.${currentTargets.darwin}.config.home-manager.users.${username}
-    else
-      flake.homeConfigurations.${currentTargets.home.linux}.config;
   agentCommandPolicy = repositoryHome.dotfiles.agentCommandPolicyCompiled;
-  agentCommandGuardHook = commandPolicyInterface.mkGuard {
-    inherit lib pkgs;
-    policy = agentCommandPolicy.guardPolicy;
-  };
-  codexCommandRules = pkgs.writeText "codex-command-policy.rules" agentCommandPolicy.codexRulesContent;
+  inherit (agentCommandPolicy) guardHook;
+  codexCommandRules = "${repositoryHome.home.file.".codex/rules".source}/default.rules";
   mixedAgentCommandPolicy = commandPolicyInterface.compiler {
     inherit lib;
     commands.jq = {
@@ -89,63 +77,35 @@ in
       pkgs.runCommand "agent-command-shellfirm-catalog"
         {
           nativeBuildInputs = [
-            agentCommandGuard
+            guardHook.guard
             pkgs.jq
             pkgs.ripgrep
           ];
         }
         ''
           agent-command-guard --validate-policy \
-            --policy ${agentCommandGuardHook.policyFile}
+            --policy ${guardHook.policyFile}
 
           mkdir -p "$out"
+          rules="$out/effective-shellfirm-rules.txt"
           agent-command-guard --list-effective-shellfirm-rules \
-            --policy ${agentCommandGuardHook.policyFile} \
-            > "$out/effective-shellfirm-rules.txt"
-          test -s "$out/effective-shellfirm-rules.txt"
-          ! rg '^(fs-strict|git-strict|kubernetes-strict):' \
-            "$out/effective-shellfirm-rules.txt"
-          ! rg '^fs:flush_file_content$' "$out/effective-shellfirm-rules.txt"
-          rg '^fs:truncate_zero$' "$out/effective-shellfirm-rules.txt"
+            --policy ${guardHook.policyFile} > "$rules"
+          if rg -e '^(fs-strict|git-strict|kubernetes-strict):' -e '^fs:flush_file_content$' "$rules"; then
+            exit 1
+          fi
+          rg '^fs:truncate_zero$' "$rules"
 
-          run_guard() {
-            jq --null-input --compact-output \
-              --arg cwd "$TMPDIR" \
-              --arg command "$1" \
-              '{
-                cwd: $cwd,
-                hook_event_name: "PreToolUse",
-                tool_name: "Bash",
-                tool_input: {command: $command}
-              }' \
-              | agent-command-guard --policy ${agentCommandGuardHook.policyFile}
-          }
-
-          check_safe() {
-            output="$(run_guard "$1")"
-            test "$output" = '{}'
-          }
-
-          check_deny() {
-            output="$(run_guard "$1")"
-            test "$(printf '%s' "$output" \
-              | jq -r '.hookSpecificOutput.permissionDecision')" = deny
-            if [[ -n ''${2:-} ]]; then
-              printf '%s' "$output" \
-                | jq -e --arg expected "$2" \
-                  '.hookSpecificOutput.permissionDecisionReason | contains($expected)' \
-                >/dev/null
-            fi
-          }
+          ${import ../_interface/guard-checks.nix guardHook}
 
           check_context() {
+            local output
             output="$(run_guard "$1")"
-            printf '%s' "$output" \
-              | jq -e --arg expected "$2" \
-                '.hookSpecificOutput.additionalContext == $expected
-                 and (.hookSpecificOutput.permissionDecision == null)
-                 and (.hookSpecificOutput.permissionDecisionReason == null)' \
-                >/dev/null
+            jq -se --arg expected "$2" '
+              length == 1 and (.[0].hookSpecificOutput |
+                .additionalContext == $expected
+                and .permissionDecision == null
+                and .permissionDecisionReason == null)
+            ' <<<"$output" >/dev/null
           }
 
           check_deny ${lib.escapeShellArg "rm -rf target"} ${lib.escapeShellArg "Recursive forced deletion"}

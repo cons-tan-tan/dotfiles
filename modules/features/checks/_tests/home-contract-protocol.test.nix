@@ -1,57 +1,73 @@
 { lib }:
 let
-  protocol = import ../_lib/home-contract-protocol.nix { inherit lib; };
-  fakeDerivation = name: {
-    type = "derivation";
-    inherit name;
-  };
-  mkContract = descriptor: fakeDerivation descriptor.name;
+  discovery = import ../_lib/test-discovery.nix { inherit lib; };
+  files = discovery.selectRepositoryFiles "/repo" [
+    "/repo/modules/features/a/_tests/alpha.home-contract.nix"
+    "/repo/modules/features/b/_tests/beta.home-contract.nix"
+    "/repo/modules/features/b/_tests/alpha.platform-contract.nix"
+    "/repo/modules/features/b/ignored.home-contract.nix"
+  ];
+  load =
+    context: declaration:
+    import ../_lib/home-contract-protocol.nix {
+      inherit context declaration;
+      name = "demo";
+      source = "fixture";
+    };
 in
 {
   testAcceptsDiscoveredContracts = {
-    expr = builtins.seq (protocol.validateDiscovery {
-      contractNames = [
+    expr = map (kind: map (entry: entry.name) (files.contracts kind)) [
+      "Home"
+      "Platform"
+    ];
+    expected = [
+      [
         "alpha"
         "beta"
-      ];
-    }) true;
-    expected = true;
+      ]
+      [ "alpha" ]
+    ];
   };
 
-  testInjectsOnlyDeclaredArguments = {
-    expr =
-      protocol.loadContract {
-        context = {
-          available = true;
-          ignored = true;
-        };
-        contractName = "demo";
-        declaration = { available }: {
-          describe = _: available;
-          expected = _: true;
-        };
-        inherit mkContract;
-        source = "fixture";
-      } == fakeDerivation "demo-home-contract";
-    expected = true;
-  };
+  testInjectsOnlyDeclaredArguments =
+    let
+      contract =
+        load
+          {
+            available = true;
+            ignored = true;
+          }
+          (
+            { available }: {
+              describe = _: available;
+              expected = _: true;
+            }
+          );
+    in
+    {
+      expr = {
+        inherit (contract) name;
+        value = contract.describe { };
+      };
+      expected = {
+        name = "demo-home-contract";
+        value = true;
+      };
+    };
 
   testAllowsOptionalUnavailableArgument = {
     expr =
-      protocol.loadContract {
-        context = { };
-        contractName = "demo";
-        declaration =
-          {
-            optional ? true,
-          }:
-          {
-            describe = _: optional;
-            expected = _: true;
-          };
-        inherit mkContract;
-        source = "fixture";
-      } == fakeDerivation "demo-home-contract";
+      (load { } (
+        {
+          optional ? true,
+        }:
+        {
+          describe = _: optional;
+          expected = _: true;
+        }
+      )).describe
+        { };
     expected = true;
   };
 }

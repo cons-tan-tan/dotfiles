@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -55,13 +56,61 @@ impl ExecutionContext {
 
 #[derive(Clone, Copy)]
 struct FunctionScopes<'a> {
-    immediate: &'a [FunctionDefinition],
-    deferred: &'a [FunctionDefinition],
+    all: &'a [FunctionDefinition],
+    // Nested commands inherit a fixed prefix, independent of their own byte offsets.
+    visible_end: Option<usize>,
+}
+
+impl<'a> FunctionScopes<'a> {
+    fn at(self, command: &SimpleCommand) -> Self {
+        // The parser walks definitions in source order and rejects nested definitions.
+        let end = self.visible_end.unwrap_or_else(|| {
+            self.all
+                .partition_point(|definition| definition.source_start < command.source.start)
+        });
+        Self {
+            visible_end: Some(end),
+            ..self
+        }
+    }
+
+    fn visible(self) -> &'a [FunctionDefinition] {
+        &self.all[..self.visible_end.unwrap_or(self.all.len())]
+    }
+
+    fn resolve(self, executable: &str) -> Option<&'a FunctionDefinition> {
+        if executable.contains('/') {
+            return None;
+        }
+        self.visible()
+            .iter()
+            .rfind(|definition| definition.name == executable)
+    }
 }
 
 struct Assessment<'a> {
     validated: &'a ValidatedPolicy,
     remaining_sources: usize,
+}
+
+impl Assessment<'_> {
+    fn check_depth(&self, depth: usize) -> Result<()> {
+        if depth > self.validated.policy.unknown.max_decode_depth {
+            return Err(GuardError::Policy(
+                "nested command decoding exceeded maxDecodeDepth".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn begin_source(&mut self, depth: usize) -> Result<()> {
+        self.check_depth(depth)?;
+        // Function and trap alternatives can branch exponentially within the depth limit.
+        self.remaining_sources = self.remaining_sources.checked_sub(1).ok_or_else(|| {
+            GuardError::Policy("nested command decoding exceeded the analysis budget".to_owned())
+        })?;
+        Ok(())
+    }
 }
 
 pub fn assess(input: &HookInput, policy: &ValidatedPolicy) -> Decision {
@@ -91,59 +140,13 @@ fn assess_source(
     assessment: &mut Assessment<'_>,
     depth: usize,
 ) -> Result<Vec<Finding>> {
-    assess_source_with_functions(source, cwd, assessment, depth, &[], &[])
-}
-
-fn assess_source_with_functions(
-    source: &str,
-    cwd: Option<&Path>,
-    assessment: &mut Assessment<'_>,
-    depth: usize,
-    inherited_functions: &[FunctionDefinition],
-    deferred_functions: &[FunctionDefinition],
-) -> Result<Vec<Finding>> {
-    let validated = assessment.validated;
-    if depth > validated.policy.unknown.max_decode_depth {
-        return Err(GuardError::Policy(
-            "nested command decoding exceeded maxDecodeDepth".to_owned(),
-        ));
-    }
-    // Function and trap alternatives can branch exponentially within the depth limit.
-    assessment.remaining_sources =
-        assessment.remaining_sources.checked_sub(1).ok_or_else(|| {
-            GuardError::Policy("nested command decoding exceeded the analysis budget".to_owned())
-        })?;
+    assessment.begin_source(depth)?;
     let parsed = shell::parse(source)?;
-    let mut functions = inherited_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    functions.extend(parsed.functions.iter().cloned());
-    let mut deferred_functions = deferred_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    deferred_functions.extend(parsed.functions.iter().cloned());
-    assess_parsed(
-        &parsed,
-        cwd,
-        assessment,
-        depth,
-        FunctionScopes {
-            immediate: &functions,
-            deferred: &deferred_functions,
-        },
-    )
+    let scopes = FunctionScopes {
+        all: &parsed.functions,
+        visible_end: None,
+    };
+    assess_parsed(&parsed, cwd, assessment, depth, scopes)
 }
 
 fn assess_parsed(
@@ -160,7 +163,7 @@ fn assess_parsed(
     for command in &parsed.commands {
         if may_change_directory(
             command,
-            scopes.immediate,
+            scopes.visible(),
             validated.policy.unknown.max_decode_depth,
         )? {
             cwd = None;
@@ -185,7 +188,7 @@ fn assess_parsed(
             pipeline,
             validated.policy.unknown.max_decode_depth,
             &validated.policy.command_grammars,
-            scopes.immediate,
+            scopes,
         )? {
             add_shellfirm_findings(
                 validated.shellfirm_matches(&pipeline.projection(), cwd),
@@ -200,7 +203,7 @@ fn assess_parsed(
             assessment,
             depth,
             ExecutionContext::Shell,
-            scopes,
+            scopes.at(command),
             &mut findings,
         ) && !has_deny_findings(&findings)
         {
@@ -244,7 +247,7 @@ fn may_change_directory(
     functions: &[FunctionDefinition],
     max_depth: usize,
 ) -> Result<bool> {
-    let mut command = command.clone();
+    let mut command = Cow::Borrowed(command);
     for _ in 0..=max_depth {
         let Some(executable) = command.words.first().and_then(Word::static_value) else {
             return Ok(false);
@@ -258,7 +261,7 @@ fn may_change_directory(
         let Some(inner) = inner else {
             return Ok(false);
         };
-        command = inner;
+        command = Cow::Owned(inner);
     }
     Err(GuardError::Policy(
         "directory-state launcher decoding exceeded maxDecodeDepth".to_owned(),
@@ -275,11 +278,7 @@ fn assess_simple(
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let validated = assessment.validated;
-    if depth > validated.policy.unknown.max_decode_depth {
-        return Err(GuardError::Policy(
-            "nested command decoding exceeded maxDecodeDepth".to_owned(),
-        ));
-    }
+    assessment.check_depth(depth)?;
     let Some(first) = command.words.first() else {
         return Ok(());
     };
@@ -288,136 +287,73 @@ fn assess_simple(
             "the executable name is dynamic".to_owned(),
         ));
     };
-    let basename = executable_basename(executable);
+    let basename = shell::executable_basename(executable);
 
-    let scoped_functions = scopes
-        .immediate
-        .iter()
-        .filter(|definition| definition.inherited || definition.source_start < command.source.start)
-        .cloned()
-        .collect::<Vec<_>>();
     if context == ExecutionContext::Shell
-        && let Some(function) = resolve_shell_function(command, executable, &scoped_functions)
+        && let Some(function) = scopes.resolve(executable)
     {
-        findings.extend(assess_source_with_functions(
-            &function.body,
-            cwd,
-            assessment,
-            depth + 1,
-            &scoped_functions,
-            scopes.deferred,
-        )?);
+        assessment.begin_source(depth + 1)?;
+        let body = shell::parse(&function.body)?;
+        debug_assert!(body.functions.is_empty());
+        findings.extend(assess_parsed(&body, cwd, assessment, depth + 1, scopes)?);
         return Ok(());
     }
-    let nested_functions = scoped_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    let nested_scopes = FunctionScopes {
-        immediate: &nested_functions,
-        deferred: scopes.deferred,
+    let grammar = validated.policy.command_grammars.get(basename);
+    let (classification, command_boundary) =
+        command_grammar::classify_with_boundary(basename, &command.words, grammar)?;
+
+    let args = &command.words[1..];
+    let matches_command = |prefix: &[String]| {
+        let words = std::iter::once(Some(basename)).chain(args.iter().map(Word::static_value));
+        prefix_matches(words, prefix)
     };
-    let classification =
-        command_grammar::classify(basename, &command.words, &validated.policy.command_grammars)?;
 
     // nix-shell is also a launcher, so its outer policy must be assessed before
     // returning to inspect a --run/--command payload. Function resolution must
     // happen first because a same-named shell function does not invoke nix-shell.
     if basename == "nix-shell" && !matches!(&classification, Classification::Terminal) {
-        let normalized = normalized_words(command)?;
-        add_exact_findings(&normalized, validated, findings);
-        add_semantic_findings(
-            command,
-            &normalized,
-            None,
-            validated.policy.command_grammars.get(basename),
-            validated,
-            findings,
-        )?;
+        add_exact_findings(matches_command, validated, findings);
+        add_semantic_findings(command, matches_command, None, grammar, validated, findings)?;
     }
 
+    let mut assess_inner = |inner: &SimpleCommand, cwd: Option<&Path>, context| {
+        assess_simple(inner, cwd, assessment, depth + 1, context, scopes, findings)
+    };
     match basename {
         "command" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_command_builtin(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::ShellNoFunctions,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_command_builtin(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::ShellNoFunctions)?;
             }
             return Ok(());
         }
         "exec" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_exec(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_exec(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "builtin" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_builtin(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::ShellNoFunctions,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_builtin(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::ShellNoFunctions)?;
             }
             return Ok(());
         }
         "env" => {
-            if let Some((inner, directory)) = unwrap_env(&command.words[1..])? {
+            if let Some((inner, directory)) = unwrap_env(args)? {
                 let child_cwd = match directory {
-                    Some(directory) if Path::new(&directory).is_absolute() => {
-                        Some(directory.into())
-                    }
-                    Some(directory) => cwd.map(|cwd| cwd.join(directory)),
-                    None => cwd.map(Path::to_path_buf),
+                    Some(path) if path.is_absolute() => Some(Cow::Borrowed(path)),
+                    Some(path) => cwd.map(|cwd| Cow::Owned(cwd.join(path))),
+                    None => cwd.map(Cow::Borrowed),
                 };
-                assess_simple(
-                    &inner,
-                    child_cwd.as_deref(),
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+                assess_inner(&inner, child_cwd.as_deref(), ExecutionContext::External)?;
             }
             return Ok(());
         }
         "sudo" => {
-            match unwrap_sudo(&command.words[1..])? {
+            match unwrap_sudo(args)? {
                 SudoInvocation::None => {}
                 SudoInvocation::Command(inner) => {
-                    assess_simple(
-                        &inner,
-                        None,
-                        assessment,
-                        depth + 1,
-                        ExecutionContext::External,
-                        nested_scopes,
-                        findings,
-                    )?;
+                    assess_inner(&inner, None, ExecutionContext::External)?;
                 }
                 SudoInvocation::ShellSource(source) => {
                     findings.extend(assess_source(&source, None, assessment, depth + 1)?);
@@ -426,8 +362,8 @@ fn assess_simple(
             return Ok(());
         }
         "bash" | "sh" | "dash" | "zsh" => {
-            if let Some(source) = shell_source(&command.words[1..])? {
-                findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
+            if let Some(source) = shell_source(args)? {
+                findings.extend(assess_source(source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
         }
@@ -435,71 +371,66 @@ fn assess_simple(
             if matches!(&classification, Classification::Terminal) {
                 return Ok(());
             }
-            let grammar = validated
-                .policy
-                .command_grammars
-                .get(basename)
-                .ok_or_else(|| {
-                    GuardError::Policy(
-                        "nix-shell launcher decoding requires its command grammar".to_owned(),
-                    )
-                })?;
-            if let Some(source) = nix_shell_source(&command.words[1..], grammar)? {
-                findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
+            let grammar = grammar.ok_or_else(|| {
+                GuardError::Policy(
+                    "nix-shell launcher decoding requires its command grammar".to_owned(),
+                )
+            })?;
+            if let Some(source) = nix_shell_source(args, grammar)? {
+                findings.extend(assess_source(source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
         }
         "eval" if context.has_shell_builtins() => {
-            let source = eval_source(&command.words[1..])?;
+            let source = eval_source(args)?;
             if !source.is_empty() {
-                if !shell::parse(&source)?.functions.is_empty() {
+                let parsed = shell::parse(&source)?;
+                if !parsed.functions.is_empty() {
                     return Err(GuardError::Policy(
                         "function definitions inside eval change later shell state and are not decoded; use a literal function definition"
                             .to_owned(),
                     ));
                 }
-                findings.extend(assess_source_with_functions(
-                    &source,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    &scoped_functions,
-                    scopes.deferred,
-                )?);
+                assessment.begin_source(depth + 1)?;
+                findings.extend(assess_parsed(&parsed, cwd, assessment, depth + 1, scopes)?);
             }
             return Ok(());
         }
         "trap" if context.has_shell_builtins() => {
-            if let Some(action) = trap_action(&command.words[1..])? {
-                if !shell::parse(&action)?.functions.is_empty() {
+            if let Some(action) = trap_action(args)? {
+                let parsed = shell::parse(action)?;
+                if !parsed.functions.is_empty() {
                     return Err(GuardError::Policy(
                         "function definitions inside traps change later shell state and are not decoded".to_owned(),
                     ));
                 }
                 // A trap can fire before a later definition or redefinition is reached.
-                for end in 0..=scopes.deferred.len() {
-                    findings.extend(assess_source_with_functions(
-                        &action,
+                for end in 0..=scopes.all.len() {
+                    assessment.begin_source(depth + 1)?;
+                    findings.extend(assess_parsed(
+                        &parsed,
                         cwd,
                         assessment,
                         depth + 1,
-                        &scopes.deferred[..end],
-                        scopes.deferred,
+                        FunctionScopes {
+                            visible_end: Some(end),
+                            ..scopes
+                        },
                     )?);
                 }
             }
             return Ok(());
         }
         "export" | "readonly" | "declare" | "typeset" | "local" if context.has_shell_builtins() => {
-            validate_shell_state_builtin(basename, &command.words[1..])?;
+            validate_shell_state_builtin(basename, args)?;
             return Ok(());
         }
         "set" if context.has_shell_builtins() => {
-            validate_set_builtin(&command.words[1..])?;
+            validate_set_builtin(args)?;
             return Ok(());
         }
         "unset" if context.has_shell_builtins() => {
-            let arguments = command.words[1..]
+            let arguments = args
                 .iter()
                 .map(|word| static_word(word, "unset argument"))
                 .collect::<Result<Vec<_>>>()?;
@@ -518,180 +449,88 @@ fn assess_simple(
             return Ok(());
         }
         "shopt" if context.has_shell_builtins() => {
-            validate_shopt_builtin(&command.words[1..])?;
+            validate_shopt_builtin(args)?;
             return Ok(());
         }
-        "." | "source" if context.has_shell_builtins() && command.words.len() > 1 => {
+        "." | "source" if context.has_shell_builtins() && !args.is_empty() => {
             return Err(GuardError::Policy(
                 "sourced shell files and process substitutions are not decoded; use an inspected literal -c command"
                     .to_owned(),
             ));
         }
-        "alias" if context.has_shell_builtins() && command.words.len() > 1 => {
+        "alias" if context.has_shell_builtins() && !args.is_empty() => {
             return Err(GuardError::Policy(
                 "shell aliases cannot be safely resolved; use a literal command".to_owned(),
             ));
         }
         "nix" => {
-            if let Some(resolved) = unwrap_nix(
-                &command.words,
-                &classification,
-                validated.policy.command_grammars.get("nix"),
-            )? {
-                assess_simple(
-                    &resolved,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(resolved) =
+                unwrap_nix(&command.words, &classification, command_boundary, grammar)?
+            {
+                assess_inner(&resolved, cwd, ExecutionContext::External)?;
             }
         }
         "timeout" => {
-            if let Some(inner) = unwrap_timeout(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_timeout(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "nice" => {
-            if let Some(inner) = unwrap_nice(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_nice(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "nohup" => {
-            if let Some(inner) = unwrap_nohup(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_nohup(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "fd" => {
-            let grammar = validated
-                .policy
-                .command_grammars
-                .get(basename)
-                .ok_or_else(|| {
-                    GuardError::Policy(
-                        "fd execution decoding requires its command grammar".to_owned(),
-                    )
-                })?;
-            for inner in unwrap_fd(&command.words[1..], grammar)? {
-                assess_simple(
-                    &inner,
-                    None,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            let grammar = grammar.ok_or_else(|| {
+                GuardError::Policy("fd execution decoding requires its command grammar".to_owned())
+            })?;
+            for inner in unwrap_fd(args, grammar)? {
+                assess_inner(&inner, None, ExecutionContext::External)?;
             }
         }
         "xargs" => {
-            if let Some(inner) = unwrap_xargs(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_xargs(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "find" => {
-            for inner in find_exec_commands(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    None,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    nested_scopes,
-                    findings,
-                )?;
+            for inner in find_exec_commands(args)? {
+                assess_inner(&inner, None, ExecutionContext::External)?;
             }
         }
         _ => {}
     }
 
-    let normalized = normalized_words(command)?;
-    let grammar = validated.policy.command_grammars.get(basename);
     match &classification {
         Classification::Terminal => {}
         Classification::Canonical {
             words: canonical,
             selector_indices,
         } => {
-            let selector_indices = selector_indices.iter().copied().collect::<BTreeSet<_>>();
-            let semantic_end = if basename == "nix"
-                && canonical
-                    .get(1)
-                    .and_then(|word| word.as_deref())
-                    .is_some_and(|subcommand| matches!(subcommand, "develop" | "shell"))
-            {
-                let grammar = grammar.ok_or_else(|| {
-                    GuardError::Policy(
-                        "nix command boundary decoding requires its command grammar".to_owned(),
-                    )
-                })?;
-                let argument_start = selector_indices
-                    .iter()
-                    .next()
-                    .copied()
-                    .map_or(command.words.len(), |index| index + 1);
-                command_grammar::find_option_boundary(
-                    &command.words[argument_start..],
-                    grammar,
-                    &["-c", "--command"],
-                    "nix shell argument before --command",
-                )?
-                .map_or(command.words.len(), |index| argument_start + index)
-            } else {
-                command.words.len()
-            };
-            let semantic_arguments = command
-                .words
+            let matches_canonical =
+                |prefix: &[String]| prefix_matches(canonical.iter().map(Option::as_deref), prefix);
+            let end = command_boundary.unwrap_or(command.words.len());
+            let semantic_arguments = command.words[..end]
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| {
-                    *index > 0 && *index < semantic_end && !selector_indices.contains(index)
-                })
+                .skip(1)
+                .filter(|(index, _)| !selector_indices.contains(index))
                 .map(|(_, word)| word.clone())
                 .collect::<Vec<_>>();
-            add_exact_findings(&normalized, validated, findings);
-            add_exact_findings(canonical, validated, findings);
+            add_exact_findings(matches_command, validated, findings);
+            add_exact_findings(matches_canonical, validated, findings);
             add_semantic_findings(
                 command,
-                &normalized,
+                matches_command,
                 Some(&semantic_arguments),
                 grammar,
                 validated,
@@ -699,7 +538,8 @@ fn assess_simple(
             )?;
             add_semantic_findings(
                 command,
-                canonical,
+                // Both spellings scan the same arguments. Preserve command-first diagnostics.
+                |prefix| matches_canonical(prefix) && !matches_command(prefix),
                 Some(&semantic_arguments),
                 grammar,
                 validated,
@@ -707,8 +547,8 @@ fn assess_simple(
             )?;
         }
         Classification::NotApplicable => {
-            add_exact_findings(&normalized, validated, findings);
-            add_semantic_findings(command, &normalized, None, grammar, validated, findings)?;
+            add_exact_findings(matches_command, validated, findings);
+            add_semantic_findings(command, matches_command, None, grammar, validated, findings)?;
         }
     }
     add_shellfirm_findings(
@@ -722,36 +562,37 @@ fn normalize_pipeline(
     pipeline: &Pipeline,
     max_depth: usize,
     grammars: &BTreeMap<String, CommandGrammar>,
-    functions: &[FunctionDefinition],
+    scopes: FunctionScopes<'_>,
 ) -> Result<Option<Pipeline>> {
-    let commands = pipeline
-        .commands
-        .iter()
-        .map(|command| {
-            normalize_pipeline_command(
-                command,
-                0,
-                max_depth,
-                ExecutionContext::Shell,
-                grammars,
-                functions,
-            )
-        })
-        .collect::<Result<Option<Vec<_>>>>()?;
-    Ok(commands.map(|commands| Pipeline {
-        commands,
-        operators: pipeline.operators.clone(),
-    }))
+    let mut normalized = None;
+    for (index, command) in pipeline.commands.iter().enumerate() {
+        let Some(inner) = normalize_pipeline_command(
+            Cow::Borrowed(command),
+            0,
+            max_depth,
+            ExecutionContext::Shell,
+            grammars,
+            scopes.at(command),
+        )?
+        else {
+            return Ok(None);
+        };
+        // The original pipeline was already checked. Only launchers can change it.
+        if let Cow::Owned(inner) = inner {
+            normalized.get_or_insert_with(|| pipeline.clone()).commands[index] = inner;
+        }
+    }
+    Ok(normalized)
 }
 
-fn normalize_pipeline_command(
-    command: &SimpleCommand,
+fn normalize_pipeline_command<'a>(
+    command: Cow<'a, SimpleCommand>,
     depth: usize,
     max_depth: usize,
     context: ExecutionContext,
     grammars: &BTreeMap<String, CommandGrammar>,
-    functions: &[FunctionDefinition],
-) -> Result<Option<SimpleCommand>> {
+    scopes: FunctionScopes<'_>,
+) -> Result<Option<Cow<'a, SimpleCommand>>> {
     if depth > max_depth {
         return Err(GuardError::Policy(
             "pipeline launcher decoding exceeded maxDecodeDepth".to_owned(),
@@ -761,115 +602,51 @@ fn normalize_pipeline_command(
         return Ok(None);
     };
     let executable = static_word(first, "pipeline executable")?;
-    let basename = executable_basename(executable);
-    if context == ExecutionContext::Shell
-        && resolve_shell_function(command, executable, functions).is_some()
-    {
-        return Ok(Some(command.clone()));
+    let basename = shell::executable_basename(executable);
+    if context == ExecutionContext::Shell && scopes.resolve(executable).is_some() {
+        return Ok(Some(command));
     }
-    match basename {
-        "command" if context.has_shell_builtins() => unwrap_command_builtin(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::ShellNoFunctions,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "exec" if context.has_shell_builtins() => unwrap_exec(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::External,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "builtin" if context.has_shell_builtins() => unwrap_builtin(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::ShellNoFunctions,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "env" => unwrap_env(&command.words[1..])?
-            .map(|(inner, _)| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::External,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "sudo" => match unwrap_sudo(&command.words[1..])? {
-            SudoInvocation::None => Ok(None),
-            SudoInvocation::Command(inner) => normalize_pipeline_command(
-                &inner,
-                depth + 1,
-                max_depth,
-                ExecutionContext::External,
-                grammars,
-                functions,
-            ),
-            SudoInvocation::ShellSource(_) => Ok(Some(command.clone())),
+    let args = &command.words[1..];
+    let (inner, next_context) = match basename {
+        "command" if context.has_shell_builtins() => (
+            unwrap_command_builtin(args)?,
+            ExecutionContext::ShellNoFunctions,
+        ),
+        "exec" if context.has_shell_builtins() => (unwrap_exec(args)?, ExecutionContext::External),
+        "builtin" if context.has_shell_builtins() => {
+            (unwrap_builtin(args)?, ExecutionContext::ShellNoFunctions)
+        }
+        "env" => (
+            unwrap_env(args)?.map(|(inner, _)| inner),
+            ExecutionContext::External,
+        ),
+        "sudo" => match unwrap_sudo(args)? {
+            SudoInvocation::None => return Ok(None),
+            SudoInvocation::Command(inner) => (Some(inner), ExecutionContext::External),
+            SudoInvocation::ShellSource(_) => return Ok(Some(command)),
         },
-        "nix" => unwrap_nix(
-            &command.words,
-            &command_grammar::classify("nix", &command.words, grammars)?,
-            grammars.get("nix"),
-        )?
-        .map(|inner| {
-            normalize_pipeline_command(
-                &inner,
-                depth + 1,
-                max_depth,
+        "nix" => {
+            let grammar = grammars.get("nix");
+            let (classification, boundary) =
+                command_grammar::classify_with_boundary("nix", &command.words, grammar)?;
+            (
+                unwrap_nix(&command.words, &classification, boundary, grammar)?,
                 ExecutionContext::External,
-                grammars,
-                functions,
             )
-        })
-        .transpose()
-        .map(Option::flatten),
-        _ => Ok(Some(command.clone())),
-    }
-}
-
-fn resolve_shell_function<'a>(
-    command: &SimpleCommand,
-    executable: &str,
-    functions: &'a [FunctionDefinition],
-) -> Option<&'a FunctionDefinition> {
-    if executable.contains('/') {
-        return None;
-    }
-    functions
-        .iter()
-        .enumerate()
-        .filter(|(_, definition)| {
-            definition.inherited || definition.source_start < command.source.start
-        })
-        .filter(|(_, definition)| definition.name == executable)
-        .max_by_key(|(index, definition)| (!definition.inherited, definition.source_start, *index))
-        .map(|(_, definition)| definition)
+        }
+        _ => return Ok(Some(command)),
+    };
+    let Some(inner) = inner else {
+        return Ok(None);
+    };
+    normalize_pipeline_command(
+        Cow::Owned(inner),
+        depth + 1,
+        max_depth,
+        next_context,
+        grammars,
+        scopes,
+    )
 }
 
 fn eval_source(words: &[Word]) -> Result<String> {
@@ -889,24 +666,14 @@ fn eval_source(words: &[Word]) -> Result<String> {
         .map(|parts| parts.join(" "))
 }
 
-fn normalized_words(command: &SimpleCommand) -> Result<Vec<Option<String>>> {
-    command
-        .words
+fn prefix_matches<'a>(mut words: impl Iterator<Item = Option<&'a str>>, prefix: &[String]) -> bool {
+    prefix
         .iter()
-        .enumerate()
-        .map(|(index, word)| match word.static_value() {
-            Some(value) if index == 0 => Ok(Some(executable_basename(value).to_owned())),
-            Some(value) => Ok(Some(value.to_owned())),
-            None if index == 0 => Err(GuardError::Policy(
-                "the executable name is dynamic".to_owned(),
-            )),
-            None => Ok(None),
-        })
-        .collect()
+        .all(|expected| words.next().flatten() == Some(expected.as_str()))
 }
 
 fn add_exact_findings(
-    words: &[Option<String>],
+    matches_prefix: impl Fn(&[String]) -> bool,
     validated: &ValidatedPolicy,
     findings: &mut Vec<Finding>,
 ) {
@@ -914,7 +681,7 @@ fn add_exact_findings(
         .policy
         .exact
         .iter()
-        .filter(|rule| prefix_matches(words, &rule.argv_prefix))
+        .filter(|rule| matches_prefix(&rule.argv_prefix))
         .max_by_key(|rule| rule.argv_prefix.len());
     if let Some(rule) = matched {
         findings.push(Finding {
@@ -927,33 +694,28 @@ fn add_exact_findings(
 
 fn add_semantic_findings(
     command: &SimpleCommand,
-    words: &[Option<String>],
+    matches_prefix: impl Fn(&[String]) -> bool,
     scan_words: Option<&[Word]>,
     grammar: Option<&CommandGrammar>,
     validated: &ValidatedPolicy,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    let matched = validated
+    let empty_arities = BTreeMap::new();
+    let known_arities = grammar.map_or(&empty_arities, |grammar| &grammar.options);
+    for rule in validated
         .policy
         .semantic
         .iter()
-        .filter(|rule| prefix_matches(words, &rule.command_prefix))
-        .collect::<Vec<_>>();
-    if matched.is_empty() {
-        return Ok(());
-    }
-    for rule in matched {
+        .filter(|rule| matches_prefix(&rule.command_prefix))
+    {
         let deny_options = rule
             .deny
             .iter()
             .flat_map(|deny| deny.option_groups.iter().flatten())
             .cloned()
             .collect::<BTreeSet<_>>();
-        let default_scan_words = &command.words[rule.command_prefix.len()..];
-        let empty_arities = BTreeMap::new();
-        let known_arities = grammar.map_or(&empty_arities, |grammar| &grammar.options);
         let scan = option_scan::scan_with_arities(
-            scan_words.unwrap_or(default_scan_words),
+            scan_words.unwrap_or_else(|| &command.words[rule.command_prefix.len()..]),
             &rule.option_syntax,
             &deny_options,
             known_arities,
@@ -1005,14 +767,6 @@ fn semantic_reason(deny: &SemanticDenyRule) -> String {
     )
 }
 
-fn prefix_matches(words: &[Option<String>], prefix: &[String]) -> bool {
-    words.len() >= prefix.len()
-        && words
-            .iter()
-            .zip(prefix)
-            .all(|(actual, expected)| actual.as_deref() == Some(expected.as_str()))
-}
-
 fn add_shellfirm_findings(matches: Vec<ShellfirmMatch>, findings: &mut Vec<Finding>) {
     for matched in matches {
         let alternative = matched
@@ -1048,16 +802,8 @@ fn render_findings(findings: &[Finding], kind: FindingKind) -> String {
     )
 }
 
-fn executable_basename(executable: &str) -> &str {
-    executable.rsplit('/').next().unwrap_or(executable)
-}
-
 fn synthetic_from(words: &[Word]) -> Option<SimpleCommand> {
-    (!words.is_empty()).then(|| SimpleCommand {
-        words: words.to_vec(),
-        redirects: Vec::new(),
-        source: 0..0,
-    })
+    (!words.is_empty()).then(|| SimpleCommand::from_words(words.to_vec()))
 }
 
 fn unwrap_command_builtin(words: &[Word]) -> Result<Option<SimpleCommand>> {
@@ -1148,7 +894,7 @@ fn unwrap_builtin(words: &[Word]) -> Result<Option<SimpleCommand>> {
     Ok(synthetic_from(words))
 }
 
-fn trap_action(words: &[Word]) -> Result<Option<String>> {
+fn trap_action(words: &[Word]) -> Result<Option<&str>> {
     let mut index = 0;
     if let Some(word) = words.first() {
         let value = static_word(word, "trap option or action")?;
@@ -1169,7 +915,7 @@ fn trap_action(words: &[Word]) -> Result<Option<String>> {
     if matches!(action, "" | "-") {
         return Ok(None);
     }
-    Ok(Some(action.to_owned()))
+    Ok(Some(action))
 }
 
 fn validate_shell_state_builtin(executable: &str, words: &[Word]) -> Result<()> {
@@ -1187,7 +933,7 @@ fn validate_shell_state_builtin(executable: &str, words: &[Word]) -> Result<()> 
             readonly_mode |= options.contains('r');
             continue;
         }
-        if is_shell_init_variable(assignment_name(value).unwrap_or(value)) {
+        if is_shell_init_variable(shell::assignment_name(value).unwrap_or(value)) {
             return Err(GuardError::Policy(format!(
                 "{executable} of a shell startup variable is not allowed in guarded commands"
             )));
@@ -1273,9 +1019,7 @@ fn allexport_error() -> GuardError {
     )
 }
 
-fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>> {
-    let value_options = BTreeSet::from(["-u", "--unset"]);
-    let flag_options = BTreeSet::from(["-i", "--ignore-environment", "-0", "--null", "--debug"]);
+fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<&Path>)>> {
     let mut index = 0;
     let mut directory = None;
     while let Some(word) = words.get(index) {
@@ -1290,7 +1034,7 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
             ));
         }
         if matches!(value, "-C" | "--chdir") {
-            directory = Some(require_static_value(words, index + 1, "env directory")?.to_owned());
+            directory = Some(require_static_value(words, index + 1, "env directory")?);
             index += 2;
             continue;
         }
@@ -1298,15 +1042,19 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
             .strip_prefix("--chdir=")
             .or_else(|| value.strip_prefix("-C"))
         {
-            directory = Some(value.to_owned());
+            directory = Some(value);
             index += 1;
             continue;
         }
-        if flag_options.contains(value) || value.starts_with("--unset=") {
+        if matches!(
+            value,
+            "-i" | "--ignore-environment" | "-0" | "--null" | "--debug"
+        ) || value.starts_with("--unset=")
+        {
             index += 1;
             continue;
         }
-        if value_options.contains(value) {
+        if matches!(value, "-u" | "--unset") {
             require_static_value(words, index + 1, "env option value")?;
             index += 2;
             continue;
@@ -1323,11 +1071,11 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
         }
         break;
     }
-    Ok(synthetic_from(&words[index..]).map(|command| (command, directory)))
+    Ok(synthetic_from(&words[index..]).map(|command| (command, directory.map(Path::new))))
 }
 
 fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
-    let long_value_options = BTreeSet::from([
+    const LONG_VALUE_OPTIONS: &[&str] = &[
         "--user",
         "--group",
         "--host",
@@ -1338,89 +1086,49 @@ fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
         "--chdir",
         "--role",
         "--type",
-    ]);
-    let terminal_action_options = BTreeSet::from([
-        "-V",
-        "--version",
-        "--help",
-        "-l",
-        "--list",
-        "-v",
-        "--validate",
-        "-K",
-        "--remove-timestamp",
-    ]);
-    let command_modifier_options = BTreeSet::from(["-k", "--reset-timestamp"]);
-    let long_flags = BTreeSet::from([
-        "--non-interactive",
-        "--preserve-env",
-        "--set-home",
-        "--stdin",
-        "--background",
-        "--preserve-groups",
-        "--login",
-        "--shell",
-    ]);
+    ];
     let mut index = 0;
     let mut shell_mode = false;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "sudo option or executable")?;
-        if value == "--" {
-            index += 1;
-            break;
-        }
-        if terminal_action_options.contains(value) {
-            return Ok(SudoInvocation::None);
-        }
-        if command_modifier_options.contains(value) {
-            index += 1;
-            continue;
-        }
-        if long_value_options.contains(value) {
-            require_static_value(words, index + 1, "sudo option value")?;
-            index += 2;
-            continue;
-        }
-        if value == "--preserve-env" || value.starts_with("--preserve-env=") {
-            index += 1;
-            continue;
-        }
-        if let Some((name, _)) = value.split_once('=')
-            && long_value_options.contains(name)
-        {
-            index += 1;
-            continue;
-        }
-        if long_flags.contains(value) {
-            shell_mode |= matches!(value, "--login" | "--shell");
-            index += 1;
-            continue;
-        }
-        if is_assignment(value) {
-            reject_shell_init_assignment(value, "sudo")?;
-            index += 1;
-            continue;
-        }
-        if value.starts_with("--") {
-            return Err(GuardError::Policy(format!(
-                "unsupported sudo option {value}"
-            )));
-        }
-        if value.starts_with('-') {
-            let effects = sudo_short_option_effects(value)?;
-            if effects.no_execution {
+        match value {
+            "--" => {
+                index += 1;
+                break;
+            }
+            "--version" | "--help" | "--list" | "--validate" | "--remove-timestamp" => {
                 return Ok(SudoInvocation::None);
             }
-            shell_mode |= effects.shell_mode;
-            if effects.consumes_next {
+            "--login" | "--shell" => shell_mode = true,
+            "--non-interactive" | "--preserve-env" | "--set-home" | "--stdin" | "--background"
+            | "--preserve-groups" | "--reset-timestamp" => {}
+            _ if LONG_VALUE_OPTIONS.contains(&value) => {
                 require_static_value(words, index + 1, "sudo option value")?;
-                index += 2;
-            } else {
                 index += 1;
             }
-            continue;
+            _ if value.split_once('=').is_some_and(|(name, _)| {
+                name == "--preserve-env" || LONG_VALUE_OPTIONS.contains(&name)
+            }) => {}
+            _ if shell::is_shell_assignment(value) => reject_shell_init_assignment(value, "sudo")?,
+            _ if value.starts_with("--") => {
+                return Err(GuardError::Policy(format!(
+                    "unsupported sudo option {value}"
+                )));
+            }
+            _ if value.starts_with('-') => {
+                let effects = sudo_short_option_effects(value)?;
+                if effects.no_execution {
+                    return Ok(SudoInvocation::None);
+                }
+                shell_mode |= effects.shell_mode;
+                if effects.consumes_next {
+                    require_static_value(words, index + 1, "sudo option value")?;
+                    index += 1;
+                }
+            }
+            _ => break,
         }
-        break;
+        index += 1;
     }
     let remaining = &words[index..];
     if shell_mode {
@@ -1468,10 +1176,10 @@ fn sudo_short_option_effects(value: &str) -> Result<SudoShortEffects> {
         .strip_prefix('-')
         .filter(|value| !value.is_empty())
         .ok_or_else(|| GuardError::Policy("invalid sudo short option".to_owned()))?;
-    let mut characters = options.char_indices().peekable();
+    let mut characters = options.chars().peekable();
     let mut no_execution = false;
     let mut shell_mode = false;
-    while let Some((_, option)) = characters.next() {
+    while let Some(option) = characters.next() {
         if matches!(option, 'K' | 'V' | 'l' | 'v') {
             no_execution = true;
             continue;
@@ -1504,7 +1212,7 @@ fn sudo_short_option_effects(value: &str) -> Result<SudoShortEffects> {
     })
 }
 
-fn shell_source(words: &[Word]) -> Result<Option<String>> {
+fn shell_source(words: &[Word]) -> Result<Option<&str>> {
     let mut index = 0;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "shell option")?;
@@ -1528,24 +1236,14 @@ fn shell_source(words: &[Word]) -> Result<Option<String>> {
                     .to_owned(),
             ));
         }
-        if matches!(value, "-O" | "+O") {
-            require_static_value(words, index + 1, "shell option value")?;
-            index += 2;
-            continue;
-        }
-        if (value.starts_with("-O") || value.starts_with("+O")) && value.len() > 2 {
-            index += 1;
-            continue;
-        }
-        if matches!(value, "-o" | "+o") {
-            let option = require_static_value(words, index + 1, "shell option value")?;
-            if value == "-o" && option == "allexport" {
-                return Err(allexport_error());
+        if matches!(value.as_bytes(), [b'-' | b'+', b'o' | b'O', ..]) {
+            if value.len() == 2 {
+                index += 1;
+                let option = require_static_value(words, index, "shell option value")?;
+                if value == "-o" && option == "allexport" {
+                    return Err(allexport_error());
+                }
             }
-            index += 2;
-            continue;
-        }
-        if (value.starts_with("-o") || value.starts_with("+o")) && value.len() > 2 {
             index += 1;
             continue;
         }
@@ -1557,9 +1255,7 @@ fn shell_source(words: &[Word]) -> Result<Option<String>> {
                 return Err(allexport_error());
             }
             if options.contains('c') {
-                return require_static_value(words, index + 1, "shell -c source")
-                    .map(str::to_owned)
-                    .map(Some);
+                return require_static_value(words, index + 1, "shell -c source").map(Some);
             }
             index += 1;
             continue;
@@ -1581,20 +1277,18 @@ fn shell_source(words: &[Word]) -> Result<Option<String>> {
     ))
 }
 
-fn nix_shell_source(words: &[Word], grammar: &CommandGrammar) -> Result<Option<String>> {
+fn nix_shell_source<'a>(words: &'a [Word], grammar: &CommandGrammar) -> Result<Option<&'a str>> {
     let mut index = 0;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "nix-shell argument")?;
         if matches!(value, "--run" | "--command") {
-            return require_static_value(words, index + 1, "nix-shell command")
-                .map(str::to_owned)
-                .map(Some);
+            return require_static_value(words, index + 1, "nix-shell command").map(Some);
         }
         if let Some(source) = value
             .strip_prefix("--run=")
             .or_else(|| value.strip_prefix("--command="))
         {
-            return Ok(Some(source.to_owned()));
+            return Ok(Some(source));
         }
         if value == "--" {
             return Ok(None);
@@ -1722,27 +1416,23 @@ fn unwrap_fd(words: &[Word], grammar: &CommandGrammar) -> Result<Vec<SimpleComma
         if value == "--" {
             break;
         }
-        if let Some(long) = value.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, None), |(name, value)| (name, Some(value)));
-            let option = format!("--{name}");
-            if let Some(mode) = fd_execution_option(&option) {
+        if let Some((option, attached)) = command_grammar::long_option(value) {
+            if let Some(mode) = fd_execution_option(option) {
                 let (command, next_index) = fd_command(words, index + 1, attached, mode)?;
                 commands.push(command);
                 index = next_index;
                 continue;
             }
-            if grammar.terminal_options.contains(&option) {
+            if command_grammar::is_terminal_option(grammar, option) {
                 return Ok(Vec::new());
             }
             let arity = grammar
                 .options
-                .get(&option)
+                .get(option)
                 .copied()
                 .ok_or_else(|| GuardError::Policy(format!("unsupported fd option {option}")))?;
             let remaining = arity.saturating_sub(usize::from(attached.is_some()));
-            require_fd_option_values(words, index, remaining, &option)?;
+            require_fd_option_values(words, index, remaining, option)?;
             index += 1 + remaining;
             continue;
         }
@@ -1760,7 +1450,7 @@ fn unwrap_fd(words: &[Word], grammar: &CommandGrammar) -> Result<Vec<SimpleComma
                     consumed_words = 0;
                     break;
                 }
-                if grammar.terminal_options.contains(&option) {
+                if command_grammar::is_terminal_option(grammar, &option) {
                     return Ok(Vec::new());
                 }
                 let arity =
@@ -1826,56 +1516,46 @@ fn fd_command(
     attached: Option<&str>,
     mode: FdExecutionMode,
 ) -> Result<(SimpleCommand, usize)> {
-    let mut command_words = attached
-        .map(Word::synthetic)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let placeholder = || match mode {
+        FdExecutionMode::Each => Word::dynamic_exactly_one(),
+        FdExecutionMode::Batch => Word::dynamic(),
+    };
+    let mut has_placeholder = false;
+    let mut decode = |value: &str| match decode_static_fd_template(value) {
+        Some(value) => Word::synthetic(value),
+        None => {
+            has_placeholder = true;
+            placeholder()
+        }
+    };
+
+    let mut command_words = Vec::new();
+    if let Some(value) = attached {
+        command_words.push(decode(value));
+    }
     let mut index = argument_start;
     while let Some(word) = words.get(index) {
-        if word.static_value() == Some(";") {
-            index += 1;
-            break;
-        }
-        if word.static_value().is_none() && (word.may_split() || words.get(index + 1).is_some()) {
-            return Err(GuardError::Policy(
-                "a dynamic fd execution argument can change the ; command boundary".to_owned(),
-            ));
-        }
-        command_words.push(word.clone());
         index += 1;
+        match word.static_value() {
+            Some(";") => break,
+            Some(value) => command_words.push(decode(value)),
+            None if word.may_split() || index < words.len() => {
+                return Err(GuardError::Policy(
+                    "a dynamic fd execution argument can change the ; command boundary".to_owned(),
+                ));
+            }
+            None => command_words.push(word.clone()),
+        }
     }
     if command_words.is_empty() {
         return Err(GuardError::Policy(
             "fd execution option has no command".to_owned(),
         ));
     }
-    let mut has_placeholder = false;
-    command_words = command_words
-        .into_iter()
-        .map(|word| match word.static_value() {
-            Some(value) => match decode_static_fd_template(value) {
-                Some(value) => Word::synthetic(&value),
-                None => {
-                    has_placeholder = true;
-                    match mode {
-                        FdExecutionMode::Each => Word::dynamic_exactly_one(),
-                        FdExecutionMode::Batch => Word::dynamic(),
-                    }
-                }
-            },
-            _ => word,
-        })
-        .collect();
     if !has_placeholder {
-        command_words.push(match mode {
-            FdExecutionMode::Each => Word::dynamic_exactly_one(),
-            FdExecutionMode::Batch => Word::dynamic(),
-        });
+        command_words.push(placeholder());
     }
-    Ok((
-        synthetic_from(&command_words).expect("fd command is non-empty"),
-        index,
-    ))
+    Ok((SimpleCommand::from_words(command_words), index))
 }
 
 fn decode_static_fd_template(mut value: &str) -> Option<String> {
@@ -1913,24 +1593,15 @@ fn decode_static_fd_template(mut value: &str) -> Option<String> {
 }
 
 fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
-    let long_value_options = BTreeSet::from([
+    const LONG_VALUE_OPTIONS: &[&str] = &[
         "--arg-file",
         "--delimiter",
         "--max-args",
         "--max-chars",
         "--max-procs",
         "--process-slot-var",
-    ]);
-    let long_optional_value_options = BTreeSet::from(["--eof", "--max-lines", "--replace"]);
-    let long_flags = BTreeSet::from([
-        "--exit",
-        "--interactive",
-        "--no-run-if-empty",
-        "--null",
-        "--open-tty",
-        "--show-limits",
-        "--verbose",
-    ]);
+    ];
+    const LONG_OPTIONAL_VALUE_OPTIONS: &[&str] = &["--eof", "--max-lines"];
     let mut index = 0;
     let mut replacement = None;
     while let Some(word) = words.get(index) {
@@ -1942,30 +1613,26 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
         if matches!(value, "--help" | "--version") {
             return Ok(None);
         }
-        if value == "--replace" || value == "-i" {
-            replacement = Some("{}".to_owned());
+        if matches!(value, "--replace" | "-i") {
+            replacement = Some("{}");
             index += 1;
             continue;
         }
         if value == "-I" {
-            replacement = Some(
-                require_static_value(words, index + 1, "xargs replacement string")?.to_owned(),
-            );
+            replacement = Some(require_static_value(
+                words,
+                index + 1,
+                "xargs replacement string",
+            )?);
             index += 2;
             continue;
         }
-        if let Some(value) = value.strip_prefix("--replace=") {
-            replacement = Some(value.to_owned());
-            index += 1;
-            continue;
-        }
-        if let Some(value) = value.strip_prefix("-I").filter(|value| !value.is_empty()) {
-            replacement = Some(value.to_owned());
-            index += 1;
-            continue;
-        }
-        if let Some(value) = value.strip_prefix("-i").filter(|value| !value.is_empty()) {
-            replacement = Some(value.to_owned());
+        if let Some(value) = value
+            .strip_prefix("--replace=")
+            .or_else(|| value.strip_prefix("-I"))
+            .or_else(|| value.strip_prefix("-i"))
+        {
+            replacement = Some(value);
             index += 1;
             continue;
         }
@@ -1978,17 +1645,27 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
                     .to_owned(),
             ));
         }
-        if long_flags.contains(value) || long_optional_value_options.contains(value) {
+        if matches!(
+            value,
+            "--exit"
+                | "--interactive"
+                | "--no-run-if-empty"
+                | "--null"
+                | "--open-tty"
+                | "--show-limits"
+                | "--verbose"
+        ) || LONG_OPTIONAL_VALUE_OPTIONS.contains(&value)
+        {
             index += 1;
             continue;
         }
-        if long_value_options.contains(value) {
+        if LONG_VALUE_OPTIONS.contains(&value) {
             require_static_value(words, index + 1, "xargs option value")?;
             index += 2;
             continue;
         }
         if let Some((name, _)) = value.split_once('=')
-            && (long_value_options.contains(name) || long_optional_value_options.contains(name))
+            && (LONG_VALUE_OPTIONS.contains(&name) || LONG_OPTIONAL_VALUE_OPTIONS.contains(&name))
         {
             index += 1;
             continue;
@@ -2013,14 +1690,14 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
         return Ok(None);
     };
     if let Some(replacement) = replacement {
-        command.words = command
-            .words
-            .into_iter()
-            .map(|word| match word.static_value() {
-                Some(value) if value.contains(&replacement) => Word::dynamic_exactly_one(),
-                _ => word,
-            })
-            .collect();
+        for word in &mut command.words {
+            if word
+                .static_value()
+                .is_some_and(|value| value.contains(replacement))
+            {
+                *word = Word::dynamic_exactly_one();
+            }
+        }
     } else {
         command.words.push(Word::dynamic());
     }
@@ -2032,8 +1709,8 @@ fn xargs_short_option_consumes_next(value: &str) -> Result<bool> {
         .strip_prefix('-')
         .filter(|value| !value.is_empty())
         .ok_or_else(|| GuardError::Policy("invalid xargs short option".to_owned()))?;
-    let mut characters = options.char_indices().peekable();
-    while let Some((_, option)) = characters.next() {
+    let mut characters = options.chars().peekable();
+    while let Some(option) = characters.next() {
         if matches!(option, '0' | 'p' | 'r' | 't' | 'x') {
             continue;
         }
@@ -2053,44 +1730,38 @@ fn xargs_short_option_consumes_next(value: &str) -> Result<bool> {
 fn find_exec_commands(words: &[Word]) -> Result<Vec<SimpleCommand>> {
     let mut commands = Vec::new();
     let mut index = 0;
-    while index < words.len() {
-        let value = static_word(&words[index], "find expression")?;
-        if !matches!(value, "-exec" | "-execdir" | "-ok" | "-okdir") {
-            index += 1;
+    while let Some(word) = words.get(index) {
+        let marker = static_word(word, "find expression")?;
+        index += 1;
+        if !matches!(marker, "-exec" | "-execdir" | "-ok" | "-okdir") {
             continue;
         }
-        let marker = value.to_owned();
-        index += 1;
         let start = index;
-        while index < words.len() {
-            let value = static_word(&words[index], "find execution argument")?;
-            if matches!(value, ";" | "+") {
-                break;
+        let placeholder = loop {
+            let Some(word) = words.get(index) else {
+                return Err(GuardError::Policy(format!(
+                    "find {marker} action has no terminating ; or +"
+                )));
+            };
+            match static_word(word, "find execution argument")? {
+                ";" => break Word::dynamic_exactly_one(),
+                "+" => break Word::dynamic(),
+                _ => index += 1,
             }
-            index += 1;
-        }
-        if index == words.len() {
-            return Err(GuardError::Policy(format!(
-                "find {marker} action has no terminating ; or +"
-            )));
-        }
+        };
         if start == index {
             return Err(GuardError::Policy(format!(
                 "find {marker} action has no command"
             )));
         }
-        let expansion_is_single = words[index].static_value() == Some(";");
         let command_words = words[start..index]
             .iter()
             .map(|word| match word.static_value() {
-                Some(value) if value.contains("{}") && expansion_is_single => {
-                    Word::dynamic_exactly_one()
-                }
-                Some(value) if value.contains("{}") => Word::dynamic(),
+                Some(value) if value.contains("{}") => placeholder.clone(),
                 _ => word.clone(),
             })
             .collect::<Vec<_>>();
-        commands.push(synthetic_from(&command_words).expect("find command is non-empty"));
+        commands.push(SimpleCommand::from_words(command_words));
         index += 1;
     }
     Ok(commands)
@@ -2099,8 +1770,12 @@ fn find_exec_commands(words: &[Word]) -> Result<Vec<SimpleCommand>> {
 fn unwrap_nix(
     words: &[Word],
     classification: &Classification,
+    command_boundary: Option<usize>,
     grammar: Option<&CommandGrammar>,
 ) -> Result<Option<SimpleCommand>> {
+    if let Some(index) = command_boundary {
+        return Ok(synthetic_from(&words[index + 1..]));
+    }
     let Classification::Canonical {
         words: canonical,
         selector_indices,
@@ -2108,31 +1783,16 @@ fn unwrap_nix(
     else {
         return Ok(None);
     };
-    let Some(subcommand) = canonical.get(1).and_then(|word| word.as_deref()) else {
+    if canonical.get(1).and_then(Option::as_deref) != Some("run") {
         return Ok(None);
-    };
+    }
     let Some(subcommand_index) = selector_indices.first().copied() else {
         return Ok(None);
     };
     let grammar = grammar.ok_or_else(|| {
         GuardError::Policy("nix launcher decoding requires its command grammar".to_owned())
     })?;
-    let arguments = &words[subcommand_index + 1..];
-    match subcommand {
-        "shell" | "develop" => unwrap_nix_command(arguments, grammar),
-        "run" => unwrap_nix_run(arguments, grammar),
-        _ => Ok(None),
-    }
-}
-
-fn unwrap_nix_command(words: &[Word], grammar: &CommandGrammar) -> Result<Option<SimpleCommand>> {
-    Ok(command_grammar::find_option_boundary(
-        words,
-        grammar,
-        &["-c", "--command"],
-        "nix shell argument before --command",
-    )?
-    .and_then(|index| synthetic_from(&words[index + 1..])))
+    unwrap_nix_run(&words[subcommand_index + 1..], grammar)
 }
 
 fn unwrap_nix_run(words: &[Word], grammar: &CommandGrammar) -> Result<Option<SimpleCommand>> {
@@ -2177,7 +1837,7 @@ fn unwrap_nix_run(words: &[Word], grammar: &CommandGrammar) -> Result<Option<Sim
     })?;
     let mut resolved = vec![Word::synthetic(executable)];
     resolved.extend_from_slice(&words[argument_index..]);
-    Ok(synthetic_from(&resolved))
+    Ok(Some(SimpleCommand::from_words(resolved)))
 }
 
 fn static_word<'a>(word: &'a Word, context: &str) -> Result<&'a str> {
@@ -2193,23 +1853,8 @@ fn require_static_value<'a>(words: &'a [Word], index: usize, context: &str) -> R
     static_word(word, context)
 }
 
-fn is_assignment(value: &str) -> bool {
-    let Some(name) = assignment_name(value) else {
-        return false;
-    };
-    !name.is_empty()
-        && name.chars().enumerate().all(|(index, character)| {
-            character == '_'
-                || character.is_ascii_alphanumeric() && (index > 0 || !character.is_ascii_digit())
-        })
-}
-
 fn is_env_assignment(value: &str) -> bool {
-    assignment_name(value).is_some_and(|name| !name.is_empty())
-}
-
-fn assignment_name(value: &str) -> Option<&str> {
-    value.split_once('=').map(|(name, _)| name)
+    shell::assignment_name(value).is_some_and(|name| !name.is_empty())
 }
 
 fn is_shell_init_variable(name: &str) -> bool {
@@ -2221,7 +1866,7 @@ fn is_exported_bash_function(name: &str) -> bool {
 }
 
 fn reject_shell_init_assignment(value: &str, launcher: &str) -> Result<()> {
-    if assignment_name(value)
+    if shell::assignment_name(value)
         .is_some_and(|name| is_shell_init_variable(name) || is_exported_bash_function(name))
     {
         return Err(GuardError::Policy(format!(
@@ -2237,9 +1882,11 @@ mod tests {
 
     #[test]
     fn recognizes_assignments_but_not_option_values() {
-        assert!(is_assignment("A_B=1"));
-        assert!(!is_assignment("1A=1"));
-        assert!(!is_assignment("--foo=bar"));
+        assert!(shell::is_shell_assignment("A_B=1"));
+        assert!(!shell::is_shell_assignment("1A=1"));
+        assert!(!shell::is_shell_assignment("--foo=bar"));
+        assert!(!shell::is_shell_assignment("NOT-SHELL-NAME=value"));
+        assert!(is_env_assignment("NOT-SHELL-NAME=value"));
         assert_eq!(
             eval_source(&[Word::synthetic("--"), Word::synthetic("echo safe")]).unwrap(),
             "echo safe"

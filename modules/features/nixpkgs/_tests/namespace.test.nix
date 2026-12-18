@@ -39,7 +39,7 @@ let
 in
 {
   testPackageInventoryIsExact = {
-    expr = pkgs.lib.sort builtins.lessThan (builtins.attrNames local);
+    expr = builtins.attrNames local;
     expected = expectedNames;
   };
 

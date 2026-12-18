@@ -23,11 +23,7 @@ let
     "home-packages"
     "programs"
   ];
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
   validateNix =
     id: projection:
     if projection == null then
@@ -104,46 +100,37 @@ let
   # emissions are idempotent; distinct declarations for the same ID remain an
   # error below.
   checked = lib.unique (map validateEntry entries);
-  ids = map (entry: entry.id) checked;
+  duplicateIds = duplicates (map (entry: entry.id) checked);
   wingetEntries = builtins.filter (entry: entry.winget != null) checked;
-  wingetIds = map (entry: entry.id) wingetEntries;
-  packageIds = map (entry: entry.winget.packageId) wingetEntries;
+  duplicatePackageIds = duplicates (map (entry: entry.winget.packageId) wingetEntries);
   dependenciesFor = entry: entry.winget.dependsOn or [ ];
-  unresolvedDependencies = lib.concatMap (
-    entry: builtins.filter (dependency: !(builtins.elem dependency wingetIds)) (dependenciesFor entry)
-  ) wingetEntries;
-  selfDependencies = builtins.filter (
+  dependencyGraph = lib.genAttrs' wingetEntries (
+    entry: lib.nameValuePair entry.id (dependenciesFor entry)
+  );
+  unresolvedDependencies = builtins.filter (id: !(builtins.hasAttr id dependencyGraph)) (
+    lib.concatMap dependenciesFor wingetEntries
+  );
+  hasSelfDependency = builtins.any (
     entry: builtins.elem entry.id (dependenciesFor entry)
   ) wingetEntries;
-  dependencyGraph = lib.listToAttrs (
-    map (entry: lib.nameValuePair entry.id (dependenciesFor entry)) wingetEntries
-  );
-  hasCycleFrom =
-    start:
-    let
-      visit =
-        path: node:
-        if builtins.elem node path then
-          true
-        else
-          builtins.any (visit (path ++ [ node ])) (dependencyGraph.${node} or [ ]);
-    in
-    visit [ ] start;
-  cyclicIds = builtins.filter hasCycleFrom (builtins.attrNames dependencyGraph);
+  # Removing tools whose dependencies have been resolved leaves cycles
+  # and every tool that depends on a cycle, as required by the diagnostic.
+  removeResolved =
+    graph:
+    lib.filterAttrs (_: dependencies: builtins.any (id: builtins.hasAttr id graph) dependencies) graph;
+  blockedIds = builtins.attrNames (lib.converge removeResolved dependencyGraph);
 in
 assert lib.assertMsg (
-  duplicates ids == [ ]
-) "cli-tools contains duplicate IDs: ${lib.concatStringsSep ", " (duplicates ids)}";
-assert lib.assertMsg (duplicates packageIds == [ ])
-  "cli-tools contains duplicate WinGet package IDs: ${lib.concatStringsSep ", " (duplicates packageIds)}";
+  duplicateIds == [ ]
+) "cli-tools contains duplicate IDs: ${lib.concatStringsSep ", " duplicateIds}";
+assert lib.assertMsg (duplicatePackageIds == [ ])
+  "cli-tools contains duplicate WinGet package IDs: ${lib.concatStringsSep ", " duplicatePackageIds}";
 assert lib.assertMsg (unresolvedDependencies == [ ])
   "cli-tools contains unresolved WinGet dependencies: ${lib.concatStringsSep ", " unresolvedDependencies}";
+assert lib.assertMsg (!hasSelfDependency) "cli-tools contains self-referencing WinGet dependencies";
 assert lib.assertMsg (
-  selfDependencies == [ ]
-) "cli-tools contains self-referencing WinGet dependencies";
-assert lib.assertMsg (
-  cyclicIds == [ ]
-) "cli-tools contains a WinGet dependency cycle: ${lib.concatStringsSep ", " cyclicIds}";
+  blockedIds == [ ]
+) "cli-tools contains a WinGet dependency cycle: ${lib.concatStringsSep ", " blockedIds}";
 {
   inherit checked;
   nixHomePackages = map (entry: pkgs.${entry.nix.nixpkgsAttr}) (

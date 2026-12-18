@@ -1,12 +1,13 @@
 use std::path::Path;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::hook_state::HooksListResponse;
-use crate::process::{ManagedProcess, OutputEvent, ReceiveError, ShutdownReport};
+use crate::process::{ManagedProcess, OutputEvent, ShutdownReport};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -57,7 +58,7 @@ fn run_protocol(
             },
         },
     }))?;
-    let _: Value = read_response(process, 1, timeout)?;
+    read_response::<IgnoredAny>(process, 1, timeout)?;
 
     process.send(&json!({"method": "initialized", "params": {}}))?;
     process.send(&json!({
@@ -77,76 +78,57 @@ fn read_response<T: DeserializeOwned>(
 ) -> Result<T> {
     let deadline = Instant::now() + timeout;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(AppError::new(format!(
-                "agent-config-helper: timed out waiting for codex app-server response {request_id}"
-            )));
-        }
-
-        let event = match process.receive(remaining) {
-            Ok(event) => event,
-            Err(ReceiveError::Timeout) => {
+        let frame = match process.receive_until(deadline) {
+            Ok(OutputEvent::Frame(frame)) => frame,
+            Err(RecvTimeoutError::Timeout) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: timed out waiting for codex app-server response {request_id}"
                 )));
             }
-            Err(ReceiveError::Disconnected) => return eof_error(process, request_id),
-        };
-
-        let frame = match event {
-            OutputEvent::Frame(frame) => frame,
-            OutputEvent::FrameTooLarge => {
+            Err(RecvTimeoutError::Disconnected) | Ok(OutputEvent::Eof) => {
+                return eof_error(process, request_id);
+            }
+            Ok(OutputEvent::FrameTooLarge) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: codex app-server response exceeded the frame limit while waiting for {request_id}"
                 )));
             }
-            OutputEvent::Eof => return eof_error(process, request_id),
-            OutputEvent::ReadError(error) => {
+            Ok(OutputEvent::ReadError(error)) => {
                 return Err(AppError::new(format!(
                     "agent-config-helper: cannot read codex app-server response: {error}"
                 )));
             }
         };
 
-        let value: Value = match serde_json::from_slice(&frame) {
-            Ok(value) => value,
+        let mut object = match serde_json::from_slice(&frame) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => {
+                return Err(AppError::new(format!(
+                    "agent-config-helper: codex app-server emitted a non-object JSON frame while waiting for {request_id}"
+                )));
+            }
             Err(_) => continue,
         };
-        let object = value.as_object().ok_or_else(|| {
-            AppError::new(format!(
-                "agent-config-helper: codex app-server emitted a non-object JSON frame while waiting for {request_id}"
-            ))
-        })?;
 
-        let Some(id) = object.get("id").and_then(Value::as_u64) else {
-            continue;
-        };
-        if id != request_id {
-            continue;
-        }
         // JSON-RPC uses independent request-id spaces in each direction. A
         // same-id server request is not a response to this client request.
-        if object.contains_key("method") {
+        if object.get("id").and_then(Value::as_u64) != Some(request_id)
+            || object.contains_key("method")
+        {
             continue;
         }
 
-        let has_result = object.contains_key("result");
-        let has_error = object.contains_key("error");
-        if has_result == has_error {
-            return Err(AppError::new(format!(
+        return match (object.remove("result"), object.remove("error")) {
+            (Some(result), None) => serde_json::from_value(result).map_err(|error| {
+                AppError::new(format!(
+                    "agent-config-helper: malformed codex app-server result {request_id}: {error}"
+                ))
+            }),
+            (None, Some(error)) => Err(rpc_error(request_id, &error)),
+            _ => Err(AppError::new(format!(
                 "agent-config-helper: malformed codex app-server response {request_id}: expected exactly one of result or error"
-            )));
-        }
-        if has_error {
-            return Err(rpc_error(request_id, &object["error"]));
-        }
-
-        return serde_json::from_value(object["result"].clone()).map_err(|error| {
-            AppError::new(format!(
-                "agent-config-helper: malformed codex app-server result {request_id}: {error}"
-            ))
-        });
+            ))),
+        };
     }
 }
 

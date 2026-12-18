@@ -263,6 +263,8 @@ fn semantic_rm_rule_handles_option_spellings_and_wrappers() {
         "find . -exec rm -rf '{}' +",
         "nix run fixture#rm -- -rf target",
         "nix shell fixture#environment -c rm -rf target",
+        "nix shell --two --command dummy -c rm -rf target --help",
+        "nix develop --one -c --command rm -rf target --version | cat",
         "nix shell fixture#environment --command rm -rf target",
         "nix develop fixture#environment --command rm -rf target",
         "nix --one value shell fixture#environment --command rm -rf target",
@@ -324,6 +326,8 @@ fn semantic_rm_rule_handles_option_spellings_and_wrappers() {
         "shopt -u -o allexport",
         "bash +a -c 'printf safe'",
         "bash +o allexport -c 'printf safe'",
+        "nix shell --two --command dummy -c printf --help",
+        "nix develop --help --command rm -rf target",
         "nix() { printf safe; }; nix run fixture#rm -- -rf target | cat",
     ] {
         assert_safe(&fixture.run(command));
@@ -621,6 +625,8 @@ fn empty_file_redirection_only_blocks_explicit_emptying_of_existing_files() {
         "exec false > existing",
         "printf '' > existing",
         "echo -n > existing",
+        "echo -e -En > existing",
+        "printf -- '' > existing",
         "/usr/bin/true ignored-argument > existing",
         ": > existing-link",
     ] {
@@ -653,6 +659,9 @@ fn empty_file_redirection_only_blocks_explicit_emptying_of_existing_files() {
         "command 2>/dev/null",
         "command 2> /dev/null",
         "printf value > existing",
+        "echo -e > existing",
+        "echo -n - > existing",
+        "echo -n text > existing",
         "true > new-file",
         ">> existing",
         ": 2>&1",
@@ -832,12 +841,51 @@ fn ambiguous_function_state_cannot_hide_an_external_command() {
 }
 
 #[test]
+fn shell_functions_use_the_definitions_visible_at_the_call_site() {
+    let fixture = Fixture::new();
+    assert_safe(&fixture.run("f() { danger; }; g() { builtin eval f; }; f() { true; }; g"));
+    for command in [
+        "f() { true; }; g() { command eval f; }; f() { danger; }; g",
+        "f() { danger; }; eval 'f | cat'; f() { true; }",
+        "danger() { true; }; sh -c danger",
+    ] {
+        assert_denied(&fixture.run(command), "exact test command");
+    }
+}
+
+#[test]
+fn eval_and_trap_reject_definitions_before_checking_nested_depth() {
+    let mut policy = policy_json();
+    policy["unknown"]["maxDecodeDepth"] = json!(1);
+    let fixture = Fixture::with_policy(policy);
+    assert_denied(
+        &fixture.run("builtin eval 'f() { true; }'"),
+        "function definitions inside eval",
+    );
+    assert_denied(
+        &fixture.run("builtin trap 'f() { true; }' EXIT"),
+        "function definitions inside traps",
+    );
+    for command in ["builtin eval ':'", "builtin trap ':' EXIT"] {
+        assert_denied(&fixture.run(command), "maxDecodeDepth");
+    }
+}
+
+#[test]
 fn branching_trap_analysis_has_a_shared_work_limit() {
     let fixture = Fixture::new();
     let functions = (0..32)
         .map(|index| format!("f{index}() {{ :; }}; "))
         .collect::<String>();
     assert_safe(&fixture.run(&format!("{functions}trap ':' EXIT")));
+
+    // One outer source plus 31 actions in 33 scopes consumes all 1024 entries.
+    let at_limit = format!("{functions}{}", "trap ':' EXIT; ".repeat(31));
+    assert_safe(&fixture.run(&at_limit));
+    assert_denied(
+        &fixture.run(&format!("{at_limit}eval :")),
+        "analysis budget",
+    );
 
     // Depth alone does not bound repeated evaluation of every possible function scope.
     let mut action = ":".to_owned();
@@ -893,7 +941,12 @@ fn unknown_or_malformed_execution_fails_closed() {
         "nix shell argument",
     );
     assert_denied(&fixture.run("nix run --two key"), "missing 1 value");
-    assert_denied(&fixture.run("xargs -I{} rm {} target"), "dynamic");
+    for option in ["-i", "-i{}", "-I {}", "-I{}", "--replace", "--replace={}"] {
+        assert_denied(
+            &fixture.run(&format!("xargs {option} rm {{}} target")),
+            "an option for rm is dynamic",
+        );
+    }
     assert_denied(
         &fixture.run("xargs -0I{} rm {} target"),
         "replacement options",
@@ -968,6 +1021,18 @@ fn unknown_or_malformed_execution_fails_closed() {
 }
 
 #[test]
+fn missing_env_option_values_preserve_an_earlier_denial() {
+    let fixture = Fixture::new();
+    for option in ["-u", "--unset", "-C", "--chdir"] {
+        assert_denied(&fixture.run(&format!("env {option}")), "is missing");
+        assert_denied(
+            &fixture.run(&format!("danger; env {option}")),
+            "exact test command",
+        );
+    }
+}
+
+#[test]
 fn exact_rule_uses_argv_boundaries() {
     let fixture = Fixture::new();
     assert_denied(&fixture.run("danger --now"), "exact test command");
@@ -991,25 +1056,22 @@ fn selector_catalog_is_pinned_and_strict_namespaces_are_excluded() {
 }
 
 #[test]
-fn validation_mode_rejects_unknown_selectors() {
-    let fixture = Fixture::new();
-    let mut invalid = policy_json();
-    invalid["shellfirm"]["categories"]["not-a-category"] = json!(true);
-    fs::write(
-        &fixture.policy,
-        serde_json::to_vec_pretty(&invalid).unwrap(),
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_agent-command-guard"))
-        .args([
-            "--validate-policy",
-            "--policy",
-            fixture.policy.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not-a-category"));
+fn validation_mode_checks_structure_before_shellfirm_selectors() {
+    for (version, expected) in [(3, "not-a-category"), (4, "unsupported schemaVersion 4")] {
+        let mut invalid = policy_json();
+        invalid["schemaVersion"] = json!(version);
+        invalid["shellfirm"]["categories"]["not-a-category"] = json!(true);
+        let fixture = Fixture::with_policy(invalid);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_agent-command-guard"))
+            .args(["--validate-policy", "--policy"])
+            .arg(&fixture.policy)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+        assert_denied(&fixture.run("true"), expected);
+    }
 }
 
 #[test]

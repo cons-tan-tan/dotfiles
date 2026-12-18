@@ -2,7 +2,6 @@
   ciCheck,
   lib,
   pkgs,
-  repoRoot,
 }:
 let
   support = import ./gha-diag-support.nix { };
@@ -39,37 +38,21 @@ let
 
     touch "$out"
   '';
-  pythonTests = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.runCommand "ci-python-tests"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-        ];
-      }
-      ''
-        cd ${repoRoot}
-        export PYTHONPYCACHEPREFIX="$TMPDIR/pycache"
-        ${pkgs.python3}/bin/python3 -m py_compile modules/features/ci/_scripts/*.py
-        ${pkgs.python3}/bin/python3 -m unittest \
-          modules/features/ci/_tests/test_optimize_hestia_matrix.py \
-          modules/features/ci/_tests/test_hestia_runtime.py
-        touch "$out"
-      ''
-  );
-  sourceLint = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.runCommand "ci-source-lint"
-      {
-        nativeBuildInputs = [
-          pkgs.shellcheck
-        ];
-      }
-      ''
-        shellcheck \
-          ${repoRoot}/modules/features/ci/_scripts/update-gha-diag.sh \
-          ${repoRoot}/modules/features/ci/_scripts/verify_binary_substituters.sh
-        touch "$out"
-      ''
-  );
+  pythonSource = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "py") ../.;
+  };
+  pythonTests = pkgs.runCommand "ci-python-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    cd ${pythonSource}
+    export PYTHONPYCACHEPREFIX="$TMPDIR/pycache"
+    python3 -m py_compile _scripts/*.py
+    python3 -m unittest _tests/test_*.py
+    touch "$out"
+  '';
+  sourceLint = pkgs.runCommand "ci-source-lint" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+    shellcheck ${../_scripts}/*.sh
+    touch "$out"
+  '';
 in
 {
   owner = "CI tooling checks";
@@ -79,10 +62,10 @@ in
       path = smoke;
     }
   ];
-  buildEntries = {
-    ci-source-lint = sourceLint;
-  }
-  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-    ci-python-tests = pythonTests;
-  };
+  buildEntries = ciCheck.buildEntrySet (ciCheck.targets.linux "rust-and-bats") (
+    {
+      ci-source-lint = sourceLint;
+    }
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { ci-python-tests = pythonTests; }
+  );
 }

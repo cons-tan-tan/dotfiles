@@ -1,72 +1,70 @@
 {
-  advisoryDb,
-  advisoryDbLastModified,
   ciCheck,
   configurationTargets,
+  evalInventory,
+  files,
   flake,
-  homeManager,
   inputs,
   lib,
-  llmAgents,
   pkgs,
-  publicApps,
   repoRoot,
-  username,
-  reservedCheckNames ? [ ],
+  testDiscovery,
 }:
 let
-  modulesRoot = repoRoot + "/modules";
-  testDiscovery = import ../_lib/test-discovery.nix { inherit lib; };
-  composeUniqueChecks = import ../_lib/compose.nix { inherit ciCheck lib; };
-  currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
+  system = pkgs.stdenv.hostPlatform.system;
+  currentTargets = configurationTargets.${system};
+  inherit (currentTargets) username;
   testContext = {
     inherit
       ciCheck
       configurationTargets
       flake
-      homeManager
       inputs
       lib
-      llmAgents
       pkgs
       repoRoot
       username
       ;
+    homeManager = inputs.home-manager;
+    llmAgents = inputs.llm-agents;
+    repositoryFiles = files;
+    testAppRoute = import ../../apps/_interface/test-app-route.nix { inherit flake system; };
   };
   eval = import ./eval {
+    inventory = evalInventory;
     inherit
       ciCheck
       lib
-      modulesRoot
       pkgs
       repoRoot
       testContext
       testDiscovery
       ;
   };
-  rust = import ./rust.nix {
+  rustProducer = import ./rust.nix {
     inherit
-      advisoryDb
-      advisoryDbLastModified
       ciCheck
+      files
       lib
-      modulesRoot
       pkgs
       repoRoot
       ;
+    advisoryDb = inputs.rustsec-advisory-db;
+    advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;
   };
-  bats = import ./bats {
+  batsProducer = import ./bats {
     inherit
       ciCheck
+      files
       lib
       pkgs
-      publicApps
       repoRoot
       username
       ;
-    subjects = rust.subjects;
+    publicApps = flake.apps.${system};
+    rustChecks = rustProducer.checks;
   };
-  manual = import ./manual.nix {
+  manualProducers = import ./manual.nix {
     inherit
       ciCheck
       currentTargets
@@ -77,24 +75,16 @@ let
       repoRoot
       username
       ;
-    subjects = rust.subjects;
-  };
-in
-let
-  evaluationCompleteComposition = ciCheck.composeEvaluationCompleteProducers eval.evaluationCompleteProducers;
-  buildComposition = composeUniqueChecks {
-    producers =
-      eval.buildProducers
-      ++ [
-        rust.producer
-        bats.producer
-      ]
-      ++ manual.producers;
-    reservedCheckNames = reservedCheckNames ++ evaluationCompleteComposition.checkNames;
+    inherit (files) descriptors;
   };
 in
 {
-  buildChecks = buildComposition.checks;
-  buildRoutes = buildComposition.routes;
-  evaluationCompleteChecks = evaluationCompleteComposition.values;
+  inherit (eval) evaluationCompleteProducers;
+  buildProducers =
+    eval.buildProducers
+    ++ [
+      rustProducer
+      batsProducer
+    ]
+    ++ manualProducers;
 }

@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Number, Value};
-use toml_edit::{DocumentMut, Item, Value as TomlValue};
+use toml_edit::{DocumentMut, Item, TableLike, Value as TomlValue};
 
 use crate::error::{AppError, Result};
-use crate::hook_state::{HookSpec, hooks_event_name, validate_specs};
+use crate::hook_state::{HookSpec, hooks_event_name, is_hooks_json_event, validate_specs};
 
 pub fn claude_select_integration(settings: &Value) -> Result<Value> {
     let source = match settings {
@@ -64,16 +64,14 @@ pub fn claude_merge_settings(base: &Value, herdr: &Value) -> Result<Value> {
 
     let base_hooks = optional_hook_map(output.get("hooks"), "Claude base hooks")?;
     let herdr_hooks = optional_hook_map(herdr.get("hooks"), "Claude Herdr hooks")?;
-    let mut event_names = BTreeSet::new();
-    event_names.extend(base_hooks.keys().cloned());
-    event_names.extend(herdr_hooks.keys().cloned());
+    let event_names: BTreeSet<_> = base_hooks.keys().chain(herdr_hooks.keys()).collect();
 
     let mut merged_hooks = Map::new();
     for event in event_names {
-        let mut entries = Vec::new();
-        entries.extend(optional_event_array(base_hooks.get(&event))?);
-        entries.extend(optional_event_array(herdr_hooks.get(&event))?);
-        merged_hooks.insert(event, Value::Array(entries));
+        let base_entries = optional_event_array(base_hooks.get(event))?;
+        let herdr_entries = optional_event_array(herdr_hooks.get(event))?;
+        let entries = [base_entries, herdr_entries].concat();
+        merged_hooks.insert(event.clone(), Value::Array(entries));
     }
     output.insert("hooks".to_owned(), Value::Object(merged_hooks));
 
@@ -120,8 +118,8 @@ pub fn codex_rekey_hook_state(state: &Value, hooks_path: &str) -> Result<Value> 
 pub fn codex_apply_hook_manifest(hooks: &Value, specs: &[HookSpec]) -> Result<Value> {
     validate_specs(specs)?;
     specs.iter().try_fold(hooks.clone(), |hooks, spec| {
-        codex_append_command_hook(
-            &hooks,
+        append_command_hook(
+            hooks,
             hooks_event_name(&spec.event_name)?,
             spec.matcher.as_deref(),
             &spec.command,
@@ -137,7 +135,7 @@ pub fn codex_append_command_hook(
     command: &str,
     timeout: u64,
 ) -> Result<Value> {
-    if !matches!(event, "SessionStart" | "UserPromptSubmit" | "PreToolUse") {
+    if !is_hooks_json_event(event) {
         return Err(shape_error(format!(
             "unsupported managed Codex hook event {event}"
         )));
@@ -147,32 +145,39 @@ pub fn codex_append_command_hook(
             "managed Codex hook command and timeout are required",
         ));
     }
+    append_command_hook(hooks.clone(), event, matcher, command, timeout)
+}
+
+fn append_command_hook(
+    hooks: Value,
+    event: &str,
+    matcher: Option<&str>,
+    command: &str,
+    timeout: u64,
+) -> Result<Value> {
     let mut output = match hooks {
-        Value::Object(output) => output.clone(),
+        Value::Object(output) => output,
         Value::Null => Map::new(),
         _ => return Err(shape_error("Codex hooks must be an object or null")),
     };
     let hooks = object_field_or_default(&mut output, "hooks", "Codex hooks table")?;
-    let mut entries = match hooks.get(event) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => Vec::new(),
-        Some(Value::Array(entries)) => entries.clone(),
-        Some(_) => return Err(shape_error(format!("Codex {event} hooks must be an array"))),
-    };
+    let entries = hooks.entry(event).or_insert(Value::Null);
+    if matches!(entries, Value::Null | Value::Bool(false)) {
+        *entries = Value::Array(Vec::new());
+    }
+    let entries = entries
+        .as_array_mut()
+        .ok_or_else(|| shape_error(format!("Codex {event} hooks must be an array")))?;
 
-    let mut command_hook = Map::new();
-    command_hook.insert("command".to_owned(), Value::String(command.to_owned()));
-    command_hook.insert("timeout".to_owned(), Value::Number(Number::from(timeout)));
-    command_hook.insert("type".to_owned(), Value::String("command".to_owned()));
     let mut group = Map::new();
     if let Some(matcher) = matcher {
         group.insert("matcher".to_owned(), Value::String(matcher.to_owned()));
     }
     group.insert(
         "hooks".to_owned(),
-        Value::Array(vec![Value::Object(command_hook)]),
+        serde_json::json!([{"command": command, "timeout": timeout, "type": "command"}]),
     );
     entries.push(Value::Object(group));
-    hooks.insert(event.to_owned(), Value::Array(entries));
 
     Ok(Value::Object(output))
 }
@@ -231,10 +236,10 @@ fn optional_hook_map<'a>(value: Option<&'a Value>, name: &str) -> Result<&'a Map
     }
 }
 
-fn optional_event_array(value: Option<&Value>) -> Result<Vec<Value>> {
+fn optional_event_array(value: Option<&Value>) -> Result<&[Value]> {
     match value {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(Vec::new()),
-        Some(Value::Array(entries)) => Ok(entries.clone()),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(&[]),
+        Some(Value::Array(entries)) => Ok(entries),
         Some(_) => Err(shape_error(
             "Claude hook event must be an array, false, or null",
         )),
@@ -255,28 +260,24 @@ fn recursive_merge(destination: &mut Map<String, Value>, source: &Map<String, Va
     }
 }
 
+fn toml_table_to_json(table: &impl TableLike) -> Result<Value> {
+    let mut object = Map::new();
+    for (key, value) in table.iter() {
+        object.insert(key.to_owned(), toml_item_to_json(value)?);
+    }
+    Ok(Value::Object(object))
+}
+
 fn toml_item_to_json(item: &Item) -> Result<Value> {
     match item {
         Item::None => Err(shape_error("Codex hook state contains an empty TOML item")),
         Item::Value(value) => toml_value_to_json(value),
-        Item::Table(table) => {
-            let mut object = Map::new();
-            for (key, value) in table.iter() {
-                object.insert(key.to_owned(), toml_item_to_json(value)?);
-            }
-            Ok(Value::Object(object))
-        }
-        Item::ArrayOfTables(tables) => {
-            let mut values = Vec::new();
-            for table in tables.iter() {
-                let mut object = Map::new();
-                for (key, value) in table.iter() {
-                    object.insert(key.to_owned(), toml_item_to_json(value)?);
-                }
-                values.push(Value::Object(object));
-            }
-            Ok(Value::Array(values))
-        }
+        Item::Table(table) => toml_table_to_json(table),
+        Item::ArrayOfTables(tables) => tables
+            .iter()
+            .map(toml_table_to_json)
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array),
     }
 }
 
@@ -314,13 +315,7 @@ fn toml_value_to_json(value: &TomlValue) -> Result<Value> {
             .map(toml_value_to_json)
             .collect::<Result<Vec<_>>>()
             .map(Value::Array),
-        TomlValue::InlineTable(table) => {
-            let mut object = Map::new();
-            for (key, value) in table.iter() {
-                object.insert(key.to_owned(), toml_value_to_json(value)?);
-            }
-            Ok(Value::Object(object))
-        }
+        TomlValue::InlineTable(table) => toml_table_to_json(table),
     }
 }
 
@@ -468,6 +463,27 @@ trusted_hash = "last"
     }
 
     #[test]
+    fn preserves_nested_tables_and_array_order_in_hook_state() {
+        let output = codex_extract_hook_state_from_toml(
+            r#"
+[[hooks.state."source:session_start:0:0".groups]]
+extra = { nested.values = [1, 2] }
+
+[[hooks.state."source:session_start:0:0".groups]]
+extra = {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            output,
+            json!({"session_start": {"groups": [
+                {"extra": {"nested": {"values": [1, 2]}}},
+                {"extra": {}}
+            ]}})
+        );
+    }
+
+    #[test]
     fn converts_yj_special_toml_scalars_compatibly() {
         let output = codex_extract_hook_state_from_toml(
             r#"
@@ -556,6 +572,34 @@ not_a_number = nan
                 }]
             })
         );
+    }
+
+    #[test]
+    fn appends_matching_hooks_in_manifest_order_without_mutating_the_input() {
+        let spec = HookSpec {
+            event_name: "preToolUse".to_owned(),
+            handler_type: "command".to_owned(),
+            matcher: Some("Bash".to_owned()),
+            command: "first".to_owned(),
+            timeout_sec: 10,
+        };
+        let input = json!({"hooks": {"PreToolUse": [{"existing": true}], "SessionStart": 42}});
+        let second = HookSpec {
+            command: "second".to_owned(),
+            ..spec.clone()
+        };
+        let output = codex_apply_hook_manifest(&input, &[spec.clone(), second]).unwrap();
+        let entries = &output["hooks"]["PreToolUse"];
+        assert_eq!(entries[0], json!({"existing": true}));
+        assert_eq!(entries[1]["hooks"][0]["command"], "first");
+        assert_eq!(entries[2]["hooks"][0]["command"], "second");
+
+        let invalid = HookSpec {
+            event_name: "sessionStart".to_owned(),
+            ..spec.clone()
+        };
+        assert!(codex_apply_hook_manifest(&input, &[spec, invalid]).is_err());
+        assert_eq!(input["hooks"]["PreToolUse"], json!([{"existing": true}]));
     }
 
     #[test]

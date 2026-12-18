@@ -25,10 +25,9 @@ for (const profile of ["standard", "fine-grained", "standard"]) {
   assert.ok(resources.skillPaths[0].endsWith(`/${profile}/.claude/skills/commit`));
   assert.ok(existsSync(`${resources.skillPaths[0]}/SKILL.md`));
 }
-for (const failure of [
-  { code: 1, stdout: "", stderr: "selector failed" },
-  { code: 0, stdout: "unexpected-profile", stderr: "" },
-]) {
-  response = failure;
-  await assert.rejects(discover({}, { cwd }), /Cannot select commit skill/);
-}
+
+response = { code: 1, stdout: "standard\n", stderr: "selector failed" };
+await assert.rejects(discover({}, { cwd }), /Cannot select commit skill: selector failed/);
+
+response = { code: 0, stdout: "unexpected-profile", stderr: "" };
+await assert.rejects(discover({}, { cwd }), /Cannot select commit skill: unexpected-profile/);

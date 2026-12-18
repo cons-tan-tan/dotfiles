@@ -4,8 +4,8 @@ use crate::model::{
 };
 use crate::power::{PowerController, SystemPowerController};
 use crate::protocol::{
-    DoctorStatus, Envelope, Event, LeaseStatus, PROTOCOL_VERSION, Reply, Request, ServerMessage,
-    Status, read_frame, require_version, write_frame,
+    DoctorStatus, Envelope, Event, LeaseStatus, PROTOCOL_VERSION, Reply, Request, SOCKET_PATH,
+    ServerMessage, Status, read_frame, require_version, write_frame,
 };
 use crate::thermal::{FoundationThermalSource, ThermalSource};
 use clap::Parser;
@@ -23,11 +23,10 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SOCKET_PATH: &str = "/var/run/sleepctld.sock";
 const LOCK_PATH: &str = "/var/db/sleepctl/daemon.lock";
 const MAX_CLIENT_CONNECTIONS: usize = 64;
 const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(20);
@@ -86,13 +85,9 @@ impl ClientSink {
     }
 }
 
-struct ConnectedLease {
-    sink: ClientSink,
-}
-
 struct RuntimeState {
     leases: LeaseBook,
-    connections: BTreeMap<String, ConnectedLease>,
+    connections: BTreeMap<String, ClientSink>,
     policy: SafetyPolicy,
     latest_thermal: Option<ThermalState>,
     latest_battery: Option<BatteryState>,
@@ -113,6 +108,30 @@ impl RuntimeState {
             unhealthy: None,
             lease_epoch: 0,
         }
+    }
+
+    fn revoke_all(&mut self) -> Vec<(String, ClientSink)> {
+        let revoked = self.leases.revoke_all();
+        if !revoked.is_empty() {
+            self.lease_epoch = self.lease_epoch.wrapping_add(1);
+        }
+        revoked
+            .into_iter()
+            .filter_map(|id| self.connections.remove(&id).map(|sink| (id, sink)))
+            .collect()
+    }
+
+    fn take_expired(&mut self, now_ms: u64) -> Vec<(Lease, ClientSink)> {
+        let previous_len = self.leases.len();
+        let expired = self
+            .leases
+            .take_expired(now_ms)
+            .filter_map(|lease| self.connections.remove(&lease.id).map(|sink| (lease, sink)))
+            .collect();
+        if self.leases.len() != previous_len {
+            self.lease_epoch = self.lease_epoch.wrapping_add(1);
+        }
+        expired
     }
 }
 
@@ -194,6 +213,27 @@ impl Manager {
         self.clock.now_ms()
     }
 
+    fn check_lease_temperature(&self) -> Result<ThermalState, String> {
+        let thermal = self
+            .thermal
+            .thermal_state()
+            .map_err(|error| format!("thermal state unavailable: {error}"))?;
+        if !thermal.permits_new_lease() {
+            return Err(format!(
+                "thermal state {thermal:?} does not permit a new lid lease"
+            ));
+        }
+        Ok(thermal)
+    }
+
+    fn restore_after_probe_failure(&self, probe: &str, error: io::Error) -> String {
+        let message = format!("{probe} state unavailable after power mutation: {error}");
+        match self.restore() {
+            Ok(()) => message,
+            Err(restore_error) => format!("{message}; restore also failed: {restore_error}"),
+        }
+    }
+
     fn acquire(&self, duration_ms: u64, sink: ClientSink) -> Result<String, String> {
         if !self.accepting.load(Ordering::Acquire) {
             return Err("daemon is shutting down".into());
@@ -203,18 +243,7 @@ impl Manager {
         }
 
         let sampled_epoch = self.state.lock().map_err(lock_error)?.lease_epoch;
-        let mut thermal = self
-            .thermal
-            .thermal_state()
-            .map_err(|error| format!("thermal state unavailable: {error}"))?;
-        if matches!(
-            thermal,
-            ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-        ) {
-            return Err(format!(
-                "thermal state {thermal:?} does not permit a new lid lease"
-            ));
-        }
+        self.check_lease_temperature()?;
         let mut battery = self
             .power
             .battery_state()
@@ -223,18 +252,8 @@ impl Manager {
         if !self.accepting.load(Ordering::Acquire) {
             return Err("daemon is shutting down".into());
         }
-        thermal = self
-            .thermal
-            .thermal_state()
-            .map_err(|error| format!("thermal state unavailable: {error}"))?;
-        if matches!(
-            thermal,
-            ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-        ) {
-            return Err(format!(
-                "thermal state {thermal:?} does not permit a new lid lease"
-            ));
-        }
+        // Recheck after the battery probe and the wait for the operation lock.
+        let mut thermal = self.check_lease_temperature()?;
 
         let mut state = self.state.lock().map_err(lock_error)?;
         if state.lease_epoch != sampled_epoch {
@@ -319,22 +338,10 @@ impl Manager {
                 Ok(thermal) => thermal,
                 Err(error) => {
                     drop(state);
-                    let restore_result = self.restore();
-                    return match restore_result {
-                        Ok(()) => Err(format!(
-                            "thermal state unavailable after power mutation: {error}"
-                        )),
-                        Err(restore_error) => Err(format!(
-                            "thermal state unavailable after power mutation: {error}; \
-                             restore also failed: {restore_error}"
-                        )),
-                    };
+                    return Err(self.restore_after_probe_failure("thermal", error));
                 }
             };
-            if matches!(
-                thermal,
-                ThermalState::Serious | ThermalState::Critical | ThermalState::Unknown
-            ) {
+            if !thermal.permits_new_lease() {
                 drop(state);
                 self.restore()?;
                 return Err(format!(
@@ -345,16 +352,7 @@ impl Manager {
                 Ok(battery) => battery,
                 Err(error) => {
                     drop(state);
-                    let restore_result = self.restore();
-                    return match restore_result {
-                        Ok(()) => Err(format!(
-                            "battery state unavailable after power mutation: {error}"
-                        )),
-                        Err(restore_error) => Err(format!(
-                            "battery state unavailable after power mutation: {error}; \
-                             restore also failed: {restore_error}"
-                        )),
-                    };
+                    return Err(self.restore_after_probe_failure("battery", error));
                 }
             };
             if let Some(reason) = state.policy.observe_battery(Ok(battery), false) {
@@ -412,9 +410,7 @@ impl Manager {
             return Err(format!("could not acknowledge lease acquisition: {error}"));
         }
         state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        state
-            .connections
-            .insert(id.clone(), ConnectedLease { sink });
+        state.connections.insert(id.clone(), sink);
         Ok(id)
     }
 
@@ -494,18 +490,8 @@ impl Manager {
         }
 
         let thermal_decision = state.policy.observe_thermal(now_ms, thermal, had_leases);
-        if let ThermalDecision::Trip(reason) = &thermal_decision {
-            let revoked = state.leases.revoke_all();
-            if !revoked.is_empty() {
-                state.lease_epoch = state.lease_epoch.wrapping_add(1);
-            }
-            let writers = take_connections(&mut state.connections, &revoked);
-            drop(state);
-            notify_trip(&writers, reason.clone());
-            let restore_result = self.restore();
-            notify_restore_result(&writers, restore_result.is_ok());
-            restore_result?;
-            self.request_sleep_if_lid_closed()?;
+        if let ThermalDecision::Trip(reason) = thermal_decision {
+            self.trip(state, reason)?;
             return Ok(true);
         }
 
@@ -513,46 +499,30 @@ impl Manager {
             && previous_thermal != Some(thermal)
         {
             eprintln!("sleepctld: thermal warning: {thermal:?}");
-            for connection in state.connections.values() {
-                let _ = send_server_message(
-                    &connection.sink,
-                    ServerMessage::Event(Event::Warning { thermal }),
-                );
+            for sink in state.connections.values() {
+                let _ = sink.send(ServerMessage::Event(Event::Warning { thermal }));
             }
         }
 
         let expiry_now_ms = self.now_ms();
-        let expired_details = state
-            .leases
-            .values()
-            .filter(|lease| {
-                expiry_now_ms >= lease.deadline_ms || expiry_now_ms >= lease.heartbeat_deadline_ms
-            })
-            .map(|lease| (lease.id.clone(), expiry_now_ms >= lease.deadline_ms))
-            .collect::<Vec<_>>();
-        let expired = state.leases.expire(expiry_now_ms);
-        if !expired.is_empty() {
-            state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        }
+        let expired = state.take_expired(expiry_now_ms);
         let became_empty = had_leases && state.leases.is_empty();
-        let writers = take_connections(&mut state.connections, &expired);
         drop(state);
 
-        let expired_by_id = expired_details.into_iter().collect::<BTreeMap<_, _>>();
         let restore_result = if became_empty { self.restore() } else { Ok(()) };
-        for (id, writer) in writers {
-            let deadline = expired_by_id.get(&id).copied().unwrap_or(false);
+        for (lease, sink) in expired {
+            let lease_id = lease.id;
             let event = if restore_result.is_err() {
                 Event::Trip {
-                    lease_id: id,
+                    lease_id,
                     reason: TripReason::PowerRestoreFailed,
                 }
-            } else if deadline {
-                Event::LeaseExpired { lease_id: id }
+            } else if expiry_now_ms >= lease.deadline_ms {
+                Event::LeaseExpired { lease_id }
             } else {
-                Event::LeaseRevoked { lease_id: id }
+                Event::LeaseRevoked { lease_id }
             };
-            let _ = send_server_message(&writer, ServerMessage::Event(event));
+            let _ = sink.send(ServerMessage::Event(event));
         }
         restore_result.map(|()| false)
     }
@@ -581,38 +551,40 @@ impl Manager {
         if let Some(reason) = state.policy.observe_battery(battery, had_leases)
             && had_leases
         {
-            let revoked = state.leases.revoke_all();
-            if !revoked.is_empty() {
-                state.lease_epoch = state.lease_epoch.wrapping_add(1);
-            }
-            let writers = take_connections(&mut state.connections, &revoked);
-            drop(state);
-            notify_trip(&writers, reason);
-            let restore_result = self.restore();
-            notify_restore_result(&writers, restore_result.is_ok());
-            restore_result?;
-            self.request_sleep_if_lid_closed()?;
+            self.trip(state, reason)?;
         }
         Ok(())
+    }
+
+    fn trip(
+        &self,
+        mut state: MutexGuard<'_, RuntimeState>,
+        reason: TripReason,
+    ) -> Result<(), String> {
+        let writers = state.revoke_all();
+        drop(state);
+        for (id, sink) in &writers {
+            let _ = sink.send(ServerMessage::Event(Event::Trip {
+                lease_id: id.clone(),
+                reason: reason.clone(),
+            }));
+        }
+        let restore_result = self.restore();
+        notify_restore_result(&writers, restore_result.is_ok());
+        restore_result?;
+        self.request_sleep_if_lid_closed()
     }
 
     fn stop_all(&self) -> Result<usize, String> {
         let _operation = self.operation.lock().map_err(lock_error)?;
         let mut state = self.state.lock().map_err(lock_error)?;
-        let ids = state.leases.revoke_all();
-        if !ids.is_empty() {
-            state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        }
-        let count = ids.len();
-        let writers = take_connections(&mut state.connections, &ids);
+        let count = state.leases.len();
+        let writers = state.revoke_all();
         drop(state);
-        for (id, writer) in &writers {
-            let _ = send_server_message(
-                writer,
-                ServerMessage::Event(Event::OperatorStopped {
-                    lease_id: id.clone(),
-                }),
-            );
+        for (id, sink) in &writers {
+            let _ = sink.send(ServerMessage::Event(Event::OperatorStopped {
+                lease_id: id.clone(),
+            }));
         }
         let restore_result = if count > 0 { self.restore() } else { Ok(()) };
         notify_restore_result(&writers, restore_result.is_ok());
@@ -877,31 +849,6 @@ fn reconcile_foreign_state(
     }
 }
 
-fn take_connections(
-    connections: &mut BTreeMap<String, ConnectedLease>,
-    ids: &[String],
-) -> Vec<(String, ClientSink)> {
-    ids.iter()
-        .filter_map(|id| {
-            connections
-                .remove(id)
-                .map(|connection| (id.clone(), connection.sink))
-        })
-        .collect()
-}
-
-fn notify_trip(sinks: &[(String, ClientSink)], reason: TripReason) {
-    for (id, sink) in sinks {
-        let _ = send_server_message(
-            sink,
-            ServerMessage::Event(Event::Trip {
-                lease_id: id.clone(),
-                reason: reason.clone(),
-            }),
-        );
-    }
-}
-
 fn notify_restore_result(sinks: &[(String, ClientSink)], restored: bool) {
     for (id, sink) in sinks {
         let event = if restored {
@@ -914,12 +861,8 @@ fn notify_restore_result(sinks: &[(String, ClientSink)], restored: bool) {
                 reason: TripReason::PowerRestoreFailed,
             }
         };
-        let _ = send_server_message(sink, ServerMessage::Event(event));
+        let _ = sink.send(ServerMessage::Event(event));
     }
-}
-
-fn send_server_message(sink: &ClientSink, message: ServerMessage) -> io::Result<()> {
-    sink.send(message)
 }
 
 fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) -> io::Result<()> {
@@ -950,57 +893,44 @@ fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) ->
             Err(error) => break Err(error),
         };
         let reply = match request {
-            Request::Acquire { duration_ms } => {
-                if owned_lease.is_some() {
-                    Reply::Error {
-                        code: "duplicate_acquire".into(),
-                        message: "one connection may own only one lease".into(),
-                    }
-                } else {
-                    match manager.acquire(duration_ms, sink.clone()) {
-                        Ok(lease_id) => {
-                            owned_lease = Some(lease_id);
-                            continue;
-                        }
-                        Err(message) => Reply::Error {
-                            code: "acquire_refused".into(),
-                            message,
-                        },
-                    }
+            Request::Acquire { .. } if owned_lease.is_some() => Reply::Error {
+                code: "duplicate_acquire".into(),
+                message: "one connection may own only one lease".into(),
+            },
+            Request::Acquire { duration_ms } => match manager.acquire(duration_ms, sink.clone()) {
+                Ok(lease_id) => {
+                    owned_lease = Some(lease_id);
+                    continue;
+                }
+                Err(message) => Reply::Error {
+                    code: "acquire_refused".into(),
+                    message,
+                },
+            },
+            Request::Heartbeat { lease_id } | Request::Release { lease_id }
+                if owned_lease.as_ref() != Some(&lease_id) =>
+            {
+                Reply::Error {
+                    code: "lease_not_owned".into(),
+                    message: "connection does not own this lease".into(),
                 }
             }
-            Request::Heartbeat { lease_id } => {
-                if owned_lease.as_deref() != Some(lease_id.as_str()) {
-                    Reply::Error {
-                        code: "lease_not_owned".into(),
-                        message: "connection does not own this lease".into(),
-                    }
-                } else {
-                    match manager.heartbeat(&lease_id) {
-                        Ok(()) => Reply::HeartbeatAck,
-                        Err(message) => Reply::Error {
-                            code: "heartbeat_failed".into(),
-                            message,
-                        },
-                    }
-                }
-            }
+            Request::Heartbeat { lease_id } => match manager.heartbeat(&lease_id) {
+                Ok(()) => Reply::HeartbeatAck,
+                Err(message) => Reply::Error {
+                    code: "heartbeat_failed".into(),
+                    message,
+                },
+            },
             Request::Release { lease_id } => {
-                if owned_lease.as_deref() != Some(lease_id.as_str()) {
-                    Reply::Error {
-                        code: "lease_not_owned".into(),
-                        message: "connection does not own this lease".into(),
-                    }
-                } else {
-                    let result = manager.release(&lease_id);
-                    owned_lease = None;
-                    match result {
-                        Ok(()) => Reply::Released,
-                        Err(message) => Reply::Error {
-                            code: "release_failed".into(),
-                            message,
-                        },
-                    }
+                let result = manager.release(&lease_id);
+                owned_lease = None;
+                match result {
+                    Ok(()) => Reply::Released,
+                    Err(message) => Reply::Error {
+                        code: "release_failed".into(),
+                        message,
+                    },
                 }
             }
             Request::Status => Reply::Status(manager.status()),
@@ -1024,7 +954,7 @@ fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) ->
                 },
             },
         };
-        if let Err(error) = send_server_message(&sink, ServerMessage::Reply(reply)) {
+        if let Err(error) = sink.send(ServerMessage::Reply(reply)) {
             break Err(error);
         }
     };
@@ -1483,6 +1413,33 @@ mod tests {
         require_version(read_frame::<Envelope<ServerMessage>>(stream).unwrap()).unwrap()
     }
 
+    fn start_handler(manager: Arc<Manager>) -> (UnixStream, thread::JoinHandle<io::Result<()>>) {
+        let (client, server) = UnixStream::pair().unwrap();
+        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        (client, worker)
+    }
+
+    #[track_caller]
+    fn send_request(client: &mut UnixStream, request: Request) -> Reply {
+        write_frame(client, &Envelope::new(request)).unwrap();
+        match read_server_message(client) {
+            ServerMessage::Reply(reply) => reply,
+            message => panic!("expected reply, got {message:?}"),
+        }
+    }
+
+    const ACQUIRE: Request = Request::Acquire {
+        duration_ms: 60_000,
+    };
+
+    #[track_caller]
+    fn acquire_lease(client: &mut UnixStream) -> String {
+        match send_request(client, ACQUIRE) {
+            Reply::LeaseAccepted { lease_id } => lease_id,
+            reply => panic!("expected lease acceptance, got {reply:?}"),
+        }
+    }
+
     fn assert_lease_accepted(stream: &mut UnixStream, lease_id: &str) {
         assert_eq!(
             read_server_message(stream),
@@ -1553,6 +1510,52 @@ mod tests {
         assert!(!power.disabled.load(Ordering::SeqCst));
         assert!(!power.sentinel.load(Ordering::SeqCst));
         assert!(manager.fatal_message().is_some());
+    }
+
+    #[test]
+    fn acquisition_rechecks_thermal_state_before_enabling_power() {
+        for state in [
+            ThermalState::Serious,
+            ThermalState::Critical,
+            ThermalState::Unknown,
+        ] {
+            let power = Arc::new(FakePower::new(false, false));
+            let thermal = Arc::new(SequenceThermal {
+                states: Mutex::new(VecDeque::from([Ok(ThermalState::Nominal), Ok(state)])),
+            });
+            let manager = Manager::new(power.clone(), thermal).unwrap();
+            let (sink, _client) = sink_pair();
+            let error = manager.acquire(60_000, sink).unwrap_err();
+            assert_eq!(
+                error,
+                format!("thermal state {state:?} does not permit a new lid lease")
+            );
+            assert_eq!(power.enable_calls.load(Ordering::SeqCst), 0);
+            assert!(!power.sentinel.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn failed_probe_after_enabling_power_preserves_restore_errors() {
+        for fail_restore in [false, true] {
+            let power = Arc::new(FakePower::new(false, false));
+            power.fail_restore.store(fail_restore, Ordering::SeqCst);
+            let thermal = Arc::new(SequenceThermal {
+                states: Mutex::new(VecDeque::from([
+                    Ok(ThermalState::Nominal),
+                    Ok(ThermalState::Nominal),
+                    Err(()),
+                ])),
+            });
+            let manager = Manager::new(power.clone(), thermal).unwrap();
+            let (sink, _client) = sink_pair();
+            let error = manager.acquire(60_000, sink).unwrap_err();
+            assert!(error.starts_with("thermal state unavailable after power mutation:"));
+            assert_eq!(error.contains("restore also failed:"), fail_restore);
+            assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(power.sentinel.load(Ordering::SeqCst), fail_restore);
+            assert_eq!(manager.fatal_message().is_some(), fail_restore);
+        }
     }
 
     #[test]
@@ -1841,24 +1844,43 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_timeouts_preserve_their_causes_and_the_renewed_lease() {
+        let power = Arc::new(FakePower::new(false, false));
+        let clock = Arc::new(ManualClock::default());
+        let manager = manager_with_clock(power.clone(), nominal_thermal(), clock.clone());
+        let (sink, mut expiring) = sink_pair();
+        let deadline = manager.acquire(HEARTBEAT_TIMEOUT_MS, sink).unwrap();
+        let (sink, mut silent) = sink_pair();
+        let lost = manager.acquire(60_000, sink).unwrap();
+        let (sink, _connected) = sink_pair();
+        let live = manager.acquire(60_000, sink).unwrap();
+        assert_lease_accepted(&mut expiring, &deadline);
+        assert_lease_accepted(&mut silent, &lost);
+
+        clock.set(1);
+        manager.heartbeat(&live).unwrap();
+        clock.set(HEARTBEAT_TIMEOUT_MS);
+        manager.watchdog_tick().unwrap();
+        assert_eq!(
+            read_server_message(&mut expiring),
+            ServerMessage::Event(Event::LeaseExpired { lease_id: deadline })
+        );
+        assert_eq!(
+            read_server_message(&mut silent),
+            ServerMessage::Event(Event::LeaseRevoked { lease_id: lost })
+        );
+        assert_eq!(power.restore_calls.load(Ordering::SeqCst), 0);
+        manager.release(&live).unwrap();
+        assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn malformed_frame_releases_the_connections_owned_lease() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker_manager = Arc::clone(&manager);
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), worker_manager));
+        let (mut client, worker) = start_handler(manager.clone());
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        assert!(matches!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::LeaseAccepted { .. })
-        ));
+        acquire_lease(&mut client);
         client.write_all(&1_u32.to_be_bytes()).unwrap();
         client.write_all(b"{").unwrap();
         client.shutdown(Shutdown::Write).unwrap();
@@ -1872,8 +1894,7 @@ mod tests {
     fn unknown_request_type_is_rejected_by_the_production_handler() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
         let payload = br#"{"version":1,"body":{"type":"run_command","pid":1}}"#;
 
         client
@@ -1894,8 +1915,7 @@ mod tests {
         let manager = Arc::new(
             Manager::new(Arc::new(FakePower::new(false, false)), nominal_thermal()).unwrap(),
         );
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
 
         client.write_all(&10_u32.to_be_bytes()).unwrap();
         client.write_all(b"{").unwrap();
@@ -1908,29 +1928,56 @@ mod tests {
     }
 
     #[test]
+    fn connections_can_only_renew_and_release_their_own_lease() {
+        let power = Arc::new(FakePower::new(false, false));
+        let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
+        let (mut owner, first) = start_handler(manager.clone());
+        let (mut other, second) = start_handler(manager);
+        let lease_id = acquire_lease(&mut owner);
+        let other_id = acquire_lease(&mut other);
+
+        assert!(matches!(
+            send_request(&mut owner, ACQUIRE),
+            Reply::Error { code, .. } if code == "duplicate_acquire"
+        ));
+        for request in [
+            Request::Heartbeat {
+                lease_id: lease_id.clone(),
+            },
+            Request::Release {
+                lease_id: lease_id.clone(),
+            },
+        ] {
+            assert!(matches!(
+                send_request(&mut other, request),
+                Reply::Error { code, .. } if code == "lease_not_owned"
+            ));
+        }
+        assert_eq!(
+            send_request(&mut owner, Request::Heartbeat { lease_id }),
+            Reply::HeartbeatAck
+        );
+        assert_eq!(
+            send_request(&mut other, Request::Release { lease_id: other_id }),
+            Reply::Released
+        );
+        assert!(power.disabled.load(Ordering::SeqCst));
+        drop((owner, other));
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        assert!(!power.disabled.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn release_is_acknowledged_only_after_verified_restore() {
         let power = Arc::new(FakePower::new(false, false));
         let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker_manager = Arc::clone(&manager);
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), worker_manager));
+        let (mut client, worker) = start_handler(manager);
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        let ServerMessage::Reply(Reply::LeaseAccepted { lease_id }) =
-            read_server_message(&mut client)
-        else {
-            panic!("expected lease acceptance");
-        };
-        write_frame(&mut client, &Envelope::new(Request::Release { lease_id })).unwrap();
+        let lease_id = acquire_lease(&mut client);
         assert_eq!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Released)
+            send_request(&mut client, Request::Release { lease_id }),
+            Reply::Released
         );
         assert!(!power.disabled.load(Ordering::SeqCst));
         drop(client);
@@ -1959,22 +2006,10 @@ mod tests {
             "handler exited on EAGAIN before a request arrived"
         );
 
-        write_frame(
-            &mut client,
-            &Envelope::new(Request::Acquire {
-                duration_ms: 60_000,
-            }),
-        )
-        .unwrap();
-        let ServerMessage::Reply(Reply::LeaseAccepted { lease_id }) =
-            read_server_message(&mut client)
-        else {
-            panic!("expected lease acceptance");
-        };
-        write_frame(&mut client, &Envelope::new(Request::Release { lease_id })).unwrap();
+        let lease_id = acquire_lease(&mut client);
         assert_eq!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Released)
+            send_request(&mut client, Request::Release { lease_id }),
+            Reply::Released
         );
         drop(client);
         worker.join().unwrap().unwrap();
@@ -2087,13 +2122,11 @@ mod tests {
         let manager = Arc::new(
             Manager::new(Arc::new(FakePower::new(true, false)), nominal_thermal()).unwrap(),
         );
-        let (mut client, server) = UnixStream::pair().unwrap();
-        let worker = thread::spawn(move || handle_client(server, effective_uid(), manager));
+        let (mut client, worker) = start_handler(manager);
 
-        write_frame(&mut client, &Envelope::new(Request::Recover)).unwrap();
         assert!(matches!(
-            read_server_message(&mut client),
-            ServerMessage::Reply(Reply::Error { code, .. }) if code == "recover_refused"
+            send_request(&mut client, Request::Recover),
+            Reply::Error { code, .. } if code == "recover_refused"
         ));
         drop(client);
         worker.join().unwrap().unwrap();

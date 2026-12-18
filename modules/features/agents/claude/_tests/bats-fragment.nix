@@ -23,29 +23,21 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [
-      pkgs.coreutils
-      pkgs.git
-      testPackage
-    ];
-    environment = {
-      CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
-      CLAUDE_PROFILED_TEST_PACKAGE = profiledPackage;
-    };
-    requiredEnvironment = [
-      "CLAUDE_WRAPPER_TEST_PACKAGE"
-      "CLAUDE_PROFILED_TEST_PACKAGE"
-    ];
+  nativeBuildInputs = [
+    pkgs.coreutils
+    pkgs.git
+    pkgs.ripgrep
+  ];
+  environment = {
+    CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
+    CLAUDE_PROFILED_TEST_PACKAGE = profiledPackage;
   };
-  shard = {
-    testFiles = [
-      "modules/features/agents/claude/_tests/claude-hooks-migration.bats"
-      "modules/features/agents/claude/_tests/claude-wrapper.bats"
-    ];
-    sourceFiles = [
-      "modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
-      "modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
-    ];
-  };
+  testFiles = [
+    "modules/features/agents/claude/_tests/claude-hooks-migration.bats"
+    "modules/features/agents/claude/_tests/claude-wrapper.bats"
+  ];
+  sourceFiles = [
+    "modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
+    "modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
+  ];
 }

@@ -3,7 +3,7 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use serde_json::{Map, Number, Value as JsonValue};
+use serde_json::{Map, Value as JsonValue};
 use toml_edit::{
     Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value as TomlValue,
 };
@@ -16,8 +16,7 @@ pub fn merge(source: &Path, payload: &Path, output: &Path) -> Result<()> {
         fs::read(payload).map_err(|error| AppError::io("read merge payload", payload, error))?;
     let payload = merge_payload::parse(&payload_bytes, payload)?;
 
-    let source_exists = source.exists();
-    let (mut document, output_mode) = if source_exists {
+    let (mut document, output_mode) = if source.exists() {
         let source_text = fs::read_to_string(source)
             .map_err(|error| AppError::io("read source TOML", source, error))?;
         let document = source_text
@@ -33,18 +32,22 @@ pub fn merge(source: &Path, payload: &Path, output: &Path) -> Result<()> {
         (DocumentMut::new(), 0o600)
     };
 
-    apply_payload(document.as_table_mut(), &payload)?;
+    apply_payload(&mut document, &payload)?;
     write_output(output, &document.to_string(), output_mode)
 }
 
-fn apply_payload(document: &mut Table, payload: &MergePayload) -> Result<()> {
+fn apply_payload(document: &mut DocumentMut, payload: &MergePayload) -> Result<()> {
     for path in &payload.delete_paths {
-        delete_path(document, path);
+        delete_path(document.as_table_mut(), path);
     }
     for specification in &payload.delete_prefixes {
-        delete_keys_with_prefix(document, &specification.path, &specification.prefix);
+        delete_keys_with_prefix(
+            document.as_table_mut(),
+            &specification.path,
+            &specification.prefix,
+        );
     }
-    merge_table(document, &payload.values)
+    merge_table(document.as_item_mut(), &payload.values)
 }
 
 fn delete_path(destination: &mut dyn TableLike, path: &[String]) {
@@ -86,66 +89,39 @@ fn delete_keys_with_prefix(destination: &mut dyn TableLike, path: &[String], pre
     delete_keys_with_prefix(child, rest, prefix);
 }
 
-fn merge_table(destination: &mut Table, source: &Map<String, JsonValue>) -> Result<()> {
+fn merge_table(destination: &mut Item, source: &Map<String, JsonValue>) -> Result<()> {
+    let inline = destination.is_inline_table();
+    let table = destination
+        .as_table_like_mut()
+        .expect("merge target is a table");
     for (key, value) in source {
         if merge_payload::is_control_key(key) {
             continue;
         }
         if let JsonValue::Object(object) = value {
-            let is_table_like = destination.get(key).is_some_and(Item::is_table_like);
-            if !is_table_like {
-                destination.insert(key, Item::Table(Table::new()));
+            if !table.get(key).is_some_and(Item::is_table_like) {
+                let child = if inline {
+                    Item::Value(TomlValue::InlineTable(InlineTable::new()))
+                } else {
+                    Item::Table(Table::new())
+                };
+                table.insert(key, child);
             }
-            match destination
-                .get_mut(key)
-                .expect("a table-like item was inserted")
-            {
-                Item::Table(child) => merge_table(child, object)?,
-                Item::Value(TomlValue::InlineTable(child)) => {
-                    merge_inline_table(child, object)?;
-                }
-                _ => unreachable!("the item was checked to be table-like"),
-            }
+            merge_table(table.get_mut(key).expect("child table exists"), object)?;
         } else {
-            let item = json_to_item(value)?;
-            replace_table_item(destination, key, item);
-        }
-    }
-    Ok(())
-}
-
-fn merge_inline_table(
-    destination: &mut InlineTable,
-    source: &Map<String, JsonValue>,
-) -> Result<()> {
-    for (key, value) in source {
-        if merge_payload::is_control_key(key) {
-            continue;
-        }
-        if let JsonValue::Object(object) = value {
-            let is_table_like = destination.get(key).is_some_and(TomlValue::is_inline_table);
-            if !is_table_like {
-                destination.insert(key, TomlValue::InlineTable(InlineTable::new()));
-            }
-            let child = destination
-                .get_mut(key)
-                .and_then(TomlValue::as_inline_table_mut)
-                .expect("an inline table was inserted");
-            merge_inline_table(child, object)?;
-        } else {
-            let mut replacement = json_to_value(value)?;
-            if let Some(existing) = destination.get_mut(key) {
-                *replacement.decor_mut() = existing.decor().clone();
-                *existing = replacement;
+            // Inline tables must also keep arrays of objects inline.
+            let item = if inline {
+                Item::Value(json_to_value(value)?)
             } else {
-                destination.insert(key, replacement);
-            }
+                json_to_item(value)?
+            };
+            replace_table_item(table, key, item);
         }
     }
     Ok(())
 }
 
-fn replace_table_item(destination: &mut Table, key: &str, mut replacement: Item) {
+fn replace_table_item(destination: &mut dyn TableLike, key: &str, mut replacement: Item) {
     if let Some(existing) = destination.get_mut(key) {
         if let (Some(old), Some(new)) = (existing.as_value(), replacement.as_value_mut()) {
             *new.decor_mut() = old.decor().clone();
@@ -156,28 +132,13 @@ fn replace_table_item(destination: &mut Table, key: &str, mut replacement: Item)
     }
 }
 
-fn json_to_item(value: &JsonValue) -> Result<Item> {
-    match value {
-        JsonValue::Object(object) => Ok(Item::Table(object_to_table(object)?)),
-        JsonValue::Array(values)
-            if !values.is_empty() && values.iter().all(JsonValue::is_object) =>
-        {
-            let mut tables = ArrayOfTables::new();
-            for value in values {
-                let object = value.as_object().expect("array object shape checked");
-                tables.push(object_to_table_raw(object)?);
-            }
-            Ok(Item::ArrayOfTables(tables))
-        }
-        value => Ok(Item::Value(json_to_value(value)?)),
-    }
-}
-
 fn json_to_value(value: &JsonValue) -> Result<TomlValue> {
     match value {
         JsonValue::Null => Err(unrepresentable_value()),
         JsonValue::Bool(value) => Ok(TomlValue::from(*value)),
-        JsonValue::Number(value) => number_to_value(value),
+        JsonValue::Number(value) => {
+            merge_payload::toml_number(value).ok_or_else(unrepresentable_value)
+        }
         JsonValue::String(value) => Ok(TomlValue::from(value.clone())),
         JsonValue::Array(values) => {
             let mut array = Array::new();
@@ -190,49 +151,25 @@ fn json_to_value(value: &JsonValue) -> Result<TomlValue> {
     }
 }
 
-fn number_to_value(number: &Number) -> Result<TomlValue> {
-    let representation = number.to_string();
-    let is_float = representation
-        .as_bytes()
-        .iter()
-        .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-    if is_float {
-        number
-            .as_f64()
-            .map(TomlValue::from)
-            .ok_or_else(unrepresentable_value)
-    } else {
-        number
-            .as_i64()
-            .map(TomlValue::from)
-            .ok_or_else(unrepresentable_value)
-    }
-}
-
+// Arrays are replaced as a whole. Control keys in their elements are data.
 fn object_to_table(object: &Map<String, JsonValue>) -> Result<Table> {
     let mut table = Table::new();
-    merge_table(&mut table, object)?;
-    Ok(table)
-}
-
-fn object_to_table_raw(object: &Map<String, JsonValue>) -> Result<Table> {
-    let mut table = Table::new();
     for (key, value) in object {
-        table.insert(key, json_to_item_raw(value)?);
+        table.insert(key, json_to_item(value)?);
     }
     Ok(table)
 }
 
-fn json_to_item_raw(value: &JsonValue) -> Result<Item> {
+fn json_to_item(value: &JsonValue) -> Result<Item> {
     match value {
-        JsonValue::Object(object) => Ok(Item::Table(object_to_table_raw(object)?)),
+        JsonValue::Object(object) => Ok(Item::Table(object_to_table(object)?)),
         JsonValue::Array(values)
             if !values.is_empty() && values.iter().all(JsonValue::is_object) =>
         {
             let mut tables = ArrayOfTables::new();
             for value in values {
                 let object = value.as_object().expect("array object shape checked");
-                tables.push(object_to_table_raw(object)?);
+                tables.push(object_to_table(object)?);
             }
             Ok(Item::ArrayOfTables(tables))
         }

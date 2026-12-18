@@ -6,6 +6,11 @@
   nodejs,
   nix-update-script,
 }:
+let
+  skillDirectory = "skills/modern-web-guidance";
+  installDirectory = "libexec/modern-web-guidance";
+  installedSkill = "${installDirectory}/${skillDirectory}";
+in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "modern-web-guidance";
   version = "1.0.3";
@@ -21,15 +26,15 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   dontBuild = true;
 
   postPatch = ''
-    ${lib.getExe nodejs} ${./rewrite-references.mjs} skills/modern-web-guidance
+    ${lib.getExe nodejs} ${./rewrite-references.mjs} ${skillDirectory}
   '';
 
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out/libexec/modern-web-guidance" "$out/bin"
-    cp -R . "$out/libexec/modern-web-guidance/"
+    mkdir -p "$out/${installDirectory}" "$out/bin"
+    cp -R . "$out/${installDirectory}/"
     makeWrapper ${lib.getExe nodejs} "$out/bin/modern-web-guidance" \
-      --add-flags "$out/libexec/modern-web-guidance/skills/modern-web-guidance/modern-web.mjs"
+      --add-flags "$out/${installedSkill}/modern-web.mjs"
     runHook postInstall
   '';
 
@@ -38,13 +43,13 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     runHook preInstallCheck
     ${lib.getExe nodejs} ${../../_tests/check-package.mjs} \
       "$out/bin/modern-web-guidance" \
-      "$out/libexec/modern-web-guidance/skills/modern-web-guidance" \
+      "$out/${installedSkill}" \
       ${lib.escapeShellArg finalAttrs.version}
     runHook postInstallCheck
   '';
 
   passthru = {
-    skillRoot = "${finalAttrs.finalPackage}/libexec/modern-web-guidance/skills/modern-web-guidance";
+    skillRoot = "${finalAttrs.finalPackage}/${installedSkill}";
     updateScript = nix-update-script {
       attrPath = "modern-web-guidance";
       extraArgs = [

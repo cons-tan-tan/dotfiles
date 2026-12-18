@@ -1,8 +1,13 @@
 { lib, ... }:
 let
-  identityAliases = values: builtins.listToAttrs (map (value: lib.nameValuePair value value) values);
-  aliasesTo =
-    canonical: values: builtins.listToAttrs (map (value: lib.nameValuePair value canonical) values);
+  terminalOptions = [
+    "--help"
+    "--version"
+  ];
+  identityAliases = values: lib.genAttrs values lib.id;
+  optionAliases = lib.concatMapAttrs (
+    name: aliases: lib.genAttrs ([ "--${name}" ] ++ aliases) (_: name)
+  );
   mkDenyOption = takesValue: option: reason: alternative: {
     decision = true;
     optionSyntax = {
@@ -22,12 +27,33 @@ let
 
   # Executable-wide option arities used for syntax-aware scanning. Some options
   # are only valid for selected subcommands; semantic policy owns that decision.
-  nixKnownOptions = {
-    "--accept-flake-config" = 0;
+  commonOptions = {
+    "--log-format" = 1;
+    "--option" = 2;
+    "--quiet" = 0;
+    "--verbose" = 0;
+    "-v" = 0;
+  };
+
+  expressionOptions = commonOptions // {
     "--arg" = 2;
     "--arg-from-file" = 2;
     "--arg-from-stdin" = 1;
     "--argstr" = 2;
+    "-I" = 1;
+  };
+
+  legacyBuildSettings = expressionOptions // {
+    "--cores" = 1;
+    "--max-jobs" = 1;
+    "--max-silent-time" = 1;
+    "--repair" = 0;
+    "--timeout" = 1;
+    "-j" = 1;
+  };
+
+  nixKnownOptions = expressionOptions // {
+    "--accept-flake-config" = 0;
     "--commit-lock-file" = 0;
     "--debug" = 0;
     "--debugger" = 0;
@@ -39,19 +65,16 @@ let
     "--impure" = 0;
     "--include" = 1;
     "--inputs-from" = 1;
-    "--log-format" = 1;
     "--no-registries" = 0;
     "--no-update-lock-file" = 0;
     "--no-write-lock-file" = 0;
     "--offline" = 0;
-    "--option" = 2;
     "--override-flake" = 2;
     "--override-input" = 2;
     "--output-lock-file" = 1;
     "--print-build-logs" = 0;
     "--priority" = 1;
     "--profile" = 1;
-    "--quiet" = 0;
     "--recreate-lock-file" = 0;
     "--reference-lock-file" = 1;
     "--refresh" = 0;
@@ -59,24 +82,16 @@ let
     "--stdin" = 0;
     "--store" = 1;
     "--update-input" = 1;
-    "--verbose" = 0;
-    "-I" = 1;
     "-L" = 0;
     "-f" = 1;
-    "-v" = 0;
   };
 
-  nixEnvOptions = {
+  nixEnvOptions = legacyBuildSettings // {
     "--always" = 0;
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
     "--attr" = 1;
     "--attr-path" = 0;
     "--available" = 0;
     "--compare-versions" = 0;
-    "--cores" = 1;
     "--description" = 0;
     "--drv-path" = 0;
     "--dry-run" = 0;
@@ -93,30 +108,21 @@ let
     "--keep-failed" = 0;
     "--keep-going" = 0;
     "--leq" = 0;
-    "--log-format" = 1;
     "--lt" = 0;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
     "--meta" = 0;
     "--no-build-output" = 0;
     "--no-name" = 0;
-    "--option" = 2;
     "--out-path" = 0;
     "--prebuilt-only" = 0;
     "--preserve-installed" = 0;
     "--profile" = 1;
-    "--quiet" = 0;
     "--readonly-mode" = 0;
     "--remove-all" = 0;
-    "--repair" = 0;
     "--status" = 0;
     "--system" = 0;
     "--system-filter" = 1;
-    "--timeout" = 1;
-    "--verbose" = 0;
     "--xml" = 0;
     "-A" = 1;
-    "-I" = 1;
     "-K" = 0;
     "-P" = 0;
     "-Q" = 0;
@@ -124,47 +130,26 @@ let
     "-b" = 0;
     "-c" = 0;
     "-f" = 1;
-    "-j" = 1;
     "-k" = 0;
     "-p" = 1;
     "-r" = 0;
     "-s" = 0;
-    "-v" = 0;
   };
 
-  commonLegacyOptions = {
-    "--log-format" = 1;
-    "--option" = 2;
-    "--quiet" = 0;
-    "--verbose" = 0;
-    "-v" = 0;
-  };
-
-  legacyEvaluatorOptions = commonLegacyOptions // {
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
+  legacyEvaluatorOptions = legacyBuildSettings // {
     "--attr" = 1;
-    "--cores" = 1;
     "--eval-store" = 1;
     "--expr" = 0;
     "--file" = 1;
     "--include" = 1;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
     "--override-flake" = 2;
-    "--repair" = 0;
     "--store" = 1;
-    "--timeout" = 1;
     "-A" = 1;
     "-E" = 0;
-    "-I" = 1;
     "-f" = 1;
-    "-j" = 1;
   };
 
-  legacyBuildOptions = legacyEvaluatorOptions // {
+  buildAndShellOptions = legacyEvaluatorOptions // {
     "--drv-link" = 1;
     "--exclude" = 1;
     "--keep" = 1;
@@ -172,23 +157,12 @@ let
     "-o" = 1;
   };
 
-  nixStoreOptions = commonLegacyOptions // {
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
+  nixStoreOptions = legacyBuildSettings // {
     "--add-root" = 1;
     "--binding" = 1;
-    "--cores" = 1;
     "--max-freed" = 1;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
-    "--repair" = 0;
     "--store" = 1;
-    "--timeout" = 1;
-    "-I" = 1;
     "-b" = 1;
-    "-j" = 1;
   };
 
   stage =
@@ -226,10 +200,7 @@ in
                 "nixpkgs#rm" = "rm";
               };
               options = nixKnownOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "positional";
@@ -304,55 +275,34 @@ in
 
             "nix-env" = {
               options = nixEnvOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "install" [
-                      "--install"
-                      "-i"
-                    ]
-                    // aliasesTo "upgrade" [
-                      "--upgrade"
-                      "-u"
-                    ]
-                    // aliasesTo "uninstall" [
-                      "--uninstall"
-                      "-e"
-                    ]
-                    // aliasesTo "switch-profile" [
-                      "--switch-profile"
-                      "-S"
-                    ]
-                    // aliasesTo "switch-generation" [
-                      "--switch-generation"
-                      "-G"
-                    ]
-                    // aliasesTo "delete-generations" [ "--delete-generations" ]
-                    // aliasesTo "list-generations" [ "--list-generations" ]
-                    // aliasesTo "query" [ "--query" ]
-                    // aliasesTo "rollback" [ "--rollback" ]
-                    // aliasesTo "set" [ "--set" ]
-                    // aliasesTo "set-flag" [ "--set-flag" ]
-                    // aliasesTo "query" [ "-q" ];
+                  aliases = optionAliases {
+                    install = [ "-i" ];
+                    upgrade = [ "-u" ];
+                    uninstall = [ "-e" ];
+                    switch-profile = [ "-S" ];
+                    switch-generation = [ "-G" ];
+                    delete-generations = [ ];
+                    list-generations = [ ];
+                    query = [ "-q" ];
+                    rollback = [ ];
+                    set = [ ];
+                    set-flag = [ ];
+                  };
                 })
               ];
             };
 
             "nix-build" = {
-              options = legacyBuildOptions // {
+              options = buildAndShellOptions // {
                 "--dry-run" = 0;
                 "--no-out-link" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
@@ -367,15 +317,12 @@ in
                 "--strict" = 0;
                 "--xml" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
             "nix-shell" = {
-              options = legacyBuildOptions // {
+              options = buildAndShellOptions // {
                 "--command" = 1;
                 "--packages" = 0;
                 "--pure" = 0;
@@ -384,95 +331,77 @@ in
                 "-i" = 1;
                 "-p" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
             "nix-channel" = {
-              options = commonLegacyOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              options = commonOptions;
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "add" [ "--add" ]
-                    // aliasesTo "list" [ "--list" ]
-                    // aliasesTo "list-generations" [ "--list-generations" ]
-                    // aliasesTo "remove" [ "--remove" ]
-                    // aliasesTo "rollback" [ "--rollback" ]
-                    // aliasesTo "update" [ "--update" ];
+                  aliases = optionAliases {
+                    add = [ ];
+                    list = [ ];
+                    list-generations = [ ];
+                    remove = [ ];
+                    rollback = [ ];
+                    update = [ ];
+                  };
                 })
               ];
             };
 
             "nix-collect-garbage" = {
-              options = commonLegacyOptions // {
+              options = commonOptions // {
                 "--dry-run" = 0;
                 "--max-freed" = 1;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
                   unknownOption = "ignore";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "delete-old" [
-                      "--delete-old"
-                      "-d"
-                    ]
-                    // aliasesTo "delete-older-than" [ "--delete-older-than" ];
+                  aliases = optionAliases {
+                    delete-old = [ "-d" ];
+                    delete-older-than = [ ];
+                  };
                 })
               ];
             };
 
             "nix-store" = {
               options = nixStoreOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
                   unknownOption = "ignore";
-                  aliases =
-                    aliasesTo "realise" [
-                      "--realise"
-                      "-r"
-                    ]
-                    // aliasesTo "serve" [ "--serve" ]
-                    // aliasesTo "gc" [ "--gc" ]
-                    // aliasesTo "delete" [ "--delete" ]
-                    // aliasesTo "query" [
-                      "--query"
-                      "-q"
-                    ]
-                    // aliasesTo "add" [ "--add" ]
-                    // aliasesTo "add-fixed" [ "--add-fixed" ]
-                    // aliasesTo "verify" [ "--verify" ]
-                    // aliasesTo "verify-path" [ "--verify-path" ]
-                    // aliasesTo "repair-path" [ "--repair-path" ]
-                    // aliasesTo "dump" [ "--dump" ]
-                    // aliasesTo "restore" [ "--restore" ]
-                    // aliasesTo "export" [ "--export" ]
-                    // aliasesTo "import" [ "--import" ]
-                    // aliasesTo "optimise" [ "--optimise" ]
-                    // aliasesTo "read-log" [ "--read-log" ]
-                    // aliasesTo "dump-db" [ "--dump-db" ]
-                    // aliasesTo "load-db" [ "--load-db" ]
-                    // aliasesTo "print-env" [ "--print-env" ]
-                    // aliasesTo "generate-binary-cache-key" [ "--generate-binary-cache-key" ];
+                  aliases = optionAliases {
+                    realise = [ "-r" ];
+                    serve = [ ];
+                    gc = [ ];
+                    delete = [ ];
+                    query = [ "-q" ];
+                    add = [ ];
+                    add-fixed = [ ];
+                    verify = [ ];
+                    verify-path = [ ];
+                    repair-path = [ ];
+                    dump = [ ];
+                    restore = [ ];
+                    export = [ ];
+                    import = [ ];
+                    optimise = [ ];
+                    read-log = [ ];
+                    dump-db = [ ];
+                    load-db = [ ];
+                    print-env = [ ];
+                    generate-binary-cache-key = [ ];
+                  };
                 })
               ];
             };
@@ -486,9 +415,7 @@ in
                 "-q" = 0;
                 "-v" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
+              terminalOptions = terminalOptions ++ [
                 "-h"
                 "-V"
               ];

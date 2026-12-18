@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
@@ -48,7 +48,7 @@ export TEST_VALUE=local
 export TEST_LOCAL="$TEST_SHARED/local"
 export TEST_ORDER="$TEST_ORDER:local"
 ENVRC
-  git init -q
+  init_test_repo .
   git add -f .envrc
   "$DIRENV_LOCAL_TEST_BIN" allow
 

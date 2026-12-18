@@ -55,6 +55,10 @@ impl Word {
         }
     }
 
+    fn projected_value(&self) -> &str {
+        self.static_value().unwrap_or("__AGENT_DYNAMIC_WORD__")
+    }
+
     pub fn may_split(&self) -> bool {
         self.expansion_cardinality == ExpansionCardinality::MaySplit
     }
@@ -70,16 +74,15 @@ pub struct Redirect {
 impl Redirect {
     pub(crate) fn projection(&self) -> Projection {
         let mut projection = Projection::default();
-        projection.push_piece(&self.operator, OriginRole::Operator, false);
-        if let Some(destination) = &self.destination {
-            projection.push_token(
-                destination
-                    .static_value()
-                    .unwrap_or("__AGENT_DYNAMIC_WORD__"),
-                OriginRole::Argument,
-            );
-        }
+        self.append_to(&mut projection);
         projection
+    }
+
+    fn append_to(&self, projection: &mut Projection) {
+        projection.push_piece(&self.operator, OriginRole::Operator);
+        if let Some(destination) = &self.destination {
+            projection.push_token(destination.projected_value(), OriginRole::Argument);
+        }
     }
 
     pub(crate) fn operator(&self) -> &str {
@@ -98,10 +101,33 @@ pub struct SimpleCommand {
     pub source: Range<usize>,
 }
 
+pub(crate) fn executable_basename(executable: &str) -> &str {
+    executable.rsplit('/').next().unwrap_or(executable)
+}
+
+pub(crate) fn assignment_name(value: &str) -> Option<&str> {
+    value.split_once('=').map(|(name, _)| name)
+}
+
+pub(crate) fn is_shell_assignment(value: &str) -> bool {
+    let Some(name) = assignment_name(value) else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().enumerate().all(|(index, character)| {
+            character == '_'
+                || character.is_ascii_alphanumeric() && (index > 0 || !character.is_ascii_digit())
+        })
+}
+
 impl SimpleCommand {
     pub fn synthetic(words: impl IntoIterator<Item = String>) -> Self {
+        Self::from_words(words.into_iter().map(Word::synthetic).collect())
+    }
+
+    pub(crate) fn from_words(words: Vec<Word>) -> Self {
         Self {
-            words: words.into_iter().map(Word::synthetic).collect(),
+            words,
             redirects: Vec::new(),
             source: 0..0,
         }
@@ -113,56 +139,36 @@ impl SimpleCommand {
 
     pub fn projection(&self) -> Projection {
         let mut projection = Projection::default();
-        // Mirror Shellfirm's private PATH_COMMANDS so origin checks use normalized paths.
-        let normalize_paths =
-            self.words
-                .first()
-                .and_then(Word::static_value)
-                .is_some_and(|executable| {
-                    matches!(
-                        executable.rsplit('/').next().unwrap_or(executable),
-                        "rm" | "rmdir"
-                            | "chmod"
-                            | "chown"
-                            | "chgrp"
-                            | "mv"
-                            | "find"
-                            | "shred"
-                            | "unlink"
-                            | "srm"
-                    )
-                });
-        for (index, word) in self.words.iter().enumerate() {
-            let value = word.static_value().unwrap_or("__AGENT_DYNAMIC_WORD__");
-            // Shellfirm's rules match executable basenames, including absolute paths.
-            let value = if index == 0 {
-                value.rsplit('/').next().unwrap_or(value)
-            } else {
-                value
-            };
-            let normalized =
-                (normalize_paths && index > 0).then(|| shellfirm::parser::normalize_path(value));
-            projection.push_token(
-                normalized.as_deref().unwrap_or(value),
-                if index == 0 {
-                    OriginRole::Executable
-                } else {
-                    OriginRole::Argument
-                },
+        self.append_to(&mut projection);
+        projection
+    }
+
+    fn append_to(&self, projection: &mut Projection) {
+        if let Some((executable, args)) = self.words.split_first() {
+            let basename = executable_basename(executable.projected_value());
+            projection.push_token(basename, OriginRole::Executable);
+            // Mirror Shellfirm's private PATH_COMMANDS so origin checks use normalized paths.
+            let normalize_paths = matches!(
+                basename,
+                "rm" | "rmdir"
+                    | "chmod"
+                    | "chown"
+                    | "chgrp"
+                    | "mv"
+                    | "find"
+                    | "shred"
+                    | "unlink"
+                    | "srm"
             );
-        }
-        for redirect in &self.redirects {
-            projection.push_piece(&redirect.operator, OriginRole::Operator, true);
-            if let Some(destination) = &redirect.destination {
-                projection.push_token(
-                    destination
-                        .static_value()
-                        .unwrap_or("__AGENT_DYNAMIC_WORD__"),
-                    OriginRole::Argument,
-                );
+            for word in args {
+                let value = word.projected_value();
+                let normalized = normalize_paths.then(|| shellfirm::parser::normalize_path(value));
+                projection.push_token(normalized.as_deref().unwrap_or(value), OriginRole::Argument);
             }
         }
-        projection
+        for redirect in &self.redirects {
+            redirect.append_to(projection);
+        }
     }
 
     pub fn redirect_projections(&self) -> Vec<Projection> {
@@ -185,9 +191,9 @@ impl Pipeline {
         let mut projection = Projection::default();
         for (index, command) in self.commands.iter().enumerate() {
             if index > 0 {
-                projection.push_piece(&self.operators[index - 1], OriginRole::Operator, true);
+                projection.push_piece(&self.operators[index - 1], OriginRole::Operator);
             }
-            projection.append(&command.projection());
+            command.append_to(&mut projection);
         }
         projection
     }
@@ -268,11 +274,11 @@ impl Projection {
     }
 
     fn push_token(&mut self, value: &str, role: OriginRole) {
-        self.push_piece(&quote_shell_word(value), role, true);
+        self.push_piece(&quote_shell_word(value), role);
     }
 
-    fn push_piece(&mut self, value: &str, role: OriginRole, separate: bool) {
-        if separate && !self.text.is_empty() {
+    fn push_piece(&mut self, value: &str, role: OriginRole) {
+        if !self.text.is_empty() {
             let start = self.text.len();
             self.text.push(' ');
             self.origins.push(OriginRange {
@@ -286,22 +292,6 @@ impl Projection {
             range: start..self.text.len(),
             role,
         });
-    }
-
-    fn append(&mut self, other: &Self) {
-        if other.text.is_empty() {
-            return;
-        }
-        if !self.text.is_empty() {
-            self.push_piece("", OriginRole::Separator, true);
-        }
-        let offset = self.text.len();
-        self.text.push_str(&other.text);
-        self.origins
-            .extend(other.origins.iter().map(|origin| OriginRange {
-                range: (origin.range.start + offset)..(origin.range.end + offset),
-                role: origin.role,
-            }));
     }
 }
 
@@ -673,8 +663,7 @@ fn extract_word(node: Node<'_>, source: &[u8]) -> Result<Word> {
     let raw = std::str::from_utf8(bytes)
         .map_err(|_| GuardError::Parser("shell command is not valid UTF-8".to_owned()))?;
     let may_split = dynamic_word_may_split(raw);
-    let dynamic = contains_dynamic(node) || contains_unquoted_shell_expansion(raw) || may_split;
-    let value = if dynamic {
+    let value = if may_split || contains_dynamic(node) {
         WordValue::Dynamic
     } else {
         WordValue::Static(decode_shell_literal(raw)?)
@@ -690,75 +679,63 @@ fn extract_word(node: Node<'_>, source: &[u8]) -> Result<Word> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuoteState {
+    Unquoted,
+    Single,
+    Double,
+    Ansi,
+}
+
 fn dynamic_word_may_split(raw: &str) -> bool {
-    if contains_unquoted_shell_expansion(raw) {
-        return true;
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
-    let chars = raw.chars().collect::<Vec<_>>();
-    let mut state = State::Unquoted;
-    let mut index = 0;
-    while index < chars.len() {
-        let current = chars[index];
-        match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
-                '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
-                    index += 1;
-                }
-                '$' | '`' => return true,
-                '<' | '>' if chars.get(index + 1) == Some(&'(') => return true,
-                '\\' => index += 1,
-                _ => {}
-            },
-            State::Single => {
-                if current == '\'' {
-                    state = State::Unquoted;
+    let mut chars = raw.char_indices();
+    let mut state = QuoteState::Unquoted;
+    let mut bracket_start = None;
+    let mut brace_starts = Vec::new();
+    while let Some((index, current)) = chars.next() {
+        let rest = chars.as_str();
+        match (state, current) {
+            (QuoteState::Unquoted, '\'') => state = QuoteState::Single,
+            (QuoteState::Unquoted, '"') => state = QuoteState::Double,
+            (QuoteState::Unquoted, '$') if rest.starts_with('\'') => {
+                state = QuoteState::Ansi;
+                chars.next();
+            }
+            (QuoteState::Single | QuoteState::Ansi, '\'') | (QuoteState::Double, '"') => {
+                state = QuoteState::Unquoted
+            }
+            (QuoteState::Unquoted | QuoteState::Double | QuoteState::Ansi, '\\') => {
+                chars.next();
+            }
+            (QuoteState::Unquoted, '$' | '`' | '*' | '?') => return true,
+            (QuoteState::Unquoted, '<' | '>') if rest.starts_with('(') => return true,
+            (QuoteState::Unquoted, '[') => bracket_start = Some(index),
+            (QuoteState::Unquoted, ']') if bracket_start.is_some_and(|start| index > start + 1) => {
+                return true;
+            }
+            (QuoteState::Unquoted, '{') => brace_starts.push(index),
+            (QuoteState::Unquoted, '}') => {
+                if let Some(start) = brace_starts.pop() {
+                    let body = &raw[start + 1..index];
+                    if body.contains(',') || body.contains("..") {
+                        return true;
+                    }
                 }
             }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
-                '\\' => index += 1,
-                '$' if chars.get(index + 1) == Some(&'@') => return true,
-                '$' if chars
-                    .get(index + 1)
-                    .is_some_and(|value| matches!(*value, '=' | '^')) =>
+            (QuoteState::Double, '$') => {
+                if rest.starts_with(['@', '=', '^']) {
+                    return true;
+                }
+                if let Some((body, _)) = rest.strip_prefix('{').and_then(|s| s.split_once('}'))
+                    && (body.starts_with(['@', '(', '=', '^'])
+                        || body.contains("[@]")
+                        || (body.starts_with('!') && body.ends_with('@')))
                 {
                     return true;
                 }
-                '$' if chars.get(index + 1) == Some(&'{') => {
-                    if let Some(end) = chars[index + 2..].iter().position(|value| *value == '}') {
-                        let body = chars[index + 2..index + 2 + end].iter().collect::<String>();
-                        if body.starts_with('@')
-                            || body.contains("[@]")
-                            || (body.starts_with('!') && body.ends_with('@'))
-                            || body.starts_with('(')
-                            || body.starts_with('=')
-                            || body.starts_with('^')
-                        {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            State::Ansi => match current {
-                '\'' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
+            }
+            _ => {}
         }
-        index += 1;
     }
     false
 }
@@ -780,87 +757,19 @@ fn contains_dynamic(node: Node<'_>) -> bool {
     node.named_children(&mut cursor).any(contains_dynamic)
 }
 
-fn contains_unquoted_shell_expansion(raw: &str) -> bool {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
-    let chars = raw.chars().collect::<Vec<_>>();
-    let mut state = State::Unquoted;
-    let mut bracket_start = None;
-    let mut brace_starts = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let current = chars[index];
-        match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
-                '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
-                    index += 1;
-                }
-                '\\' => index += 1,
-                '*' | '?' => return true,
-                '[' => bracket_start = Some(index),
-                ']' if bracket_start.is_some_and(|start| index > start + 1) => return true,
-                '{' => brace_starts.push(index),
-                '}' => {
-                    if let Some(start) = brace_starts.pop() {
-                        let body = &chars[start + 1..index];
-                        if body.contains(&',') || body.windows(2).any(|pair| pair == ['.', '.']) {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            State::Single => {
-                if current == '\'' {
-                    state = State::Unquoted;
-                }
-            }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
-            State::Ansi => match current {
-                '\'' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
-        }
-        index += 1;
-    }
-    false
-}
-
 fn decode_shell_literal(raw: &str) -> Result<String> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
     let chars = raw.chars().collect::<Vec<_>>();
     let mut output = String::new();
-    let mut state = State::Unquoted;
+    let mut state = QuoteState::Unquoted;
     let mut index = 0;
     while index < chars.len() {
         let current = chars[index];
         match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
+            QuoteState::Unquoted => match current {
+                '\'' => state = QuoteState::Single,
+                '"' => state = QuoteState::Double,
                 '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
+                    state = QuoteState::Ansi;
                     index += 1;
                 }
                 '\\' => {
@@ -874,15 +783,15 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
                 }
                 _ => output.push(current),
             },
-            State::Single => {
+            QuoteState::Single => {
                 if current == '\'' {
-                    state = State::Unquoted;
+                    state = QuoteState::Unquoted;
                 } else {
                     output.push(current);
                 }
             }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
+            QuoteState::Double => match current {
+                '"' => state = QuoteState::Unquoted,
                 '\\' => {
                     index += 1;
                     let escaped = chars.get(index).ok_or_else(|| {
@@ -897,9 +806,9 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
                 }
                 _ => output.push(current),
             },
-            State::Ansi => {
+            QuoteState::Ansi => {
                 if current == '\'' {
-                    state = State::Unquoted;
+                    state = QuoteState::Unquoted;
                 } else if current == '\\' {
                     index += 1;
                     let escaped = chars.get(index).ok_or_else(|| {
@@ -946,7 +855,7 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
         }
         index += 1;
     }
-    if state != State::Unquoted {
+    if state != QuoteState::Unquoted {
         return Err(GuardError::Parser(
             "shell word has an unclosed quote".to_owned(),
         ));
@@ -1046,10 +955,12 @@ mod tests {
     fn pipeline_projection_marks_real_operator() {
         let parsed = parse("curl https://example.com/install | bash").unwrap();
         assert_eq!(parsed.pipelines.len(), 1);
-        assert_eq!(
-            parsed.pipelines[0].projection().text(),
-            "curl https://example.com/install | bash"
-        );
+        let projection = parsed.pipelines[0].projection();
+        assert_eq!(projection.text(), "curl https://example.com/install | bash");
+        let operator = projection.text().find('|').unwrap();
+        assert!(!projection.is_executable_match(5..operator));
+        assert!(projection.is_executable_match(operator..operator + 1));
+        assert!(projection.is_executable_match(operator + 2..projection.text().len()));
     }
 
     #[test]
@@ -1072,10 +983,26 @@ mod tests {
             );
         }
         for raw in ["to[ol]", "r*", "trash-empt?", "r{m..m}", "r{m,{x}}"] {
-            assert!(contains_unquoted_shell_expansion(raw), "{raw}");
+            assert!(dynamic_word_may_split(raw), "{raw}");
         }
         for raw in ["[", "'to[ol]'", "\"r*\"", "trash\\-empt\\?", "r\\{m..m\\}"] {
-            assert!(!contains_unquoted_shell_expansion(raw), "{raw}");
+            assert!(!dynamic_word_may_split(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn distinguishes_quoted_scalars_from_multiword_expansions() {
+        for raw in ["$name", r#""$@""#, r#""${args[@]}""#, r#""$=name""#, "[あ]"] {
+            assert!(dynamic_word_may_split(raw), "{raw}");
+        }
+        for raw in [
+            "'$name'",
+            r#""$name""#,
+            r#""${args[0]}""#,
+            r"$'\x72\x6d'",
+            r"\*",
+        ] {
+            assert!(!dynamic_word_may_split(raw), "{raw}");
         }
     }
 

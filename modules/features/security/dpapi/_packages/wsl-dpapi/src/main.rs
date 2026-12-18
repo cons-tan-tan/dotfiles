@@ -3,7 +3,7 @@ use std::process::ExitCode;
 #[cfg(windows)]
 use std::io::{self, IsTerminal, Read, Write};
 #[cfg(windows)]
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 #[cfg(windows)]
 mod windows;
@@ -47,12 +47,7 @@ fn run(operation: &str) -> Result<(), Box<dyn std::error::Error>> {
             let mut envelope = Zeroizing::new(wsl_dpapi::wrap(&input)?);
             windows::protect(&mut envelope)?
         }
-        "unprotect" => {
-            let mut envelope = windows::unprotect(&mut input)?;
-            let result = wsl_dpapi::unwrap(std::mem::take(&mut envelope));
-            envelope.zeroize();
-            result?
-        }
+        "unprotect" => wsl_dpapi::unwrap(windows::unprotect(&mut input)?)?,
         _ => unreachable!("operation is validated by main"),
     };
 

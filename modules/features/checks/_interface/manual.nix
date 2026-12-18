@@ -1,17 +1,21 @@
 {
   ciCheck,
   currentTargets,
+  descriptors,
   flake,
   inputs,
   lib,
   pkgs,
   repoRoot,
-  subjects,
   username,
 }:
 let
-  featuresRoot = ../..;
   descriptorContext = {
+    repositoryHome =
+      if pkgs.stdenv.hostPlatform.isDarwin then
+        flake.darwinConfigurations.${currentTargets.darwin}.config.home-manager.users.${username}
+      else
+        flake.homeConfigurations.${currentTargets.home.linux}.config;
     inherit
       ciCheck
       currentTargets
@@ -20,39 +24,23 @@ let
       lib
       pkgs
       repoRoot
-      subjects
       username
       ;
   };
-  descriptorFiles = lib.sort builtins.lessThan (
-    builtins.filter (
-      path: baseNameOf path == "manual-check.nix" && lib.hasInfix "/_tests/" (toString path)
-    ) (lib.filesystem.listFilesRecursive featuresRoot)
-  );
-  callDescriptor =
+  descriptorFiles = descriptors [ "manual-check.nix" ];
+  checks = map (
     path:
     let
-      declaration = import path;
-      functionArgs = if builtins.isFunction declaration then builtins.functionArgs declaration else { };
-      missingRequiredArgs = builtins.filter (
-        name: !functionArgs.${name} && !builtins.hasAttr name descriptorContext
-      ) (builtins.attrNames functionArgs);
-    in
-    if missingRequiredArgs != [ ] then
-      throw "${toString path} requires unavailable manual check arguments: ${builtins.toJSON missingRequiredArgs}"
-    else if builtins.isFunction declaration then
-      declaration (builtins.intersectAttrs functionArgs descriptorContext)
-    else
-      declaration;
-  descriptors = map (
-    path:
-    let
-      descriptor = callDescriptor path;
+      descriptor = import ../_lib/call-descriptor.nix {
+        context = descriptorContext;
+        source = path;
+        kind = "manual check";
+      };
     in
     if
       builtins.isAttrs descriptor
       &&
-        lib.sort builtins.lessThan (builtins.attrNames descriptor) == [
+        builtins.attrNames descriptor == [
           "artifacts"
           "buildEntries"
           "owner"
@@ -65,7 +53,7 @@ let
     else
       throw "${toString path} must declare exactly owner, artifacts, and buildEntries"
   ) descriptorFiles;
-  artifacts = lib.concatMap (descriptor: descriptor.artifacts) descriptors;
+  artifacts = lib.concatMap (descriptor: descriptor.artifacts) checks;
   invalidArtifacts = builtins.filter (
     artifact:
     !builtins.isAttrs artifact
@@ -78,10 +66,8 @@ let
     || artifact.name == ""
     || !lib.isDerivation artifact.path
   ) artifacts;
-  artifactNames = map (artifact: artifact.name) artifacts;
-  duplicateArtifactNames = builtins.filter (
-    name: builtins.length (builtins.filter (candidate: candidate == name) artifactNames) > 1
-  ) (lib.unique artifactNames);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicateArtifactNames = duplicates (map (artifact: artifact.name) artifacts);
   descriptorValidation =
     if descriptorFiles == [ ] then
       throw "No Feature-owned manual checks were discovered"
@@ -97,7 +83,7 @@ let
       inherit (descriptor) owner;
       entries = descriptor.buildEntries;
     }
-  ) descriptors;
+  ) checks;
   packageSmokeProducer = ciCheck.mkBuildProducer {
     owner = "Feature-owned package smoke checks";
     entries.package-smoke-tests = ciCheck.buildEntry (ciCheck.targets.both "package-smoke") (
@@ -105,19 +91,17 @@ let
     );
   };
 in
-{
-  producers = builtins.seq descriptorValidation (
-    [
-      (import ../_tests/repository-quality.nix {
-        inherit
-          ciCheck
-          lib
-          pkgs
-          repoRoot
-          ;
-      })
-    ]
-    ++ descriptorProducers
-    ++ [ packageSmokeProducer ]
-  );
-}
+builtins.seq descriptorValidation (
+  [
+    (import ../_tests/repository-quality.nix {
+      inherit
+        ciCheck
+        lib
+        pkgs
+        repoRoot
+        ;
+    })
+  ]
+  ++ descriptorProducers
+  ++ [ packageSmokeProducer ]
+)

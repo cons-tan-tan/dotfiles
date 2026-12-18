@@ -1,26 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ini_edit::ast::{AstNode, File, Section};
+use ini_edit::ast::{AstNode, Entry, File};
 use ini_edit::editor::Editor;
 use ini_edit::{ParseOptions, SyntaxKind, SyntaxNode, parse_with};
 
 use crate::error::{AppError, Result};
 
 const LOGIN_SESSION_KEY: &str = "login_session";
-type CollectedSectionEntries = (BTreeMap<String, String>, BTreeMap<String, usize>);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct SectionData {
+#[derive(Debug)]
+struct EntryData {
+    value: String,
+    index: usize,
+}
+
+#[derive(Debug)]
+struct Profile {
     raw_name: String,
-    values: BTreeMap<String, String>,
-    entry_indices: BTreeMap<String, usize>,
+    entries: BTreeMap<String, EntryData>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Document {
-    sections: BTreeMap<String, SectionData>,
-    profiles: BTreeMap<String, String>,
-}
+type Profiles = BTreeMap<String, Profile>;
 
 fn parse_options() -> ParseOptions {
     ParseOptions {
@@ -29,7 +29,7 @@ fn parse_options() -> ParseOptions {
     }
 }
 
-fn parse_document(source: &str) -> Result<Document> {
+fn parse_document(source: &str) -> Result<Profiles> {
     let options = parse_options();
     let parsed = parse_with(source, &options);
     if let Some(error) = parsed.errors().first() {
@@ -41,47 +41,45 @@ fn parse_document(source: &str) -> Result<Document> {
     }
     let file = File::cast(parsed.syntax())
         .ok_or_else(|| AppError::new("aws-config-helper: parser did not return an INI file"))?;
-    validate_entries(file.preamble_entries(), "preamble")?;
-    let mut sections = BTreeMap::new();
-    let mut profiles = BTreeMap::new();
+    collect_entries(file.preamble_entries(), "preamble")?;
+    let mut section_names = BTreeSet::new();
+    let mut profiles = Profiles::new();
     for section in file.sections() {
         let raw_name = section
             .name()
             .ok_or_else(|| AppError::new("aws-config-helper: section has no name"))?;
         validate_component("section name", &raw_name)?;
-        if sections.contains_key(&raw_name) {
+        if !section_names.insert(raw_name.clone()) {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate section [{raw_name}]"
             )));
         }
-        let (values, entry_indices) = collect_section_entries(&section, &raw_name)?;
-        let data = SectionData {
-            raw_name: raw_name.clone(),
-            values,
-            entry_indices,
+        let entries = collect_entries(section.entries(), &format!("section [{raw_name}]"))?;
+        let Some(logical) = logical_profile(&raw_name)? else {
+            continue;
         };
-        if let Some(logical) = logical_profile(&raw_name)?
-            && let Some(previous) = profiles.insert(logical.clone(), raw_name.clone())
-        {
+        if let Some(previous) = profiles.get(&logical) {
             return Err(AppError::new(format!(
-                "aws-config-helper: sections [{previous}] and [{raw_name}] refer to the same profile {logical}"
+                "aws-config-helper: sections [{}] and [{raw_name}] refer to the same profile {logical}",
+                previous.raw_name
             )));
         }
-        sections.insert(raw_name, data);
+        profiles.insert(logical, Profile { raw_name, entries });
     }
-    Ok(Document { sections, profiles })
+    Ok(profiles)
 }
 
 pub fn validate(source: &str) -> Result<()> {
     parse_document(source).map(|_| ())
 }
 
-fn validate_entries(
-    entries: impl Iterator<Item = ini_edit::ast::Entry>,
+fn collect_entries(
+    entries: impl Iterator<Item = Entry>,
     location: &str,
-) -> Result<()> {
-    let mut values = BTreeMap::new();
-    for entry in entries {
+) -> Result<BTreeMap<String, EntryData>> {
+    let mut collected = BTreeMap::new();
+    // The editor indexes all entries, including indented children.
+    for (index, entry) in entries.enumerate() {
         if is_indented(&entry) {
             continue;
         }
@@ -94,44 +92,19 @@ fn validate_entries(
                 "aws-config-helper: key {key} in {location} has no value"
             ))
         })?;
-        if values.insert(normalized, value).is_some() {
+        if collected
+            .insert(normalized, EntryData { value, index })
+            .is_some()
+        {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate top-level key {key} in {location}"
             )));
         }
     }
-    Ok(())
+    Ok(collected)
 }
 
-fn collect_section_entries(section: &Section, raw_name: &str) -> Result<CollectedSectionEntries> {
-    let mut values = BTreeMap::new();
-    let mut entry_indices = BTreeMap::new();
-    for (index, entry) in section.entries().enumerate() {
-        if is_indented(&entry) {
-            continue;
-        }
-        let key = entry.key().ok_or_else(|| {
-            AppError::new(format!(
-                "aws-config-helper: missing key in section [{raw_name}]"
-            ))
-        })?;
-        let normalized = normalize_key(&key)?;
-        let value = entry.value().ok_or_else(|| {
-            AppError::new(format!(
-                "aws-config-helper: key {key} in section [{raw_name}] has no value"
-            ))
-        })?;
-        if values.insert(normalized.clone(), value).is_some() {
-            return Err(AppError::new(format!(
-                "aws-config-helper: duplicate top-level key {key} in section [{raw_name}]"
-            )));
-        }
-        entry_indices.insert(normalized, index);
-    }
-    Ok((values, entry_indices))
-}
-
-fn is_indented(entry: &ini_edit::ast::Entry) -> bool {
+fn is_indented(entry: &Entry) -> bool {
     entry
         .syntax()
         .first_token()
@@ -187,15 +160,10 @@ fn logical_profile(raw_name: &str) -> Result<Option<String>> {
     Ok(Some(logical.to_string()))
 }
 
-fn profile<'a>(document: &'a Document, logical: &str) -> Option<&'a SectionData> {
-    let raw = document.profiles.get(logical)?;
-    document.sections.get(raw)
-}
-
 pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> Result<String> {
-    let baseline_document = parse_document(baseline)?;
-    let current_document = parse_document(current)?;
-    let mut logical_profiles = BTreeSet::new();
+    let baseline_profiles = parse_document(baseline)?;
+    let current_profiles = parse_document(current)?;
+    let mut managed = BTreeMap::new();
     for raw_section in managed_sections {
         validate_component("managed section name", raw_section)?;
         let logical = logical_profile(raw_section)?.ok_or_else(|| {
@@ -203,7 +171,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
                 "aws-config-helper: managed section [{raw_section}] is not an AWS profile"
             ))
         })?;
-        let Some(baseline_section) = profile(&baseline_document, &logical) else {
+        let Some(baseline_section) = baseline_profiles.get(&logical) else {
             return Err(AppError::new(format!(
                 "aws-config-helper: managed profile {logical} is absent from the baseline"
             )));
@@ -213,7 +181,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
                 "aws-config-helper: managed section [{raw_section}] does not match the baseline"
             )));
         }
-        if !logical_profiles.insert(logical.clone()) {
+        if managed.insert(logical.clone(), raw_section).is_some() {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate managed profile {logical}"
             )));
@@ -221,25 +189,21 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
     }
 
     let mut output = baseline.to_string();
-    for logical in logical_profiles {
-        let Some(current_profile) = profile(&current_document, &logical) else {
-            continue;
-        };
-        let Some(session) = current_profile.values.get(LOGIN_SESSION_KEY) else {
-            continue;
-        };
-        if session.is_empty() {
-            continue;
+    for (logical, raw_section) in managed {
+        let session = current_profiles
+            .get(&logical)
+            .and_then(|profile| profile.entries.get(LOGIN_SESSION_KEY));
+        if let Some(session) = session
+            && !session.value.is_empty()
+        {
+            output = set_profile_value(
+                &output,
+                &logical,
+                raw_section,
+                LOGIN_SESSION_KEY,
+                &session.value,
+            )?;
         }
-        let baseline_profile = profile(&baseline_document, &logical)
-            .expect("managed profile was checked against the baseline");
-        output = set_profile_value(
-            &output,
-            &logical,
-            &baseline_profile.raw_name,
-            LOGIN_SESSION_KEY,
-            session,
-        )?;
     }
     Ok(output)
 }
@@ -254,16 +218,16 @@ fn set_profile_value(
     validate_component("section name", raw_section)?;
     validate_component("key", key)?;
     validate_component("value", value)?;
-    let document = parse_document(source)?;
-    if let Some(section) = profile(&document, logical) {
-        if let Some(index) = section.entry_indices.get(&key.to_ascii_lowercase()) {
-            if section.values.get(&key.to_ascii_lowercase()) == Some(&value.to_string()) {
+    let profiles = parse_document(source)?;
+    if let Some(section) = profiles.get(logical) {
+        if let Some(existing) = section.entries.get(&key.to_ascii_lowercase()) {
+            if existing.value == value {
                 return Ok(source.to_string());
             }
             let options = parse_options();
             let editor = Editor::with_parse_options(source, &options);
             let entries = editor.section(&section.raw_name).entries_mut();
-            let entry = entries.get(*index).ok_or_else(|| {
+            let entry = entries.get(existing.index).ok_or_else(|| {
                 AppError::new(format!(
                     "aws-config-helper: entry position changed in section [{}]",
                     section.raw_name
@@ -280,10 +244,11 @@ fn set_profile_value(
 }
 
 fn verify_value(source: &str, logical: &str, key: &str, value: &str) -> Result<()> {
-    let document = parse_document(source)?;
-    let actual = profile(&document, logical)
-        .and_then(|section| section.values.get(&key.to_ascii_lowercase()));
-    if actual != Some(&value.to_string()) {
+    let profiles = parse_document(source)?;
+    let actual = profiles
+        .get(logical)
+        .and_then(|section| section.entries.get(&key.to_ascii_lowercase()));
+    if actual.is_none_or(|entry| entry.value != value) {
         return Err(AppError::new(
             "aws-config-helper: edited value did not round-trip through the INI parser",
         ));
@@ -423,11 +388,8 @@ mod tests {
             "[profile test]\rregion = one\r",
             "[profile test]\nregion = one",
         ] {
-            let document = parse_document(source).unwrap();
-            assert_eq!(
-                profile(&document, "test").unwrap().values.get("region"),
-                Some(&"one".to_string())
-            );
+            let profiles = parse_document(source).unwrap();
+            assert_eq!(profiles["test"].entries["region"].value, "one");
             assert_eq!(
                 set_profile_value(source, "test", "profile test", "region", "one").unwrap(),
                 source
@@ -510,6 +472,44 @@ mod tests {
             let error = parse_document(source).unwrap_err().to_string();
             assert!(!error.contains("secret"));
         }
+    }
+
+    #[test]
+    fn duplicate_keys_are_rejected_even_outside_profiles() {
+        for (header, location) in [
+            ("", "preamble"),
+            ("[plugins]\n", "section [plugins]"),
+            ("[profile dev]\n", "section [profile dev]"),
+        ] {
+            let source = format!("{header}Region = one\nregion = two\n");
+            let error = parse_document(&source).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("aws-config-helper: duplicate top-level key region in {location}")
+            );
+        }
+    }
+
+    #[test]
+    fn reconcile_inserts_and_updates_sessions_in_separate_profiles() {
+        let baseline = concat!(
+            "[default]\nregion = one\n\n",
+            "[profile dev]\ns3 =\n  login_session = nested\n",
+            "LOGIN_SESSION = old # keep\n",
+        );
+        let current =
+            "[default]\nlogin_session = first\n[profile \"dev\"]\nlogin_session = second\n";
+        let managed = ["profile dev".to_string(), "default".to_string()];
+        let output = reconcile(baseline, current, &managed).unwrap();
+        assert_eq!(
+            output,
+            concat!(
+                "[default]\nregion = one\nlogin_session = first\n\n",
+                "[profile dev]\ns3 =\n  login_session = nested\n",
+                "LOGIN_SESSION = second # keep\n",
+            )
+        );
+        assert_eq!(reconcile(&output, current, &managed).unwrap(), output);
     }
 
     #[test]

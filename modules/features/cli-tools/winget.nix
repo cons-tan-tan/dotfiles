@@ -9,8 +9,8 @@
     let
       aggregated = import ./_lib/aggregate.nix { inherit lib pkgs; } config.dotfiles.cliTools;
       mkPackage =
+        id:
         {
-          id,
           packageId,
           source ? "winget",
           dependsOn ? [ ],
@@ -30,7 +30,6 @@
           // lib.optionalAttrs (source == "winget") { useLatest = true; };
         }
         // lib.optionalAttrs (dependsOn != [ ]) { inherit dependsOn; };
-      packages = map (entry: mkPackage ({ inherit (entry) id; } // entry.winget)) aggregated.winget;
       yaml = pkgs.formats.yaml { };
       raw = yaml.generate "dev-raw.winget" {
         properties = {
@@ -44,7 +43,7 @@
               settings.MinVersion = "10.0.22621";
             }
           ];
-          resources = packages;
+          resources = map (entry: mkPackage entry.id entry.winget) aggregated.winget;
           configurationVersion = "0.2.0";
         };
       };

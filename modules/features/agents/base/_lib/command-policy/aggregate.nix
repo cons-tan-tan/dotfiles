@@ -1,8 +1,8 @@
 { lib }:
 entries:
 let
-  isNonBlankString =
-    value: builtins.isString value && value != "" && builtins.match "^[[:space:]]*$" value == null;
+  schema = import ./validation.nix { inherit lib; };
+
   allowedEntryAttrs = [
     "owner"
     "policy"
@@ -13,26 +13,20 @@ let
     "shell"
     "shellfirm"
   ];
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
+  duplicates = import ../../../../../_lib/duplicate-names.nix { inherit lib; };
   validateEntry =
     entry:
     assert lib.assertMsg (builtins.isAttrs entry) "agent-command-policy entries must be attribute sets";
-    assert lib.assertMsg (lib.all (name: lib.elem name allowedEntryAttrs) (
-      builtins.attrNames entry
-    )) "agent-command-policy entries support only owner and policy";
+    assert lib.assertMsg (schema.hasOnlyAttrs allowedEntryAttrs entry)
+      "agent-command-policy entries support only owner and policy";
     assert lib.assertMsg (
-      entry ? owner && isNonBlankString entry.owner
+      entry ? owner && schema.isNonBlankString entry.owner
     ) "agent-command-policy entries require a non-blank owner";
     assert lib.assertMsg (
       entry ? policy && builtins.isAttrs entry.policy && entry.policy != { }
     ) "agent-command-policy.${entry.owner}.policy must be a non-empty attribute set";
-    assert lib.assertMsg (lib.all (name: lib.elem name allowedPolicyAttrs) (
-      builtins.attrNames entry.policy
-    )) "agent-command-policy.${entry.owner}.policy contains an unknown top-level field";
+    assert lib.assertMsg (schema.hasOnlyAttrs allowedPolicyAttrs entry.policy)
+      "agent-command-policy.${entry.owner}.policy contains an unknown top-level field";
     entry;
   # The same policy may be contributed through multiple feature imports.
   # Identical contributions are one owner; differing policies under one owner
@@ -52,10 +46,10 @@ let
           inherit owner path;
         }
       ];
-  ownership = lib.concatMap (entry: ownedLeaves entry.owner [ ] entry.policy) checked;
-  isPrefix =
-    left: right:
-    builtins.length left <= builtins.length right && lib.take (builtins.length left) right == left;
+  leavesByEntry = map (entry: ownedLeaves entry.owner [ ] entry.policy) checked;
+  ownership = builtins.concatLists leavesByEntry;
+  duplicateOwners = duplicates owners;
+  inherit (lib.lists) hasPrefix;
   conflicts = lib.concatMap (
     left:
     map
@@ -68,7 +62,8 @@ let
       })
       (
         builtins.filter (
-          right: left.owner < right.owner && (isPrefix left.path right.path || isPrefix right.path left.path)
+          right:
+          left.owner < right.owner && (hasPrefix left.path right.path || hasPrefix right.path left.path)
         ) ownership
       )
   ) ownership;
@@ -76,11 +71,12 @@ let
     conflict:
     "${lib.concatStringsSep "." conflict.path} (${lib.concatStringsSep " and " conflict.owners})";
 in
-assert lib.assertMsg (duplicates owners == [ ])
-  "agent-command-policy contains duplicate owners: ${lib.concatStringsSep ", " (duplicates owners)}";
+assert lib.assertMsg (
+  duplicateOwners == [ ]
+) "agent-command-policy contains duplicate owners: ${lib.concatStringsSep ", " duplicateOwners}";
 assert lib.assertMsg (lib.all (
-  entry: ownedLeaves entry.owner [ ] entry.policy != [ ]
-) checked) "agent-command-policy fragments must own at least one policy leaf";
+  leaves: leaves != [ ]
+) leavesByEntry) "agent-command-policy fragments must own at least one policy leaf";
 assert lib.assertMsg (conflicts == [ ])
   "agent-command-policy ownership conflicts: ${lib.concatStringsSep ", " (map formatConflict conflicts)}";
 {

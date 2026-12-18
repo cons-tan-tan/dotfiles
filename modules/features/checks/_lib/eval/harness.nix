@@ -7,8 +7,8 @@
   testDiscovery,
 }:
 let
-  inherit (testDiscovery) checkName failureCheckName;
-  failureStem = path: lib.removeSuffix ".failure.test.nix" (baseNameOf path);
+  inherit (testDiscovery) checkName failureCheckName failureStem;
+  failureCase = import ./failure-case.nix { inherit lib; };
 
   validateUniqueCheckNames =
     owner: names:
@@ -71,11 +71,30 @@ let
       value = builtins.seq validation (builtins.seq result (pkgs.runCommand name { } ''touch "$out"''));
     };
 
-  validateFailureSuite =
-    path: suite: suiteArgs: cases:
+  loadFailureSuite =
+    path:
     let
-      names = if builtins.isAttrs cases then builtins.attrNames cases else [ ];
-      invalidNames = builtins.filter (name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null) names;
+      suite = import path;
+      # null はmetadata列挙専用。case attrsetを返しても、expression fieldは
+      # 遅延値なので親 evaluator では強制されない。
+      args = {
+        caseName = null;
+        nixpkgsPath = pkgs.path;
+        inherit repoRoot;
+      };
+    in
+    if !builtins.isFunction suite then
+      throw "${toString path} must return a function"
+    else if builtins.attrNames (builtins.functionArgs suite) != builtins.attrNames args then
+      throw "${toString path} must accept exactly caseName, nixpkgsPath, and repoRoot"
+    else
+      suite args;
+
+  validatedFailureNames =
+    path: cases:
+    let
+      names = builtins.attrNames cases;
+      invalidNames = failureCase.invalidNames names;
       invalidCases = builtins.filter (
         name:
         let
@@ -84,29 +103,10 @@ let
         !(builtins.isAttrs testCase && testCase ? expression && testCase ? expectedFragment)
       ) names;
       invalidFragments = builtins.filter (
-        name:
-        let
-          fragment = cases.${name}.expectedFragment;
-        in
-        !(
-          builtins.isString fragment
-          && builtins.match "[[:space:]]*" fragment == null
-          && !lib.hasInfix "\n" fragment
-          && builtins.stringLength fragment <= 256
-        )
+        name: !failureCase.validFragment cases.${name}.expectedFragment
       ) names;
     in
-    if !builtins.isFunction suite then
-      throw "${toString path} must return a function"
-    else if
-      builtins.attrNames suiteArgs != [
-        "caseName"
-        "nixpkgsPath"
-        "repoRoot"
-      ]
-    then
-      throw "${toString path} must accept exactly caseName, nixpkgsPath, and repoRoot"
-    else if !builtins.isAttrs cases then
+    if !builtins.isAttrs cases then
       throw "${toString path} must return its failure cases when caseName is null"
     else if names == [ ] then
       throw "${toString path} does not define any failure cases"
@@ -117,7 +117,7 @@ let
     else if invalidFragments != [ ] then
       throw "${toString path} contains invalid diagnostic fragments for cases: ${builtins.toJSON invalidFragments}"
     else
-      null;
+      names;
 
   mkFailureCheck =
     {
@@ -126,26 +126,8 @@ let
       suiteStem ? failureStem path,
     }:
     let
-      suite = import path;
-      suiteArgs = if builtins.isFunction suite then builtins.functionArgs suite else { };
-      suiteArgsValid =
-        builtins.attrNames suiteArgs == [
-          "caseName"
-          "nixpkgsPath"
-          "repoRoot"
-        ];
-      # null はmetadata列挙専用。case attrsetを返しても、expression fieldは
-      # 遅延値なので親 evaluator では強制されない。
-      cases =
-        if builtins.isFunction suite && suiteArgsValid then
-          suite {
-            caseName = null;
-            nixpkgsPath = pkgs.path;
-            inherit repoRoot;
-          }
-        else
-          null;
-      validation = validateFailureSuite path suite suiteArgs cases;
+      cases = loadFailureSuite path;
+      caseNames = validatedFailureNames path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
       nixpkgsArgument = "${pkgs.path}";
       repoRootArgument = "${repoRoot}";
@@ -164,7 +146,6 @@ let
           diagnostic_file="$TMPDIR/${caseName}.diagnostic"
           parse_error_file="$TMPDIR/${caseName}.parse-error"
 
-          status=0
           if ${pkgs.nix}/bin/nix-instantiate \
             --log-format internal-json \
             --eval \
@@ -174,39 +155,11 @@ let
             --arg nixpkgsPath ${lib.escapeShellArg nixpkgsArgument} \
             --arg repoRoot ${lib.escapeShellArg repoRootArgument} \
             >"$stdout_file" 2>"$stderr_file"; then
-            status=0
-          else
-            status="$?"
-          fi
-
-          if [[ "$status" -eq 0 ]]; then
             printf 'expected evaluation failure but succeeded: %s\n' "$case_label" >&2
             exit 1
           fi
 
-          if ! ${pkgs.jq}/bin/jq --raw-input --raw-output --slurp '
-            split("\n")
-            | map(select(length > 0)) as $lines
-            | if ($lines | length) == 0 then
-                error("Nix did not emit a structured diagnostic")
-              elif all($lines[]; startswith("@nix ")) then
-                $lines
-              else
-                error("Nix emitted a non-structured diagnostic line")
-              end
-            | map(ltrimstr("@nix ") | fromjson)
-            | map(select(
-                .action == "msg"
-                and .level == 0
-                and (.raw_msg | type) == "string"
-              ))
-            | if length == 1 then
-                .[0].raw_msg
-              else
-                error("expected exactly one root Nix diagnostic")
-              end
-            | gsub("\u001b\\[[0-9;]*m"; "")
-          ' "$stderr_file" >"$diagnostic_file" 2>"$parse_error_file"; then
+          if ! ${pkgs.jq}/bin/jq --raw-input --raw-output --slurp -f ${./root-diagnostic.jq} "$stderr_file" >"$diagnostic_file" 2>"$parse_error_file"; then
             printf 'could not extract root evaluation diagnostic: %s\n' "$case_label" >&2
             ${pkgs.coreutils}/bin/head -c 1024 "$parse_error_file" >&2
             printf '\nbounded stderr follows:\n' >&2
@@ -228,11 +181,11 @@ let
             exit 1
           fi
         ''
-      ) (builtins.attrNames cases);
+      ) caseNames;
     in
     {
       inherit name;
-      value = builtins.seq validation (
+      value = builtins.seq caseNames (
         pkgs.runCommand name { } ''
           set -euo pipefail
           export HOME="$TMPDIR/home"
@@ -256,7 +209,6 @@ in
 {
   inherit positiveValues;
 
-  positiveChecks = files: ciCheck.evaluationCompleteSet (positiveValues files);
   failureEntries =
     files:
     let

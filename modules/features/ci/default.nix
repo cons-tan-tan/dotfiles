@@ -10,37 +10,21 @@ let
   # Hestia must omit these checks without forcing their values. A dedicated
   # definition source lets the contract reject later overrides by name alone.
   evaluationCompleteDefinitionOwner = "feature/ci evaluation-complete check materializer";
-  hestiaSystems = [
-    "aarch64-darwin"
-    "x86_64-linux"
-  ];
-  checksBySystem = lib.genAttrs config.systems (
-    system: withSystem system ({ config, ... }: config.checks)
+  forSystems = f: lib.genAttrs config.systems (system: withSystem system f);
+  hestiaOnly = lib.getAttrs ciCheck.systemNames;
+  checksBySystem = forSystems ({ config, ... }: config.checks);
+  checkNamesBySystem = lib.mapAttrs (_: builtins.attrNames) checksBySystem;
+  checkDefinitionsBySystem = forSystems ({ options, ... }: options.checks.definitionsWithLocations);
+  evaluationCompleteBySystem = forSystems (
+    { config, ... }:
+    ciCheck.composeEvaluationCompleteProducers config.dotfiles.ci.evaluationCompleteCheckProducers
   );
-  evaluationCompleteCheckProducersBySystem = lib.genAttrs config.systems (
-    system: withSystem system ({ config, ... }: config.dotfiles.ci.evaluationCompleteCheckProducers)
-  );
-  evaluationCompleteCompositionBySystem = lib.mapAttrs (
-    _: producers: ciCheck.composeEvaluationCompleteProducers producers
-  ) evaluationCompleteCheckProducersBySystem;
   evaluationCompleteCheckNamesBySystem = lib.mapAttrs (
     _: composition: composition.checkNames
-  ) evaluationCompleteCompositionBySystem;
-  checkNamesBySystem = lib.mapAttrs (_: checks: builtins.attrNames checks) checksBySystem;
-  checkDefinitionsBySystem = lib.genAttrs config.systems (
-    system: withSystem system ({ options, ... }: options.checks.definitionsWithLocations)
+  ) evaluationCompleteBySystem;
+  buildRoutesBySystem = forSystems (
+    { config, ... }: ciCheck.composeRouteProducers config.dotfiles.ci.buildRouteProducers
   );
-  buildRouteProducersBySystem = lib.genAttrs config.systems (
-    system: withSystem system ({ config, ... }: config.dotfiles.ci.buildRouteProducers)
-  );
-  buildRoutesBySystem = lib.mapAttrs (
-    _: producers: ciCheck.composeRouteProducers producers
-  ) buildRouteProducersBySystem;
-  hestiaChecksBySystem = lib.genAttrs hestiaSystems (system: checksBySystem.${system});
-  hestiaEvaluationCompleteCheckNamesBySystem = lib.genAttrs hestiaSystems (
-    system: evaluationCompleteCheckNamesBySystem.${system}
-  );
-  hestiaRoutesBySystem = lib.genAttrs hestiaSystems (system: buildRoutesBySystem.${system});
   validation =
     builtins.seq
       (ciCheck.validateEvaluationCompleteDefinitions {
@@ -59,7 +43,6 @@ in
   config = {
     perSystem =
       {
-        config,
         pkgs,
         system,
         ...
@@ -76,9 +59,7 @@ in
 
         checks = lib.mkDefinition {
           file = evaluationCompleteDefinitionOwner;
-          value =
-            (ciCheck.composeEvaluationCompleteProducers config.dotfiles.ci.evaluationCompleteCheckProducers)
-            .checks;
+          value = evaluationCompleteBySystem.${system}.checks;
         };
       };
 
@@ -96,9 +77,9 @@ in
 
     flake.lib.hestiaJobs.ci = builtins.seq validation (
       ciCheck.mkHestiaJobs {
-        checksBySystem = hestiaChecksBySystem;
-        evaluationCompleteCheckNamesBySystem = hestiaEvaluationCompleteCheckNamesBySystem;
-        routesBySystem = hestiaRoutesBySystem;
+        checksBySystem = hestiaOnly checksBySystem;
+        evaluationCompleteCheckNamesBySystem = hestiaOnly evaluationCompleteCheckNamesBySystem;
+        routesBySystem = hestiaOnly buildRoutesBySystem;
       }
     );
   };

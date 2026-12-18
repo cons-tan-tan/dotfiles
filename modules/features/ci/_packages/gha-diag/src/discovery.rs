@@ -139,7 +139,7 @@ fn is_default_action_name(name: &std::ffi::OsStr) -> bool {
     name == "action.yml" || name == "action.yaml"
 }
 
-fn is_supported_yaml(path: &Path) -> bool {
+pub(crate) fn is_supported_yaml(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {

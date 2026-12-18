@@ -46,6 +46,24 @@ in
     };
   };
 
+  testEmptyFrontmatterPreservesAdjacentBodyDelimiters = {
+    expr = fm.splitFrontmatter "---\n---\n---\nbody\n---";
+    expected = {
+      frontmatter = "---\n\n---\n";
+      body = "---\nbody\n---";
+    };
+  };
+
+  testLongFoldedScalarDoesNotRecursePerLine = {
+    expr =
+      let
+        lines = [ "description: >-" ] ++ lib.replicate 12000 "  x" ++ lib.replicate 12000 "";
+        field = builtins.head (fm.findFieldsInLines "description" lines);
+      in
+      builtins.stringLength (fm.frontmatterStringValue field);
+    expected = 23999;
+  };
+
   testFoldYamlBlockLines = {
     expr = fm.foldYamlBlockLines [
       "first"
@@ -84,6 +102,49 @@ in
     expected = "first\n\t\nlast";
   };
 
+  testInlineCommentRequiresWhitespaceOutsideQuotes = {
+    expr = map fm.stripYamlInlineComment [
+      "\ttext without a comment  "
+      "text#fragment\t# comment"
+      "'it''s #1' # comment"
+      "\"a\\\" # b\"\t# comment"
+      "日本語#1 # comment"
+      "# comment"
+    ];
+    expected = [
+      "text without a comment"
+      "text#fragment"
+      "'it''s #1'"
+      "\"a\\\" # b\""
+      "日本語#1"
+      ""
+    ];
+  };
+
+  testSingleQuotedValueRequiresPairsOfInnerQuotes = {
+    expr =
+      map
+        (
+          inlineValue:
+          fm.frontmatterStringValue {
+            inherit inlineValue;
+            continuation = [ ];
+          }
+        )
+        [
+          "'a''''b'"
+          "'a'''b'"
+          "'a'b'"
+          "'it''s #1' # comment"
+        ];
+    expected = [
+      "a''b"
+      null
+      null
+      "it's #1"
+    ];
+  };
+
   testFoldedScalarDispatchAndStripChomp = {
     expr = fm.frontmatterStringValue (
       builtins.head (
@@ -97,6 +158,29 @@ in
       )
     );
     expected = "First line. Second line.";
+  };
+
+  testExplicitIndentPreservesExtraWhitespaceAndShortBlankLines = {
+    expr = fm.frontmatterStringValue {
+      inlineValue = "|2-";
+      continuation = [
+        "   first"
+        " "
+        "  \tlast"
+      ];
+    };
+    expected = " first\n\n\tlast";
+  };
+
+  testInferredIndentRejectsShallowerContent = {
+    expr = fm.frontmatterStringValue {
+      inlineValue = ">";
+      continuation = [
+        "  first"
+        " last"
+      ];
+    };
+    expected = null;
   };
 
   testNormalizeDescriptionFoldsMultilineText = {

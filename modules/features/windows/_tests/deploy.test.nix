@@ -7,11 +7,10 @@ let
     lib = fixtureLib;
     inherit pkgs;
   };
-  activation = deploy.mkActivation {
-    after = [ "writeBoundary" ];
-    name = "fixture";
+  activations = deploy.mkActivations {
+    staticResources = { };
     root = "/mnt/c/Users/test";
-    resources = {
+    deployments = {
       fixture = {
         directories = [ ".config/tool" ];
         files = [
@@ -25,17 +24,20 @@ let
       };
     };
   };
+  activation = activations.deployWindowsCompanion;
   activationData = builtins.unsafeDiscardStringContext activation.data;
   packageExe = builtins.unsafeDiscardStringContext (lib.getExe deploy.package);
 in
 {
   testUsesWriteBoundaryAndHomeManagerRunWrapper = {
     expr = {
+      names = builtins.attrNames activations;
       inherit (activation) after;
       invokesPackage = lib.hasInfix "run ${packageExe}" activationData;
-      usesManifest = lib.hasInfix "windows-fixture-deploy.json" activationData;
+      usesManifest = lib.hasInfix "windows-files-deploy.json" activationData;
     };
     expected = {
+      names = [ "deployWindowsCompanion" ];
       after = [ "writeBoundary" ];
       invokesPackage = true;
       usesManifest = true;

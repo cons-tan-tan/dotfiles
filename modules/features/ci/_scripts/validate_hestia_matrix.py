@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Validate and normalize the matrix emitted by Hestia."""
 
 import json
@@ -7,8 +5,10 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 
 UINT64_MAX = 18_446_744_073_709_551_615
+RunnerKey = tuple[str, tuple[str, ...]]
 
 
 def require_env(name: str) -> str:
@@ -22,31 +22,21 @@ def is_nonempty_string(value: object) -> bool:
     return isinstance(value, str) and bool(value)
 
 
-def parse_matrix(raw_matrix: str) -> object:
-    try:
-        return json.loads(raw_matrix)
-    except json.JSONDecodeError as error:
-        raise ValueError("Hestia matrix is not valid JSON") from error
-
-
 def validate_row(row: object, expected_system: str) -> str:
-    if not isinstance(row, dict):
-        raise ValueError("Hestia matrix row must be an object")
+    match row:
+        case {"drvPath": str() as drv_path} if drv_path:
+            labels = row.get("os")
+        case dict():
+            raise ValueError("Hestia matrix row has an invalid drvPath")
+        case _:
+            raise ValueError("Hestia matrix row must be an object")
 
-    drv_path = row.get("drvPath")
-    if not is_nonempty_string(drv_path):
-        raise ValueError("Hestia matrix row has an invalid drvPath")
-
-    labels = row.get("os")
-    valid_labels = (
-        isinstance(labels, list)
-        and bool(labels)
-        and all(is_nonempty_string(label) for label in labels)
-    )
     if not (
         is_nonempty_string(row.get("name"))
-        and valid_labels
         and is_nonempty_string(row.get("installables"))
+        and isinstance(labels, list)
+        and labels
+        and all(map(is_nonempty_string, labels))
     ):
         raise ValueError("Hestia matrix row has invalid build fields")
 
@@ -55,17 +45,22 @@ def validate_row(row: object, expected_system: str) -> str:
     return drv_path
 
 
-def validate_matrix(
+def validated_rows(
     raw_matrix: str,
     any_jobs: str,
     expected_system: str,
-) -> str:
-    matrix = parse_matrix(raw_matrix)
-    if not isinstance(matrix, dict) or not isinstance(matrix.get("include"), list):
-        raise ValueError("Hestia matrix must contain an include array")
+) -> list[dict[str, object]]:
+    try:
+        matrix = json.loads(raw_matrix)
+    except json.JSONDecodeError as error:
+        raise ValueError("Hestia matrix is not valid JSON") from error
 
-    rows = matrix["include"]
-    expected_any_jobs = "true" if rows else "false"
+    match matrix:
+        case {"include": list() as rows}:
+            expected_any_jobs = "true" if rows else "false"
+        case _:
+            raise ValueError("Hestia matrix must contain an include array")
+
     if any_jobs != expected_any_jobs:
         raise ValueError("Hestia any-jobs output does not match its matrix")
     if len(rows) > 256:
@@ -74,26 +69,26 @@ def validate_matrix(
     drv_paths = [validate_row(row, expected_system) for row in rows]
     if len(drv_paths) != len(set(drv_paths)):
         raise ValueError("Hestia matrix contains duplicate drvPaths")
+    return rows
+
+
+def encode_matrix(rows: Sequence[dict[str, object]]) -> str:
     return json.dumps({"include": rows}, ensure_ascii=False, separators=(",", ":"))
 
 
-def matrix_assignments(
-    matrix: dict[str, object],
-) -> dict[str, tuple[str, tuple[str, ...]]]:
-    rows = matrix["include"]
-    assert isinstance(rows, list)
-    result: dict[str, tuple[str, tuple[str, ...]]] = {}
+def runner_key(row: dict[str, object]) -> RunnerKey:
+    return str(row["system"]), tuple(sorted(str(label) for label in row["os"]))
+
+
+def matrix_assignments(rows: Sequence[dict[str, object]]) -> dict[str, RunnerKey]:
+    result: dict[str, RunnerKey] = {}
     for row in rows:
-        assert isinstance(row, dict)
         values = shlex.split(str(row["installables"]))
         if len(values) != len(set(values)):
             raise ValueError("matrix row contains duplicate installables")
         if f"{row['drvPath']}^*" not in values:
             raise ValueError("matrix row representative is not scheduled")
-        assignment = (
-            str(row["system"]),
-            tuple(sorted(str(label) for label in row["os"])),
-        )
+        assignment = runner_key(row)
         for value in values:
             if value in result:
                 raise ValueError("matrix schedules an installable more than once")
@@ -101,12 +96,10 @@ def matrix_assignments(
     return result
 
 
-def validate_conservation(original_raw: str, optimized_raw: str) -> None:
-    original = parse_matrix(original_raw)
-    optimized = parse_matrix(optimized_raw)
-    original_assignments = matrix_assignments(original)
-    optimized_assignments = matrix_assignments(optimized)
-    if original_assignments != optimized_assignments:
+def validate_conservation(
+    original: dict[str, RunnerKey], optimized: Sequence[dict[str, object]]
+) -> None:
+    if original != matrix_assignments(optimized):
         raise ValueError("optimized matrix does not conserve Hestia assignments")
 
 
@@ -127,14 +120,13 @@ def validate_output_limit(raw_limit: str) -> int:
 
 def main() -> None:
     any_jobs = require_env("HESTIA_ANY_JOBS")
+    system = require_env("SYSTEM")
+    rows = validated_rows(require_env("HESTIA_MATRIX"), any_jobs, system)
     original_matrix = os.environ.get("HESTIA_ORIGINAL_MATRIX")
-    matrix = validate_matrix(
-        require_env("HESTIA_MATRIX"),
-        any_jobs,
-        require_env("SYSTEM"),
-    )
     if original_matrix is not None:
-        validate_conservation(original_matrix, matrix)
+        original = validated_rows(original_matrix, any_jobs, system)
+        validate_conservation(matrix_assignments(original), rows)
+    matrix = encode_matrix(rows)
     manifest_version = validate_manifest_version(
         require_env("HESTIA_MANIFEST_VERSION"), any_jobs
     )

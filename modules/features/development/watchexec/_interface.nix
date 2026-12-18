@@ -1,7 +1,9 @@
+let
+  pin = builtins.fromJSON (builtins.readFile ./_overlays/pin.json);
+in
 {
-  overlaySource = ./_overlays/default.nix;
+  inherit pin;
   mkOverlay =
     { mkPinnedAsset }:
-    import ./_overlays { inherit mkPinnedAsset; };
-  pin = builtins.fromJSON (builtins.readFile ./_overlays/pin.json);
+    import ./_overlays { inherit mkPinnedAsset pin; };
 }

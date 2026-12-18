@@ -174,7 +174,7 @@ impl Policy {
                     "exact rules must have decision=deny and a non-empty reason".to_owned(),
                 ));
             }
-            if !prefixes.insert(rule.argv_prefix.clone()) {
+            if !prefixes.insert(rule.argv_prefix.as_slice()) {
                 return Err(GuardError::Policy("duplicate exact argvPrefix".to_owned()));
             }
         }
@@ -182,7 +182,7 @@ impl Policy {
         let mut semantic_prefixes = BTreeSet::new();
         for rule in &self.semantic {
             validate_prefix("semantic commandPrefix", &rule.command_prefix)?;
-            if !semantic_prefixes.insert(rule.command_prefix.clone()) {
+            if !semantic_prefixes.insert(rule.command_prefix.as_slice()) {
                 return Err(GuardError::Policy(
                     "duplicate semantic commandPrefix".to_owned(),
                 ));
@@ -218,17 +218,17 @@ impl Policy {
     }
 }
 
+fn valid_executable(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || "_+@%.-".contains(c))
+}
+
 fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Result<()> {
     for (executable, grammar) in grammars {
-        if executable.is_empty()
-            || !executable
-                .chars()
-                .all(|value| value.is_ascii_alphanumeric() || "_+@%.-".contains(value))
-            || !executable
-                .chars()
-                .next()
-                .is_some_and(|value| value.is_ascii_alphanumeric() || value == '_')
-        {
+        if !valid_executable(executable) {
             return Err(GuardError::Policy(format!(
                 "invalid command grammar executable {executable:?}"
             )));
@@ -239,45 +239,40 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
             )));
         }
 
-        let mut option_names = BTreeSet::new();
         for (alias, resolved) in &grammar.executable_aliases {
             if alias.is_empty()
                 || alias.chars().any(char::is_whitespace)
-                || resolved.is_empty()
-                || !resolved
-                    .chars()
-                    .all(|value| value.is_ascii_alphanumeric() || "_+@%.-".contains(value))
-                || !resolved
-                    .chars()
-                    .next()
-                    .is_some_and(|value| value.is_ascii_alphanumeric() || value == '_')
+                || !valid_executable(resolved)
             {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has an invalid executable alias {alias:?}"
                 )));
             }
         }
+        let mut reserved_options = BTreeSet::new();
         for (option, arity) in &grammar.options {
             validate_option(option)?;
-            if *arity > 8 || !option_names.insert(option.as_str()) {
+            if *arity > 8 {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has an invalid option arity or duplicate: {option}"
                 )));
             }
+            reserved_options.insert(option.as_str());
         }
         for terminal in &grammar.terminal_options {
             validate_option(terminal)?;
-            if !option_names.insert(terminal) {
+            if !reserved_options.insert(terminal) {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} repeats option {terminal}"
                 )));
             }
         }
-        let reserved_options = option_names;
 
-        let mut paths = BTreeSet::new();
+        let mut stages_by_path = BTreeMap::new();
         for stage in &grammar.stages {
-            if !paths.insert(stage.at.clone()) || stage.aliases.is_empty() {
+            if stages_by_path.insert(stage.at.as_slice(), stage).is_some()
+                || stage.aliases.is_empty()
+            {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has a duplicate stage or empty aliases at {:?}",
                     stage.at
@@ -309,14 +304,13 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                 }
             }
         }
-        for stage in grammar.stages.iter().filter(|stage| !stage.at.is_empty()) {
-            let (canonical, parent_path) = stage
-                .at
-                .split_last()
-                .expect("non-root stage paths have a final token");
-            let reachable = grammar.stages.iter().any(|parent| {
-                parent.at == parent_path && parent.aliases.values().any(|value| value == canonical)
-            });
+        for stage in &grammar.stages {
+            let Some((canonical, parent_path)) = stage.at.split_last() else {
+                continue;
+            };
+            let reachable = stages_by_path
+                .get(parent_path)
+                .is_some_and(|parent| parent.aliases.values().any(|value| value == canonical));
             if !reachable {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has unreachable stage {:?}",
@@ -407,13 +401,7 @@ fn validate_options(rule: &SemanticRule) -> Result<()> {
 }
 
 fn validate_option(option: &str) -> Result<()> {
-    let valid_short = option.starts_with('-')
-        && !option.starts_with("--")
-        && option.chars().count() == 2
-        && option
-            .chars()
-            .nth(1)
-            .is_some_and(|value| value.is_ascii_alphanumeric());
+    let valid_short = matches!(option.as_bytes(), [b'-', c] if c.is_ascii_alphanumeric());
     let valid_long = option.strip_prefix("--").is_some_and(|name| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     });
@@ -564,7 +552,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unreachable_command_grammar_stages() {
+    fn checks_grammar_names_and_alias_targets_against_the_same_rules() {
+        for (name, valid) in [
+            ("", false),
+            ("-tool", false),
+            ("tool/dir", false),
+            ("toolé", false),
+            ("_tool+@%.-", true),
+            ("7zip", true),
+        ] {
+            for (executable, target) in [(name, "demo"), ("demo", name)] {
+                let mut policy = policy_json();
+                policy["commandGrammars"] = json!({
+                    (executable): {
+                        "executableAliases": {"fixture#tool": target},
+                        "options": {}, "terminalOptions": [], "stages": []
+                    }
+                });
+                assert_eq!(deserialize(policy).validate_structure().is_ok(), valid);
+            }
+        }
+    }
+
+    #[test]
+    fn checks_stage_paths_independently_of_declaration_order() {
         let mut value = policy_json();
         value["commandGrammars"] = json!({
             "demo": {
@@ -572,18 +583,26 @@ mod tests {
                 "terminalOptions": ["--help"],
                 "stages": [
                     {
+                        "at": ["profile"], "selector": "positional",
+                        "aliases": {"mutate": "mutate"},
+                        "unknownOption": "deny", "unknownSelector": "deny"
+                    },
+                    {
                         "at": [], "selector": "positional",
                         "aliases": {"profile": "profile"},
                         "unknownOption": "deny", "unknownSelector": "ignore"
-                    },
-                    {
-                        "at": ["profil"], "selector": "positional",
-                        "aliases": {"mutate": "mutate"},
-                        "unknownOption": "deny", "unknownSelector": "deny"
                     }
                 ]
             }
         });
-        assert!(deserialize(value).validate_structure().is_err());
+        assert!(deserialize(value.clone()).validate_structure().is_ok());
+        for (path, expected) in [
+            (json!(["profil"]), "unreachable stage"),
+            (json!([]), "duplicate stage"),
+        ] {
+            value["commandGrammars"]["demo"]["stages"][0]["at"] = path;
+            let error = deserialize(value.clone()).validate_structure().unwrap_err();
+            assert!(error.to_string().contains(expected));
+        }
     }
 }

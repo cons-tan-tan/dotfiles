@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
@@ -68,12 +68,8 @@ fn resolve_targets(root: &Path, requested: &[PathBuf]) -> Result<Vec<(String, Pa
     let mut targets = Vec::new();
     let mut seen = BTreeSet::new();
     for target in requested {
-        let unresolved = if target.is_absolute() {
-            target.clone()
-        } else {
-            root.join(target)
-        };
-        let absolute = unresolved
+        let absolute = root
+            .join(target)
             .canonicalize()
             .map_err(|_| format!("target does not exist: {}", target.display()))?;
         if !absolute.is_file() {
@@ -116,30 +112,18 @@ fn collect_candidates(
     targets: &[(String, PathBuf)],
     options: &Options,
 ) -> Result<Vec<Candidate>, String> {
-    let mut candidates = Vec::new();
+    // Report errors in request order. Only successful listings need to be
+    // ordered by file, and discover already preserves source order within each.
+    let mut by_file = BTreeMap::new();
     for (relative, absolute) in targets {
         let source = fs::read_to_string(absolute)
             .map_err(|error| format!("could not read {}: {error}", absolute.display()))?;
-        candidates.extend(mutation::discover(
+        by_file.insert(
             relative,
-            &source,
-            &options.selected_operators,
-        )?);
+            mutation::discover(relative, &source, &options.selected_operators)?,
+        );
     }
-    candidates.sort_by(|left, right| {
-        (
-            &left.file,
-            left.replacement_offsets.start,
-            left.replacement_offsets.end,
-            &left.mutation,
-        )
-            .cmp(&(
-                &right.file,
-                right.replacement_offsets.start,
-                right.replacement_offsets.end,
-                &right.mutation,
-            ))
-    });
+    let candidates: Vec<_> = by_file.into_values().flatten().collect();
     let mut ids = BTreeSet::new();
     for candidate in &candidates {
         if !ids.insert(&candidate.id) {

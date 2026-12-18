@@ -4,38 +4,51 @@ let
   failureTestSuffix = ".failure.test.nix";
   moduleSuiteSuffix = ".suite.nix";
 
+  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
   testStem = path: lib.removeSuffix testSuffix (baseNameOf path);
   failureStem = path: lib.removeSuffix failureTestSuffix (baseNameOf path);
-  selectSourceRootFiles = sourceRoot: files: builtins.filter sourceRoot.include files;
-  repositorySourceRoots =
-    { modulesRoot }:
-    [
-      {
-        path = modulesRoot;
-        include = path: lib.hasInfix "/_tests/" (toString path);
-      }
-    ];
-in
-{
-  inherit repositorySourceRoots selectSourceRootFiles;
-
-  discover =
-    sourceRoots:
-    lib.concatMap (
-      sourceRoot: selectSourceRootFiles sourceRoot (lib.filesystem.listFilesRecursive sourceRoot.path)
-    ) sourceRoots;
-
-  discoverRepository =
-    roots:
+  selectRepositoryFiles =
+    repoRoot: files:
     let
-      sourceRoots = repositorySourceRoots roots;
+      under =
+        directory:
+        builtins.filter (path: lib.hasPrefix "${toString repoRoot}/${directory}/" (toString path));
+      relative = path: lib.removePrefix "${toString repoRoot}/" (toString path);
+      moduleFiles = under "modules" files;
+      moduleTests = builtins.filter (path: lib.hasInfix "/_tests/" (relative path)) moduleFiles;
+      featureTests = under "modules/features" moduleTests;
+      orderedTests = lib.sort builtins.lessThan featureTests;
     in
     {
-      inherit sourceRoots;
-      files = lib.concatMap (
-        sourceRoot: selectSourceRootFiles sourceRoot (lib.filesystem.listFilesRecursive sourceRoot.path)
-      ) sourceRoots;
+      inherit moduleFiles moduleTests;
+      contracts =
+        kind:
+        let
+          suffix = ".${lib.toLower kind}-contract.nix";
+          contracts = map (source: {
+            inherit source;
+            name = lib.removeSuffix suffix (baseNameOf source);
+          }) (builtins.filter (path: lib.hasSuffix suffix (baseNameOf path)) featureTests);
+          duplicates = duplicateNames (map (entry: entry.name) contracts);
+        in
+        if contracts == [ ] then
+          throw "No Feature-owned ${kind} contracts were discovered"
+        else if duplicates != [ ] then
+          throw "Duplicate Feature-owned ${kind} contract names: ${builtins.toJSON duplicates}"
+        else
+          contracts;
+      descriptors = names: builtins.filter (path: builtins.elem (baseNameOf path) names) orderedTests;
+      # Include misplaced Bats tests so catalog validation can report them.
+      batsFiles = lib.sort builtins.lessThan (
+        map relative (builtins.filter (path: lib.hasSuffix ".bats" (baseNameOf path)) files)
+      );
     };
+in
+{
+  inherit duplicateNames failureStem selectRepositoryFiles;
+
+  discoverRepository =
+    repoRoot: selectRepositoryFiles repoRoot (lib.filesystem.listFilesRecursive repoRoot);
 
   excludePaths =
     excludedPaths: files:
@@ -47,25 +60,17 @@ in
   classify =
     files:
     let
-      failureTestFiles = builtins.filter (path: lib.hasSuffix failureTestSuffix (baseNameOf path)) files;
-      moduleSuiteFiles = builtins.filter (path: lib.hasSuffix moduleSuiteSuffix (baseNameOf path)) files;
-      testFiles = builtins.filter (
-        path:
-        lib.hasSuffix testSuffix (baseNameOf path) && !lib.hasSuffix failureTestSuffix (baseNameOf path)
-      ) files;
+      hasSuffix = suffix: path: lib.hasSuffix suffix (baseNameOf path);
+      tests = builtins.partition (hasSuffix failureTestSuffix) (
+        builtins.filter (hasSuffix testSuffix) files
+      );
     in
     {
-      inherit moduleSuiteFiles failureTestFiles testFiles;
+      testFiles = tests.wrong;
+      failureTestFiles = tests.right;
+      moduleSuiteFiles = builtins.filter (hasSuffix moduleSuiteSuffix) files;
     };
 
   checkName = path: "${testStem path}-tests";
   failureCheckName = path: "${failureStem path}-failure-tests";
-
-  duplicateNames =
-    names:
-    builtins.filter (name: builtins.length (builtins.filter (other: other == name) names) > 1) (
-      lib.unique names
-    );
-
-  collidingNames = left: right: lib.intersectLists (lib.unique left) (lib.unique right);
 }

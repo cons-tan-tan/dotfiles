@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Number, Value};
+use toml_edit::Value as TomlValue;
 
 use crate::error::{AppError, Result};
 
@@ -29,12 +30,12 @@ pub fn parse(bytes: &[u8], path: &Path) -> Result<MergePayload> {
             error.column()
         ))
     })?;
-    let mut root = value.as_object().cloned().ok_or_else(|| {
-        AppError::new(format!(
+    let Value::Object(mut root) = value else {
+        return Err(AppError::new(format!(
             "agent-config-helper: merge payload in {} must be a JSON object",
             path.display()
-        ))
-    })?;
+        )));
+    };
 
     let delete_paths = match root.remove(DELETE_CONTROL) {
         Some(value) => parse_delete_paths(&value, path)?,
@@ -182,21 +183,12 @@ fn validate_toml_value(value: &Value, payload_path: &Path) -> Result<()> {
             "agent-config-helper: merge payload in {} contains a value that TOML cannot represent",
             payload_path.display()
         ))),
-        Value::Number(number) => {
-            let representation = number.to_string();
-            let is_float = representation
-                .as_bytes()
-                .iter()
-                .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-            if (is_float && number.as_f64().is_some()) || (!is_float && number.as_i64().is_some()) {
-                Ok(())
-            } else {
-                Err(AppError::new(format!(
-                    "agent-config-helper: merge payload in {} contains an integer outside the TOML range",
-                    payload_path.display()
-                )))
-            }
-        }
+        Value::Number(number) => toml_number(number).map(|_| ()).ok_or_else(|| {
+            AppError::new(format!(
+                "agent-config-helper: merge payload in {} contains an integer outside the TOML range",
+                payload_path.display()
+            ))
+        }),
         Value::Array(values) => {
             for value in values {
                 validate_toml_value(value, payload_path)?;
@@ -210,6 +202,15 @@ fn validate_toml_value(value: &Value, payload_path: &Path) -> Result<()> {
             Ok(())
         }
         Value::Bool(_) | Value::String(_) => Ok(()),
+    }
+}
+
+pub(crate) fn toml_number(number: &Number) -> Option<TomlValue> {
+    // Keep out-of-range integers from silently becoming rounded floats.
+    if number.as_str().contains(['.', 'e', 'E']) {
+        number.as_f64().map(TomlValue::from)
+    } else {
+        number.as_i64().map(TomlValue::from)
     }
 }
 

@@ -142,6 +142,49 @@ fn deep_merge_preserves_inline_dotted_and_comment_formatting() {
 }
 
 #[test]
+fn nested_inline_tables_keep_object_arrays_and_their_control_keys_inline() {
+    let fixture = Fixture::new(
+        Some("tool = { settings = 1, keep = 'original' } # inline\n"),
+        json!({"tool": {"settings": {
+            "__delete": [["ignore"]],
+            "items": [{"__delete": [["literal"]], "nested": {"value": true}}]
+        }}}),
+    );
+    fixture.run();
+
+    let doc = fixture.document();
+    let tool = doc["tool"].as_inline_table().unwrap();
+    assert_eq!(tool["keep"].as_str(), Some("original"));
+    let settings = tool["settings"].as_inline_table().unwrap();
+    assert!(!settings.contains_key("__delete"));
+    let items = settings["items"].as_array().unwrap();
+    let item = items.get(0).unwrap().as_inline_table().unwrap();
+    assert!(item.contains_key("__delete"));
+    assert_eq!(
+        item["nested"].as_inline_table().unwrap()["value"].as_bool(),
+        Some(true)
+    );
+    assert!(fixture.text().ends_with(" # inline\n"));
+}
+
+#[test]
+fn merge_distinguishes_integer_limits_from_floats_and_exponents() {
+    let fixture = Fixture::new(None, json!({}));
+    fs::write(
+        &fixture.payload,
+        r#"{"min":-9223372036854775808,"max":9223372036854775807,"fraction":1.0,"exponent":2e2}"#,
+    )
+    .unwrap();
+    fixture.run();
+
+    let doc = fixture.document();
+    assert_eq!(doc["min"].as_integer(), Some(i64::MIN));
+    assert_eq!(doc["max"].as_integer(), Some(i64::MAX));
+    assert_eq!(doc["fraction"].as_float(), Some(1.0));
+    assert_eq!(doc["exponent"].as_float(), Some(200.0));
+}
+
+#[test]
 fn scalar_replacement_preserves_quoted_key_and_trailing_comment() {
     let fixture = Fixture::new(
         Some("\"special:key\" = \"old\" # keep this\n"),
@@ -467,6 +510,7 @@ fn invalid_json_controls_and_values_fail_before_output_without_echoing_values() 
         r#"{"value":9223372036854775808}"#,
         r#"{"value":-9223372036854775809}"#,
         r#"{"value":18446744073709551616}"#,
+        r#"{"value":1e999}"#,
         r#"{"__delete":[[]]}"#,
         r#"{"__delete_prefixes":[{"path":[],"prefix":"x","extra":true}]}"#,
     ] {

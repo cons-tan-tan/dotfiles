@@ -4,21 +4,7 @@
 }:
 let
   cache = import ./_interface;
-  mkAppSet = import ./_interface/app-set.nix;
   mkSettings = import ./_interface/custom-settings.nix;
-  appsFor =
-    {
-      pkgs,
-      system,
-      ...
-    }:
-    let
-      targets = config.dotfiles.targets.${system};
-    in
-    mkAppSet {
-      inherit pkgs;
-      username = targets.username;
-    };
 in
 {
   flake-file.nixConfig = {
@@ -50,7 +36,10 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      appSet = appsFor { inherit pkgs system; };
+      appSet = import ./_interface/app-set.nix {
+        inherit pkgs;
+        username = config.dotfiles.targets.${system}.username;
+      };
     in
     {
       inherit (appSet) apps;

@@ -1,23 +1,17 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 
   write_bash_stub "$TEST_TMPDIR/pi" <<'SH'
 printf 'package:%s\nskip:%s\ntelemetry:%s\n' \
   "$PI_PACKAGE_DIR" "$PI_SKIP_VERSION_CHECK" "$PI_TELEMETRY" >"$TEST_TMPDIR/result"
 printf 'arg:%s\n' "$@" >>"$TEST_TMPDIR/result"
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 @test "sets managed Pi environment and forwards arguments" {
@@ -35,12 +29,9 @@ teardown() {
 }
 
 @test "Nix package pins the Pi child and managed package directory" {
-  if [[ -z ${PI_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "PI_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture PI_WRAPPER_TEST_PACKAGE "Pi wrapper"
 
-  run env TEST_TMPDIR="$TEST_TMPDIR" \
-    "$PI_WRAPPER_TEST_PACKAGE/bin/pi" --model package-test
+  run "$PI_WRAPPER_TEST_PACKAGE/bin/pi" --model package-test
 
   [ "$status" -eq 0 ]
   grep -E '^package:/nix/store/.+-pi-managed-package-fixture$' "$TEST_TMPDIR/result"

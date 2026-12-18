@@ -1,10 +1,13 @@
 { lib, ... }:
 let
   inherit (lib) mkOption types;
-  inherit (import ../_lib/yaml-frontmatter.nix { inherit lib; }) isFrontmatterFieldName;
-  inherit (import ../_lib/skill-policy.nix { inherit lib; }) isSkillName;
+  inherit (import ../_lib/yaml-frontmatter.nix { inherit lib; })
+    fieldNamePattern
+    isFrontmatterFieldName
+    ;
+  inherit (import ../_lib/skill-policy.nix { inherit lib; }) canExcludeFrontmatterField isSkillName;
 
-  frontmatterFieldType = types.strMatching "^[A-Za-z0-9_-]+$";
+  frontmatterFieldType = types.strMatching "^${fieldNamePattern}$";
   validateSetFieldNames =
     values:
     assert lib.assertMsg (lib.all isFrontmatterFieldName (
@@ -16,13 +19,8 @@ let
     values;
   validateExcludedFields =
     fields:
-    assert lib.assertMsg (lib.all (
-      field:
-      !builtins.elem field [
-        "name"
-        "description"
-      ]
-    ) fields) "frontmatter.excludeFields cannot exclude required name or description fields";
+    assert lib.assertMsg (lib.all canExcludeFrontmatterField fields)
+      "frontmatter.excludeFields cannot exclude required name or description fields";
     fields;
   validateSkillNames =
     skills:

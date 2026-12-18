@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
+
 @test "Nix skill preserves upstream instructions and requires explicit Codex invocation" {
-  if [[ -z ${HERDR_SKILL_TEST_PACKAGE:-} ]]; then
-    skip "HERDR_SKILL_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture HERDR_SKILL_TEST_PACKAGE "Herdr skill"
 
   cmp "$HERDR_SKILL_TEST_SOURCE/SKILL.md" "$HERDR_SKILL_TEST_PACKAGE/SKILL.md"
   run yq -e '.policy.allow_implicit_invocation == false' \

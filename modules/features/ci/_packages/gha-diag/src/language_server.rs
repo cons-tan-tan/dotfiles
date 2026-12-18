@@ -1,6 +1,7 @@
-use crate::report::{Diagnostic, FileEvidence, Severity, sanitize_log_text, sha256};
+use crate::discovery::is_supported_yaml;
+use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -174,7 +175,7 @@ fn command_output_with_timeout(
 fn spawn_limited_reader(reader: impl Read + Send + 'static) -> mpsc::Receiver<io::Result<Vec<u8>>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let _ = sender.send(read_limited(reader));
+        let _ = sender.send(read_limited(reader, MAX_NODE_INSPECTION_OUTPUT_BYTES));
     });
     receiver
 }
@@ -191,11 +192,9 @@ fn receive_limited_output(
         .map_err(|error| format!("cannot read {description} {stream}: {error}"))
 }
 
-fn read_limited(reader: impl Read) -> io::Result<Vec<u8>> {
+fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader
-        .take(MAX_NODE_INSPECTION_OUTPUT_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -207,7 +206,6 @@ pub struct Client {
     root: PathBuf,
     deadline_duration: Duration,
     read_dependencies: BTreeMap<String, String>,
-    read_dependency_error: Option<String>,
 }
 
 impl Client {
@@ -317,14 +315,13 @@ impl Client {
             root: canonical_root,
             deadline_duration: timeout,
             read_dependencies: BTreeMap::new(),
-            read_dependency_error: None,
         })
     }
 
     pub fn initialize(
         &mut self,
         enable_all_experimental_features: bool,
-        disabled_experimental_features: &[String],
+        disabled_experimental_features: &BTreeSet<String>,
     ) -> Result<(), String> {
         let root_uri = Url::from_directory_path(&self.root)
             .map_err(|_| {
@@ -393,10 +390,7 @@ impl Client {
 
         let deadline = self.deadline()?;
         let diagnostics = loop {
-            let message = self.receive_until(deadline)?;
-            if self.handle_request(&message)? {
-                continue;
-            }
+            let message = self.next_message(deadline)?;
             if message.get("method").and_then(Value::as_str)
                 != Some("textDocument/publishDiagnostics")
             {
@@ -419,14 +413,16 @@ impl Client {
         Ok(diagnostics)
     }
 
-    pub fn shutdown(&mut self) -> Result<(), String> {
+    pub fn finish(mut self) -> Result<BTreeMap<String, String>, String> {
         self.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }))?;
         self.wait_for_response(2)?;
         self.send(json!({ "jsonrpc": "2.0", "method": "exit", "params": null }))?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self.child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) if status.success() => {
+                    return Ok(std::mem::take(&mut self.read_dependencies));
+                }
                 Ok(Some(status)) => {
                     return Err(self.with_stderr(format!("language server exited with {status}")));
                 }
@@ -443,58 +439,60 @@ impl Client {
         }
     }
 
-    fn wait_for_response(&mut self, id: i64) -> Result<Value, String> {
+    fn wait_for_response(&mut self, id: i64) -> Result<(), String> {
         let deadline = self.deadline()?;
         loop {
-            let message = self.receive_until(deadline)?;
-            if self.handle_request(&message)? {
-                continue;
-            }
+            let message = self.next_message(deadline)?;
             if message.get("id").and_then(Value::as_i64) == Some(id) {
                 if let Some(error) = message.get("error") {
                     return Err(format!("language server request failed: {error}"));
                 }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                return Ok(());
             }
         }
     }
 
-    fn receive_until(&mut self, deadline: Instant) -> Result<Value, String> {
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
-            let _ = self.child.kill();
-            return Err(self.with_stderr("language server timed out".to_owned()));
-        }
-        match self.receiver.recv_timeout(timeout) {
-            Ok(Ok(message)) => Ok(message),
-            Ok(Err(error)) => Err(self.with_stderr(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = self.child.kill();
-                Err(self.with_stderr("language server timed out".to_owned()))
+    fn next_message(&mut self, deadline: Instant) -> Result<Value, String> {
+        loop {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            if timeout.is_zero() {
+                break;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(self.with_stderr("language server reader stopped".to_owned()))
+            let message = match self.receiver.recv_timeout(timeout) {
+                Ok(Ok(message)) => message,
+                Ok(Err(error)) => return Err(self.with_stderr(error)),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(self.with_stderr("language server reader stopped".to_owned()));
+                }
+            };
+            if !self.handle_request(&message)? {
+                return Ok(message);
             }
         }
+        let _ = self.child.kill();
+        Err(self.with_stderr("language server timed out".to_owned()))
     }
 
     fn handle_request(&mut self, message: &Value) -> Result<bool, String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
-        let Some(id) = message.get("id").cloned() else {
+        let Some(id) = message.get("id") else {
             return Ok(false);
         };
         if method == "actions/readFile" {
             let result = message
-                .get("params")
-                .and_then(|params| params.get("path"))
+                .pointer("/params/path")
                 .and_then(Value::as_str)
-                .and_then(|path| self.read_file(path).ok());
-            self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            if let Some(error) = &self.read_dependency_error {
-                return Err(error.clone());
-            }
+                .map_or(Ok(None), |uri| {
+                    read_dependency(&self.root, uri, &mut self.read_dependencies)
+                });
+            // Reply with null before surfacing a dependency consistency error.
+            self.send(
+                json!({ "jsonrpc": "2.0", "id": id, "result": result.as_ref().unwrap_or(&None) }),
+            )?;
+            result?;
         } else if method == "client/registerCapability" || method == "client/unregisterCapability" {
             self.send(json!({ "jsonrpc": "2.0", "id": id, "result": null }))?;
         } else {
@@ -505,71 +503,6 @@ impl Client {
             }))?;
         }
         Ok(true)
-    }
-
-    fn read_file(&mut self, raw_uri: &str) -> Result<String, String> {
-        let uri = Url::parse(raw_uri).map_err(|error| format!("invalid file URI: {error}"))?;
-        if uri.scheme() != "file" {
-            return Err("only file URIs are supported".to_owned());
-        }
-        let requested = uri
-            .to_file_path()
-            .map_err(|_| "cannot convert file URI to path".to_owned())?;
-        let canonical = requested
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve requested file: {error}"))?;
-        if !canonical.starts_with(&self.root) {
-            return Err("requested file escapes repository root".to_owned());
-        }
-        let metadata = fs::metadata(&canonical)
-            .map_err(|error| format!("cannot inspect requested file: {error}"))?;
-        if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
-            return Err("requested file is not a permitted regular file".to_owned());
-        }
-        let extension = canonical
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-        if !extension.eq_ignore_ascii_case("yml") && !extension.eq_ignore_ascii_case("yaml") {
-            return Err("requested file is not YAML".to_owned());
-        }
-        let bytes =
-            fs::read(&canonical).map_err(|error| format!("cannot read requested file: {error}"))?;
-        if bytes.len() as u64 > MAX_READ_FILE_BYTES {
-            let error =
-                "requested YAML file grew beyond the size limit while being read".to_owned();
-            self.read_dependency_error = Some(error.clone());
-            return Err(error);
-        }
-        let hash = sha256(&bytes);
-        let text = String::from_utf8(bytes)
-            .map_err(|_| "requested YAML file is not valid UTF-8".to_owned())?;
-        let display = canonical
-            .strip_prefix(&self.root)
-            .unwrap_or(&canonical)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if let Some(previous) = self.read_dependencies.get(&display) {
-            if previous != &hash {
-                let error =
-                    format!("read dependency changed while diagnostics were running: {display}");
-                self.read_dependency_error = Some(error.clone());
-                return Err(error);
-            }
-        } else {
-            self.read_dependencies.insert(display, hash);
-        }
-        Ok(text)
-    }
-
-    pub fn read_dependencies(&self) -> Vec<FileEvidence> {
-        self.read_dependencies
-            .iter()
-            .map(|(path, hash)| FileEvidence {
-                path: path.clone(),
-                sha256: hash.clone(),
-            })
-            .collect()
     }
 
     fn deadline(&self) -> Result<Instant, String> {
@@ -620,12 +553,53 @@ impl Drop for Client {
     }
 }
 
+fn requested_yaml(root: &Path, raw_uri: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let uri = Url::parse(raw_uri).ok()?;
+    if uri.scheme() != "file" {
+        return None;
+    }
+    let path = uri.to_file_path().ok()?.canonicalize().ok()?;
+    if !path.starts_with(root) || !is_supported_yaml(&path) {
+        return None;
+    }
+    let metadata = fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
+        return None;
+    }
+    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_READ_FILE_BYTES).ok()?;
+    Some((path, bytes))
+}
+
+fn read_dependency(
+    root: &Path,
+    raw_uri: &str,
+    dependencies: &mut BTreeMap<String, String>,
+) -> Result<Option<String>, String> {
+    let Some((path, bytes)) = requested_yaml(root, raw_uri) else {
+        return Ok(None);
+    };
+    if bytes.len() as u64 > MAX_READ_FILE_BYTES {
+        return Err("requested YAML file grew beyond the size limit while being read".to_owned());
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(None);
+    };
+    let display = report_path(root, &path);
+    let hash = sha256(text.as_bytes());
+    if let Some(previous) = dependencies.get(&display) {
+        if previous != &hash {
+            return Err(format!(
+                "read dependency changed while diagnostics were running: {display}"
+            ));
+        }
+    } else {
+        dependencies.insert(display, hash);
+    }
+    Ok(Some(text))
+}
+
 fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
-    let display = file
-        .strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let display = report_path(root, file);
     let values = params
         .get("diagnostics")
         .and_then(Value::as_array)
@@ -743,6 +717,83 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limited_reads_keep_one_overflow_byte() {
+        assert_eq!(read_limited(&b"abc"[..], 3).unwrap(), b"abc");
+        assert_eq!(read_limited(&b"abcdef"[..], 3).unwrap(), b"abcd");
+    }
+
+    #[test]
+    fn repeated_reads_reply_with_null_before_reporting_changed_yaml() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let file = root.join("action.YML");
+        let uri = Url::from_file_path(&file).unwrap();
+        let timeout = Duration::from_secs(5);
+        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
+        let runtime = inspect_node(node.as_deref(), &root, timeout).unwrap();
+        let echo = root.join("echo.cjs");
+        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
+        let mut client = Client::spawn(&runtime, &echo, &root, &root, timeout, 128).unwrap();
+        let request = json!({
+            "jsonrpc": "2.0", "id": "read", "method": "actions/readFile",
+            "params": {"path": uri.as_str()}
+        });
+
+        fs::write(&file, "name: first").unwrap();
+        for _ in 0..2 {
+            assert!(client.handle_request(&request).unwrap());
+            assert_eq!(
+                client.next_message(client.deadline().unwrap()).unwrap(),
+                json!({"jsonrpc": "2.0", "id": "read", "result": "name: first"})
+            );
+        }
+        fs::write(&file, "name: other").unwrap();
+        let error = client.handle_request(&request).unwrap_err();
+        assert_eq!(
+            client.next_message(client.deadline().unwrap()).unwrap(),
+            json!({"jsonrpc": "2.0", "id": "read", "result": null})
+        );
+        assert_eq!(
+            error,
+            "read dependency changed while diagnostics were running: action.YML"
+        );
+        assert_eq!(
+            client.read_dependencies,
+            BTreeMap::from([("action.YML".to_owned(), sha256(b"name: first"))])
+        );
+    }
+
+    #[test]
+    fn unreadable_or_unsupported_requests_return_null_without_recording_a_dependency() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut dependencies = BTreeMap::new();
+        let outside = tempfile::tempdir().unwrap();
+        let external = outside.path().join("external.yaml");
+        fs::write(&external, "name: external").unwrap();
+        fs::write(root.join("action.txt"), "name: unsupported").unwrap();
+        fs::write(root.join("invalid.yaml"), [0xff]).unwrap();
+        fs::File::create(root.join("large.yaml"))
+            .unwrap()
+            .set_len(MAX_READ_FILE_BYTES + 1)
+            .unwrap();
+        for file in [
+            external,
+            root.join("action.txt"),
+            root.join("invalid.yaml"),
+            root.join("large.yaml"),
+            root.join("missing.yml"),
+        ] {
+            let uri = Url::from_file_path(file).unwrap();
+            assert_eq!(
+                read_dependency(&root, uri.as_str(), &mut dependencies),
+                Ok(None)
+            );
+        }
+        assert!(dependencies.is_empty());
+    }
 
     #[test]
     fn reads_and_writes_lsp_frames() {

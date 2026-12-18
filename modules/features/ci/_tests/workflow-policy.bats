@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 
 setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
@@ -84,23 +84,63 @@ check_universal_workflow_policy() {
   check_universal_workflow_policy "$WORKFLOW_DIR"
 }
 
+check_step_references() {
+  yq -e '
+    [.jobs[] |
+      [.. | select(tag == "!!str")] as $strings |
+      [.steps[]?.wait] as $waits |
+      (.steps[]?.id // "") as $id |
+      ($id == "" or ($strings | any_c(contains("steps." + $id + ".")))
+        or ($waits | any_c(. == $id)))] | all
+  ' "$1" >/dev/null
+}
+
 @test "step ids are only declared for workflow data flow" {
-  local id
   local workflow
   while IFS= read -r workflow; do
-    while IFS= read -r id; do
-      if env STEP_REF="steps.$id." yq -e '
-        [.. | select(tag == "!!str") | select(contains(strenv(STEP_REF)))]
-          | length > 0
-      ' "$workflow" >/dev/null; then
-        continue
-      fi
-      run env STEP_ID="$id" yq -e '
-        [.jobs[].steps[]? | select(.wait == strenv(STEP_ID))] | length > 0
-      ' "$workflow"
-      [ "$status" -eq 0 ]
-    done < <(yq -r '.jobs[].steps[]?.id // "" | select(length > 0)' "$workflow")
+    check_step_references "$workflow"
   done < <(workflow_files "$WORKFLOW_DIR")
+}
+
+@test "an output or wait in another job cannot justify an unused step id" {
+  local workflow="$BATS_TEST_TMPDIR/tasks.yaml"
+  cat >"$workflow" <<'YAML'
+jobs:
+  evaluate:
+    steps:
+      - id: task
+  build:
+    steps:
+      - id: task
+      - run: echo ${{ steps.task.outputs.result }}
+YAML
+
+  run check_step_references "$workflow"
+  [ "$status" -eq 1 ]
+
+  yq -i '.jobs.evaluate.steps += [{"wait": "task"}]' "$workflow"
+  check_step_references "$workflow"
+
+  yq -i 'del(.jobs.build.steps[1])' "$workflow"
+  run check_step_references "$workflow"
+  [ "$status" -eq 1 ]
+}
+
+workflow_with_checkout() {
+  cat <<YAML
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@${1:-3d3c42e5aac5ba805825da76410c181273ba90b1}
+        with:
+          persist-credentials: false
+YAML
 }
 
 @test "universal policy includes a fourth discovered workflow" {
@@ -110,20 +150,7 @@ check_universal_workflow_policy() {
   mkdir -p "$fixture_dir"
 
   for name in first second third fourth; do
-    cat >"$fixture_dir/$name.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
+    workflow_with_checkout >"$fixture_dir/$name.yaml"
   done
 
   check_universal_workflow_policy "$fixture_dir" "$visited"
@@ -131,36 +158,23 @@ YAML
   grep -Fxq fourth.yaml "$visited"
 }
 
+workflow_with_local_action() {
+  workflow_with_checkout
+  printf '      - name: Set up local action\n        uses: %s\n' "$1"
+}
+
 @test "universal policy only accepts self-repository local references" {
   local fixture_dir="$BATS_TEST_TMPDIR/self-references"
   local reference
   mkdir -p "$fixture_dir"
 
-  cat >"$fixture_dir/workflow.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Set up local action
-        uses: $/.github/actions/setup-hestia
-YAML
-
+  workflow_with_local_action '$/.github/actions/setup-hestia' >"$fixture_dir/workflow.yaml"
   check_universal_workflow_policy "$fixture_dir"
 
   for reference in \
     './.github/actions/setup-hestia' \
     '$/.github/actions/../setup-hestia'; do
-    env SELF_REFERENCE="$reference" yq -i '
-      .jobs.check.steps[] |= select(.uses == "$/.github/actions/setup-hestia").uses = strenv(SELF_REFERENCE)
-    ' "$fixture_dir/workflow.yaml"
+    workflow_with_local_action "$reference" >"$fixture_dir/workflow.yaml"
     run check_universal_workflow_policy "$fixture_dir"
     [ "$status" -ne 0 ]
   done
@@ -170,18 +184,8 @@ YAML
   local fixture_dir="$BATS_TEST_TMPDIR/reusable-workflows"
   mkdir -p "$fixture_dir"
 
-  cat >"$fixture_dir/workflow.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
+  workflow_with_checkout v7.0.1 >"$fixture_dir/workflow.yaml"
+  cat >>"$fixture_dir/workflow.yaml" <<'YAML'
   reusable:
     uses: example/workflows/.github/workflows/ci.yaml@0123456789abcdef0123456789abcdef01234567
 YAML
@@ -197,64 +201,17 @@ YAML
 
 @test "universal policy rejects missing jobs and non-positive finite timeouts" {
   local fixture_dir="$BATS_TEST_TMPDIR/invalid-workflows"
-  local invalid
+  local change
   mkdir -p "$fixture_dir"
+  workflow_with_checkout >"$fixture_dir/baseline.yaml"
 
-  cat >"$fixture_dir/baseline.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
-
-  for invalid in no-jobs missing zero fractional string; do
-    case "$invalid" in
-    no-jobs)
-      cat >"$fixture_dir/invalid.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs: {}
-YAML
-      ;;
-    missing)
-      timeout_line=
-      ;;
-    zero)
-      timeout_line='    timeout-minutes: 0'
-      ;;
-    fractional)
-      timeout_line='    timeout-minutes: 1.5'
-      ;;
-    string)
-      timeout_line='    timeout-minutes: "10"'
-      ;;
-    esac
-    if [ "$invalid" != no-jobs ]; then
-      cat >"$fixture_dir/invalid.yaml" <<YAML
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-$timeout_line
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
-    fi
-
+  for change in \
+    '.jobs = {}' \
+    'del(.jobs.check.timeout-minutes)' \
+    '.jobs.check.timeout-minutes = 0' \
+    '.jobs.check.timeout-minutes = 1.5' \
+    '.jobs.check.timeout-minutes = "10"'; do
+    yq "$change" "$fixture_dir/baseline.yaml" >"$fixture_dir/invalid.yaml"
     run check_universal_workflow_policy "$fixture_dir"
     [ "$status" -ne 0 ]
   done
@@ -264,23 +221,8 @@ YAML
   local fixture_dir="$BATS_TEST_TMPDIR/job-permissions-workflow"
   mkdir -p "$fixture_dir"
 
-  cat >"$fixture_dir/escalated.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    permissions:
-      actions: write
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
+  workflow_with_checkout | yq '.jobs.check.permissions = {"actions": "write", "contents": "read"}' \
+    >"$fixture_dir/escalated.yaml"
 
   run check_universal_workflow_policy "$fixture_dir"
   [ "$status" -ne 0 ]
@@ -299,15 +241,12 @@ YAML
   run yq -e '
     ([.. | select(kind == "map") | .run // ""] | map(select(length > 0))) as $runs
     | ([.. | select(kind == "map") | .uses // ""] | map(select(length > 0))) as $uses
+    | [$runs[] | select(contains("nix flake check --no-build --option system"))] as $evaluations
     | [
         (.jobs.fmt == null),
         (.jobs.reuse == null),
-        (([$runs[] | select(
-          contains("nix flake check --no-build --option system")
-        )] | length) == 1),
-        (([$runs[] | select(
-          contains("nix flake check --no-build --option system")
-        )][0] | split("\n") | map(select(length > 0)) | .[-1])
+        (($evaluations | length) == 1),
+        (($evaluations[0] | split("\n") | map(select(length > 0)) | .[-1])
           == "nix flake check --no-build --option system \"$FLAKE_EVAL_SYSTEM\""),
         (([$runs[] | select(
           contains("nix flake check --no-build --all-systems")
@@ -336,33 +275,23 @@ YAML
 
 @test "Hestia setup action composes Nix and Hestia" {
   run yq -e '
-    .runs.using == "composite"
-    and .inputs."upstream-cache-filter".default == "true"
-    and .inputs."filter-drv-closures".default == "false"
-    and .inputs."wait-manifest-version".default == "0"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^nixbuild/nix-quick-install-action@")
-    )] | length) == 1
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )] | length) == 1
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with | (
-      .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-    ))
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."upstream-cache-filter")
-      == "${{ inputs.upstream-cache-filter }}"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."filter-drv-closures")
-      == "${{ inputs.filter-drv-closures }}"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."wait-manifest-version")
-      == "${{ inputs.wait-manifest-version }}"
+    [.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@"))] as $hestia
+    | (
+      .runs.using == "composite"
+      and .inputs."upstream-cache-filter".default == "true"
+      and .inputs."filter-drv-closures".default == "false"
+      and .inputs."wait-manifest-version".default == "0"
+      and ([.runs.steps[] | select(
+        (.uses // "") | test("^nixbuild/nix-quick-install-action@")
+      )] | length) == 1
+      and ($hestia | length) == 1
+      and ($hestia[0].with | (
+        .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+      ))
+      and $hestia[0].with."upstream-cache-filter" == "${{ inputs.upstream-cache-filter }}"
+      and $hestia[0].with."filter-drv-closures" == "${{ inputs.filter-drv-closures }}"
+      and $hestia[0].with."wait-manifest-version" == "${{ inputs.wait-manifest-version }}"
+    )
   ' "$HESTIA_SETUP_ACTION"
   [ "$status" -eq 0 ]
 }
@@ -381,6 +310,7 @@ YAML
       (.run // "") | contains("nix flake check --no-build --option system")
     )][0] | (
       ."continue-on-error" == null
+      and .env.FLAKE_EVAL_SYSTEM == "${{ matrix.system }}"
       and (.run == "nix flake check --no-build --option system \"$FLAKE_EVAL_SYSTEM\"")
     ))
     and .jobs.linux.uses == "$/.github/workflows/hestia-system.yaml"
@@ -393,49 +323,41 @@ YAML
   [ "$status" -eq 0 ]
 
   run yq -e '
-    .on.workflow_call.inputs.system.required == true
-    and .on.workflow_call.inputs.system.type == "string"
-    and .jobs.evaluate.runs-on == "ubuntu-latest"
-    and .jobs.evaluate.needs == null
-    and .jobs.evaluate.outputs.matrix
-      == "${{ steps.matrix.outputs.matrix }}"
-    and .jobs.evaluate.outputs."any-jobs"
-      == "${{ steps.matrix.outputs.any-jobs }}"
-    and .jobs.evaluate.outputs."manifest-version"
-      == "${{ steps.matrix.outputs.manifest-version }}"
-    and ([.jobs.evaluate.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )] | length) == 1
-    and ([.jobs.evaluate.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].with."filter-drv-closures") == "true"
-    and ([.jobs.evaluate.steps[] | select(.id == "checkout")][0].background
-      == true)
-    and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")] | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].uses
-      | test("^Mic92/hestia/matrix@"))
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with.flake)
-      == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with."attr-prefix")
-      == "lib.hestiaJobs.ci.${{ inputs.system }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with."nix-eval-jobs"
-      == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")][0].env.HESTIA_MATRIX)
-      == "${{ steps.hestia-matrix.outputs.matrix }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")][0].run)
-      == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].run)
-      == "python3 modules/features/ci/_scripts/validate_hestia_matrix.py"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].env.HESTIA_MATRIX)
-      == "${{ steps.optimized-matrix.outputs.matrix }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].env.HESTIA_ORIGINAL_MATRIX)
-      == "${{ steps.hestia-matrix.outputs.matrix }}"
+    [.jobs.evaluate.steps[] | select(.uses == "$/.github/actions/setup-hestia")] as $setup
+    | [.jobs.evaluate.steps[] | select(.id == "hestia-matrix")] as $evaluate
+    | [.jobs.evaluate.steps[] | select(.id == "matrix")] as $validate
+    | [.jobs.evaluate.steps[] | select(.id == "optimized-matrix")] as $optimize
+    | (
+      .on.workflow_call.inputs.system.required == true
+      and .on.workflow_call.inputs.system.type == "string"
+      and .jobs.evaluate.runs-on == "ubuntu-latest"
+      and .jobs.evaluate.needs == null
+      and .jobs.evaluate.outputs.matrix
+        == "${{ steps.matrix.outputs.matrix }}"
+      and .jobs.evaluate.outputs."any-jobs"
+        == "${{ steps.matrix.outputs.any-jobs }}"
+      and .jobs.evaluate.outputs."manifest-version"
+        == "${{ steps.matrix.outputs.manifest-version }}"
+      and ($setup | length) == 1
+      and $setup[0].with."filter-drv-closures" == "true"
+      and ([.jobs.evaluate.steps[] | select(.id == "checkout")][0].background
+        == true)
+      and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
+        | length) == 1
+      and ($evaluate | length) == 1
+      and ($evaluate[0].uses | test("^Mic92/hestia/matrix@"))
+      and $evaluate[0].with.flake == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
+      and $evaluate[0].with."attr-prefix" == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and ($evaluate[0].with."nix-eval-jobs"
+        == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
+      and ($validate | length) == 1
+      and ($optimize | length) == 1
+      and $optimize[0].env.HESTIA_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+      and $optimize[0].run == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
+      and $validate[0].run == "python3 modules/features/ci/_scripts/validate_hestia_matrix.py"
+      and $validate[0].env.HESTIA_MATRIX == "${{ steps.optimized-matrix.outputs.matrix }}"
+      and $validate[0].env.HESTIA_ORIGINAL_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+    )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]
 }
@@ -453,42 +375,36 @@ YAML
 
 @test "system lane waits for and builds its evaluated derivations" {
   run yq -e '
-    .jobs.build.needs == "evaluate"
-    and .jobs.build.if
-      == "needs.evaluate.result == '\''success'\'' && needs.evaluate.outputs.any-jobs == '\''true'\''"
-    and .jobs.build."runs-on" == "${{ matrix.os }}"
-    and .jobs.build.strategy."fail-fast" == false
-    and .jobs.build.strategy.matrix
-      == "${{ fromJSON(needs.evaluate.outputs.matrix) }}"
-    and ([.jobs.build.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].id) == "setup-hestia"
-    and ([.jobs.build.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].with."wait-manifest-version")
-      == "${{ needs.evaluate.outputs.manifest-version }}"
-    and ([.jobs.build.steps[] | select(.id == "checkout")][0].background
-      == true)
-    and ([.jobs.build.steps[] | select(.wait == "checkout")]
-      | length) == 1
-    and ([.jobs.build.steps[] | select(
-      .run == "python3 modules/features/ci/_scripts/run_hestia_build.py"
-    )][0].env.INSTALLABLES)
-      == "${{ matrix.installables }}"
-    and ([.jobs.build.steps[] | select(
-      .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
-    )] | length) == 1
-    and ([.jobs.build.steps[] | select(
-      .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
-    )][0].env.NIX_EXTRA_SUBSTITUTERS)
-      == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
-    and ([.jobs.build.steps[] | select(
-      (.uses // "") | test("^actions/checkout@")
-    )][0].with."persist-credentials" == false)
-    and ([.jobs.build.steps[] | select(
-      (.uses // "") | test("^actions/checkout@")
-    )][0].with."sparse-checkout")
-      == "modules/features/ci/_scripts"
+    [.jobs.build.steps[] | select(.uses == "$/.github/actions/setup-hestia")] as $setup
+    | [.jobs.build.steps[] | select(
+        .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
+      )] as $verify
+    | [.jobs.build.steps[] | select((.uses // "") | test("^actions/checkout@"))] as $checkout
+    | (
+      .jobs.build.needs == "evaluate"
+      and .jobs.build.if
+        == "needs.evaluate.result == '\''success'\'' && needs.evaluate.outputs.any-jobs == '\''true'\''"
+      and .jobs.build."runs-on" == "${{ matrix.os }}"
+      and .jobs.build.strategy."fail-fast" == false
+      and .jobs.build.strategy.matrix
+        == "${{ fromJSON(needs.evaluate.outputs.matrix) }}"
+      and $setup[0].id == "setup-hestia"
+      and $setup[0].with."wait-manifest-version"
+        == "${{ needs.evaluate.outputs.manifest-version }}"
+      and ([.jobs.build.steps[] | select(.id == "checkout")][0].background
+        == true)
+      and ([.jobs.build.steps[] | select(.wait == "checkout")]
+        | length) == 1
+      and ([.jobs.build.steps[] | select(
+        .run == "python3 modules/features/ci/_scripts/run_hestia_build.py"
+      )][0].env.INSTALLABLES)
+        == "${{ matrix.installables }}"
+      and ($verify | length) == 1
+      and $verify[0].env.NIX_EXTRA_SUBSTITUTERS
+        == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
+      and ($checkout[0].with."persist-credentials" == false)
+      and $checkout[0].with."sparse-checkout" == "modules/features/ci/_scripts"
+    )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]
 }

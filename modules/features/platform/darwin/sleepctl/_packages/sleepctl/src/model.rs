@@ -20,6 +20,12 @@ pub enum ThermalState {
     Unknown,
 }
 
+impl ThermalState {
+    pub(crate) fn permits_new_lease(self) -> bool {
+        matches!(self, Self::Nominal | Self::Fair)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BatterySource {
@@ -81,19 +87,7 @@ impl SafetyPolicy {
         state: Result<ThermalState, ()>,
         has_active_lease: bool,
     ) -> ThermalDecision {
-        let state = match state {
-            Ok(state) => state,
-            Err(()) => {
-                self.reset_cooldown();
-                return if has_active_lease {
-                    self.trip(TripReason::ThermalUnavailable)
-                } else {
-                    ThermalDecision::Refuse(TripReason::ThermalUnavailable)
-                };
-            }
-        };
-
-        match state {
+        match state.unwrap_or(ThermalState::Unknown) {
             ThermalState::Nominal => {
                 self.serious_since_ms = None;
                 if self.latched {
@@ -103,28 +97,12 @@ impl SafetyPolicy {
                         self.nominal_since_ms = None;
                     }
                 }
-                if self.latched {
-                    ThermalDecision::Refuse(
-                        self.last_trip
-                            .clone()
-                            .unwrap_or(TripReason::ThermalUnavailable),
-                    )
-                } else {
-                    ThermalDecision::Permit
-                }
+                self.unless_latched(ThermalDecision::Permit)
             }
             ThermalState::Fair => {
                 self.reset_cooldown();
                 self.serious_since_ms = None;
-                if self.latched {
-                    ThermalDecision::Refuse(
-                        self.last_trip
-                            .clone()
-                            .unwrap_or(TripReason::ThermalUnavailable),
-                    )
-                } else {
-                    ThermalDecision::Warn(ThermalState::Fair)
-                }
+                self.unless_latched(ThermalDecision::Warn(ThermalState::Fair))
             }
             ThermalState::Serious => {
                 self.reset_cooldown();
@@ -165,37 +143,37 @@ impl SafetyPolicy {
         battery: Result<BatteryState, ()>,
         has_active_lease: bool,
     ) -> Option<TripReason> {
-        match battery {
+        let reason = match battery {
             Ok(BatteryState {
                 source: BatterySource::Ac,
                 ..
-            }) => None,
+            }) => return None,
             Ok(BatteryState {
                 source: BatterySource::Battery,
                 percent: Some(percent),
-            }) if percent <= LOW_BATTERY_PERCENT => {
-                let reason = TripReason::LowBattery { percent };
-                if has_active_lease {
-                    self.last_trip = Some(reason.clone());
+            }) => {
+                if percent > LOW_BATTERY_PERCENT {
+                    return None;
                 }
-                Some(reason)
+                TripReason::LowBattery { percent }
             }
-            Ok(BatteryState {
-                source: BatterySource::Battery,
-                percent: None,
-            })
-            | Ok(BatteryState {
-                source: BatterySource::Unknown,
-                ..
-            })
-            | Err(()) => {
-                let reason = TripReason::BatteryUnavailable;
-                if has_active_lease {
-                    self.last_trip = Some(reason.clone());
-                }
-                Some(reason)
-            }
-            Ok(_) => None,
+            _ => TripReason::BatteryUnavailable,
+        };
+        if has_active_lease {
+            self.last_trip = Some(reason.clone());
+        }
+        Some(reason)
+    }
+
+    fn unless_latched(&self, decision: ThermalDecision) -> ThermalDecision {
+        if self.latched {
+            ThermalDecision::Refuse(
+                self.last_trip
+                    .clone()
+                    .unwrap_or(TripReason::ThermalUnavailable),
+            )
+        } else {
+            decision
         }
     }
 
@@ -204,14 +182,10 @@ impl SafetyPolicy {
     }
 
     fn trip(&mut self, reason: TripReason) -> ThermalDecision {
-        self.latch(reason.clone());
-        ThermalDecision::Trip(reason)
-    }
-
-    fn latch(&mut self, reason: TripReason) {
         self.latched = true;
-        self.last_trip = Some(reason);
+        self.last_trip = Some(reason.clone());
         self.nominal_since_ms = None;
+        ThermalDecision::Trip(reason)
     }
 }
 
@@ -246,24 +220,19 @@ impl LeaseBook {
     }
 
     pub fn expire(&mut self, now_ms: u64) -> Vec<String> {
-        let expired = self
-            .leases
-            .iter()
-            .filter(|(_, lease)| {
+        self.take_expired(now_ms).map(|lease| lease.id).collect()
+    }
+
+    pub(crate) fn take_expired(&mut self, now_ms: u64) -> impl Iterator<Item = Lease> {
+        self.leases
+            .extract_if(.., move |_, lease| {
                 now_ms >= lease.deadline_ms || now_ms >= lease.heartbeat_deadline_ms
             })
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in &expired {
-            self.leases.remove(id);
-        }
-        expired
+            .map(|(_, lease)| lease)
     }
 
     pub fn revoke_all(&mut self) -> Vec<String> {
-        let ids = self.leases.keys().cloned().collect();
-        self.leases.clear();
-        ids
+        std::mem::take(&mut self.leases).into_keys().collect()
     }
 
     #[must_use]

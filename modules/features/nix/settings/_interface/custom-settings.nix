@@ -3,7 +3,7 @@
   username,
 }:
 let
-  nixDaemonSettings = import ../_data/daemon-settings.nix { inherit username; };
+  settings = import ../_data/daemon-settings.nix { inherit username; };
 
   renderNixConfValue =
     value:
@@ -13,15 +13,6 @@ let
       lib.boolToString value
     else
       toString value;
-
-  settings = {
-    extra-trusted-users = nixDaemonSettings.extraTrustedUsers;
-    extra-substituters = nixDaemonSettings.extraSubstituters;
-    extra-trusted-substituters = nixDaemonSettings.extraTrustedSubstituters;
-    extra-trusted-public-keys = nixDaemonSettings.extraTrustedPublicKeys;
-    min-free = nixDaemonSettings.minFreeBytes;
-    max-free = nixDaemonSettings.maxFreeBytes;
-  };
 in
 {
   inherit settings;

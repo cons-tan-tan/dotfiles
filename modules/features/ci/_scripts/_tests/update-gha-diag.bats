@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
   BASH_BIN=$(command -v bash)
@@ -11,11 +12,9 @@ setup() {
   LICENSE_GENERATOR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts/generate-gha-diag-node-licenses.mjs"
   mkdir -p "$REPO_ROOT" "$MOCK_BIN"
 
-  cat >"$MOCK_BIN/git" <<EOF
-#!$BASH_BIN
+  write_bash_stub "$MOCK_BIN/git" <<EOF
 printf '%s\n' '$REPO_ROOT'
 EOF
-  chmod +x "$MOCK_BIN/git"
 }
 
 make_license_fixture() {
@@ -131,9 +130,7 @@ JS
 JSON
 }
 
-@test "license generator records exact metafile packages and notices" {
-  make_license_fixture
-
+run_license_generator() {
   run node "$LICENSE_GENERATOR" \
     "$LICENSE_SOURCE" \
     "$LICENSE_BUNDLE" \
@@ -141,16 +138,57 @@ JSON
     "$LICENSE_METAFILE" \
     "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
     "$BATS_TEST_TMPDIR/inventory.json"
+}
+
+@test "license generator records exact metafile packages and notices" {
+  make_license_fixture
+
+  run_license_generator
 
   [ "$status" -eq 0 ]
   grep -Fq 'Package: example@1.2.3' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
   grep -Fq 'Package: nested@4.5.6' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
   grep -Fq 'NOTICES AND INFORMATION' "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY"
-  [ "$(jq -r '.packages | length' "$BATS_TEST_TMPDIR/inventory.json")" -eq 2 ]
-  [ "$(jq -r '.upstreamRevision' "$BATS_TEST_TMPDIR/inventory.json")" = "$LICENSE_REVISION" ]
-  [ "$(jq -r '.schemaVersion' "$BATS_TEST_TMPDIR/inventory.json")" = 'gha-diag-node-licenses-v2' ]
-  [ "$(jq -r '.reproduction.byteForByte' "$BATS_TEST_TMPDIR/inventory.json")" = true ]
-  [ "$(jq -r '.packages[] | select(.name == "example") | .bytesInOutput' "$BATS_TEST_TMPDIR/inventory.json")" -eq 10 ]
+  jq -e --arg revision "$LICENSE_REVISION" '
+    .schemaVersion == "gha-diag-node-licenses-v2"
+    and .upstreamRevision == $revision
+    and .reproduction.byteForByte == true
+    and [.packages[] | [.name, .version, .lockPath, .inputCount, .bytesInOutput]] == [
+      ["example", "1.2.3", "node_modules/example", 1, 10],
+      ["nested", "4.5.6", "languageserver/node_modules/outer/node_modules/nested", 1, 20]
+    ]
+  ' "$BATS_TEST_TMPDIR/inventory.json"
+}
+
+@test "license generator rejects a different bundle path with the same package count" {
+  make_license_fixture
+  printf '%s\n' '// node_modules/example/index.js' \
+    '// node_modules/outer/node_modules/nested/index.js' >"$LICENSE_BUNDLE"
+  cp "$LICENSE_BUNDLE" "$LICENSE_REBUILT_BUNDLE"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"metafile and bundled source comments disagree"* ]]
+}
+
+@test "license generator rejects duplicate versions from different lock paths" {
+  make_license_fixture
+  local lock="$LICENSE_SOURCE/package-lock.json"
+  cp -R "$LICENSE_SOURCE/node_modules/example" "$LICENSE_SOURCE/languageserver/node_modules/"
+  jq '.packages["languageserver/node_modules/example"] = .packages["node_modules/example"]' \
+    "$lock" >"$lock.tmp"
+  mv "$lock.tmp" "$lock"
+  jq '.outputs["dist/cli.bundle.cjs"].inputs["node_modules/example/index.js"] = {bytesInOutput: 10}' \
+    "$LICENSE_METAFILE" >"$LICENSE_METAFILE.tmp"
+  mv "$LICENSE_METAFILE.tmp" "$LICENSE_METAFILE"
+  printf '%s\n' '// node_modules/example/index.js' >>"$LICENSE_BUNDLE"
+  cp "$LICENSE_BUNDLE" "$LICENSE_REBUILT_BUNDLE"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"inconsistent duplicate package metadata: example@1.2.3"* ]]
 }
 
 @test "license generator rejects a license outside the reviewed set" {
@@ -161,13 +199,7 @@ JSON
   mv "$BATS_TEST_TMPDIR/package.json" \
     "$LICENSE_SOURCE/node_modules/example/package.json"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"unreviewed license"* ]]
@@ -178,35 +210,44 @@ JSON
   rm "$LICENSE_SOURCE/node_modules/example/LICENSE"
   rm "$LICENSE_SOURCE/node_modules/example/thirdpartynotices.txt"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"has no LICENSE, COPYING, or NOTICE"* ]]
+}
+
+@test "license generator rejects a bundle input linked outside the source tree" {
+  make_license_fixture
+  local input="$LICENSE_SOURCE/node_modules/example/index.js"
+  mv "$input" "$BATS_TEST_TMPDIR/outside.js"
+  ln -s "$BATS_TEST_TMPDIR/outside.js" "$input"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bundle input resolves outside source tree: ../node_modules/example/index.js"* ]]
 }
 
 @test "license generator rejects a bundle reproduction mismatch" {
   make_license_fixture
   printf '%s\n' '// changed' >>"$LICENSE_REBUILT_BUNDLE"
 
-  run node "$LICENSE_GENERATOR" \
-    "$LICENSE_SOURCE" \
-    "$LICENSE_BUNDLE" \
-    "$LICENSE_REBUILT_BUNDLE" \
-    "$LICENSE_METAFILE" \
-    "$BATS_TEST_TMPDIR/LICENSE-THIRD-PARTY" \
-    "$BATS_TEST_TMPDIR/inventory.json"
+  run_license_generator
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"does not byte-for-byte match"* ]]
 }
 
 make_update_fixture() {
+  PACKAGE_DIR="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
+  VENDOR_DIR="$PACKAGE_DIR/vendor"
+  SERVER_PIN="$PACKAGE_DIR/language-server.json"
+  VENDOR_FILES=(
+    "$VENDOR_DIR/cli.bundle.cjs"
+    "$VENDOR_DIR/LICENSE"
+    "$VENDOR_DIR/LICENSE-THIRD-PARTY"
+    "$VENDOR_DIR/third-party-licenses.json"
+  )
   TEST_VERSION=1.2.4
   TEST_GIT_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   SOURCE_FIXTURE="$BATS_TEST_TMPDIR/update-source"
@@ -236,7 +277,7 @@ make_update_fixture() {
     "$METADATA_FIXTURE" \
     "$archive_root/package/dist" \
     "$REPO_ROOT/modules/features/ci/_scripts" \
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor"
+    "$VENDOR_DIR"
   cp "$FEATURE_EXTRACTOR" \
     "$REPO_ROOT/modules/features/ci/_scripts/extract-gha-diag-experimental-features.mjs"
   cp "$LICENSE_GENERATOR" \
@@ -301,11 +342,9 @@ JS
   cp "$FIXTURE_BUNDLE" "$archive_root/package/dist/cli.bundle.cjs"
   printf '%s\n' 'MIT License for actions/languageservices' >"$archive_root/package/LICENSE"
   tar -czf "$ARCHIVE" -C "$archive_root" package
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/openssl"
-  cat >>"$MOCK_BIN/openssl" <<'SH'
+  write_bash_stub "$MOCK_BIN/openssl" <<'SH'
 printf '%s' 'fixture-sha512-digest'
 SH
-  chmod +x "$MOCK_BIN/openssl"
   TEST_INTEGRITY="sha512-$("$MOCK_BIN/openssl" dgst -sha512 -binary "$ARCHIVE" | base64 --wrap=0)"
 
   cat >"$FIXTURE_METAFILE" <<'JSON'
@@ -469,8 +508,7 @@ copyFileSync(process.env.FIXTURE_BUNDLE, output);
 copyFileSync(process.env.FIXTURE_METAFILE, metafile);
 JS
 
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/git"
-  cat >>"$MOCK_BIN/git" <<'SH'
+  write_bash_stub "$MOCK_BIN/git" <<'SH'
 set -euo pipefail
 if [[ ${1-} == rev-parse && ${2-} == --show-toplevel ]]; then
   printf '%s\n' "$REPO_ROOT"
@@ -486,8 +524,7 @@ else
   exit 1
 fi
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/pnpm"
-  cat >>"$MOCK_BIN/pnpm" <<'SH'
+  write_bash_stub "$MOCK_BIN/pnpm" <<'SH'
 set -euo pipefail
 case ${2-} in
   '@actions/languageserver@latest') file=languageserver.json ;;
@@ -496,13 +533,18 @@ case ${2-} in
   '@actions/workflow-parser@'*) file=workflow-parser.json ;;
   *) printf 'unexpected pnpm invocation: %s\n' "$*" >&2; exit 1 ;;
 esac
-cp "$METADATA_FIXTURE/$file" /dev/stdout
+cat "$METADATA_FIXTURE/$file"
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/npm"
-  cat >>"$MOCK_BIN/npm" <<'SH'
+  write_bash_stub "$MOCK_BIN/npm" <<'SH'
 set -euo pipefail
+[[ $HOME == */home && $npm_config_cache == "${HOME%/*}/npm-cache" ]]
+[[ $npm_config_userconfig == /dev/null && ${!#} == --registry=https://registry.npmjs.org/ ]]
 case ${1-} in
-  ci | audit) exit 0 ;;
+  ci) exit 0 ;;
+  audit)
+    [[ $2 == signatures && $3 == --prefix ]]
+    printf '%s\n' "${4##*/}" >>"$TOOL_FIXTURE/audits"
+    ;;
   install)
     prefix=
     while (($#)); do
@@ -519,69 +561,97 @@ case ${1-} in
   *) printf 'unexpected npm invocation: %s\n' "$*" >&2; exit 1 ;;
 esac
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/nix"
-  cat >>"$MOCK_BIN/nix" <<'SH'
+  write_bash_stub "$MOCK_BIN/nix" <<'SH'
 set -euo pipefail
 jq -n --arg storePath "$ARCHIVE" '{storePath: $storePath}'
 SH
-  chmod +x \
-    "$MOCK_BIN/git" \
-    "$MOCK_BIN/pnpm" \
-    "$MOCK_BIN/npm" \
-    "$MOCK_BIN/nix" \
-    "$MOCK_BIN/openssl"
 
-  printf '%s\n' '{"version":"1.2.3"}' \
-    >"$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
+  printf '%s\n' '{"version":"1.2.3"}' >"$SERVER_PIN"
+}
+
+run_updater() {
+  run env -u GHA_DIAG_EXPERIMENTAL_FEATURE_EXTRACTOR \
+    PATH="$MOCK_BIN:$PATH" \
+    REPO_ROOT="$REPO_ROOT" \
+    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
+    TOOL_FIXTURE="$TOOL_FIXTURE" \
+    METADATA_FIXTURE="$METADATA_FIXTURE" \
+    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
+    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
+    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
+    ARCHIVE="$ARCHIVE" \
+    "$@" "$BASH_BIN" "$UPDATE_SCRIPT"
+}
+
+assert_no_update_files() {
+  shopt -s nullglob
+  local leftovers=("$PACKAGE_DIR"/.*.update.* "$VENDOR_DIR"/.*.update.*)
+  [ "${#leftovers[@]}" -eq 0 ]
+}
+
+assert_verified_outputs() {
+  cmp "$FIXTURE_BUNDLE" "$VENDOR_DIR/cli.bundle.cjs"
+  jq -e --arg version "$TEST_VERSION" '
+    .version == $version and
+    .bundleReproduction.byteForByte == true and
+    .registryVerification.sourceDependencies == true and
+    .registryVerification.reproductionDependencies == true and
+    .experimentalFeatures == ["fixtureFeature", "otherFixtureFeature"]
+  ' "$SERVER_PIN"
+  jq -e '.schemaVersion == "gha-diag-node-licenses-v2"' "$VENDOR_DIR/third-party-licenses.json"
+  assert_no_update_files
+}
+
+assert_unpublished() {
+  jq -e '. == {version: "1.2.3"}' "$SERVER_PIN"
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    [ ! -e "$file" ]
+  done
+  assert_no_update_files
 }
 
 @test "updater regenerates verified notices idempotently" {
   make_update_fixture
-  local output_files=(
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/LICENSE"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/LICENSE-THIRD-PARTY"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/third-party-licenses.json"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
-  )
-  local test_path="$MOCK_BIN:$PATH"
 
-  run env \
-    PATH="$test_path" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -eq 0 ]
-  [ "$(jq -r '.version' "${output_files[4]}")" = "$TEST_VERSION" ]
-  [ "$(jq -r '.bundleReproduction.byteForByte' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.registryVerification.sourceDependencies' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.registryVerification.reproductionDependencies' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.experimentalFeatures | join(",")' "${output_files[4]}")" = 'fixtureFeature,otherFixtureFeature' ]
-  [ "$(jq -r '.schemaVersion' "${output_files[3]}")" = 'gha-diag-node-licenses-v2' ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/first-hashes"
+  [ "$(<"$TOOL_FIXTURE/audits")" = $'languageservices\nreproduction-tool' ]
+  assert_verified_outputs
+  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/first-hashes"
 
-  run env \
-    PATH="$test_path" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -eq 0 ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/second-hashes"
-  cmp "$BATS_TEST_TMPDIR/first-hashes" "$BATS_TEST_TMPDIR/second-hashes"
+  sha256sum --check "$BATS_TEST_TMPDIR/first-hashes"
+  assert_no_update_files
+}
+
+@test "updater rejects a modified package lock before publishing" {
+  make_update_fixture
+  local lock="$TOOL_FIXTURE/package-lock.json"
+  jq '.packages["node_modules/@actions/expressions"].integrity = "modified"' "$lock" >"$lock.tmp"
+  mv "$lock.tmp" "$lock"
+
+  run_updater
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"installed package does not match registry metadata: @actions/expressions"* ]]
+  assert_unpublished
+}
+
+@test "updater rejects an installed package with a different identity" {
+  make_update_fixture
+  local manifest="$TOOL_FIXTURE/node_modules/@actions/languageserver/package.json"
+  jq '.name = "@actions/other"' "$manifest" >"$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+
+  run_updater
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"installed language server manifest mismatch"* ]]
+  assert_unpublished
 }
 
 @test "updater rejects an oversized bundle before changing outputs" {
@@ -590,83 +660,59 @@ SH
     >"$BATS_TEST_TMPDIR/archive/package/dist/cli.bundle.cjs"
   tar -czf "$ARCHIVE" -C "$BATS_TEST_TMPDIR/archive" package
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"language server bundle exceeds the 16 MiB extraction limit"* ]]
-  [ "$(jq -r .version "$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json")" = '1.2.3' ]
-  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+  assert_unpublished
 }
 
-@test "updater restores every output when the final commit fails" {
-  make_update_fixture
-  local package_dir="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
-  local output_files=(
-    "$package_dir/vendor/cli.bundle.cjs"
-    "$package_dir/vendor/LICENSE"
-    "$package_dir/vendor/LICENSE-THIRD-PARTY"
-    "$package_dir/vendor/third-party-licenses.json"
-    "$package_dir/language-server.json"
-  )
-  local real_mv
-  real_mv=$(command -v mv)
-  printf '%s\n' old-bundle >"${output_files[0]}"
-  printf '%s\n' old-license >"${output_files[1]}"
-  printf '%s\n' old-third-party >"${output_files[2]}"
-  printf '%s\n' old-inventory >"${output_files[3]}"
-  printf '%s\n' '{"version":"1.2.3"}' >"${output_files[4]}"
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/before-failure"
-
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/mv"
-  cat >>"$MOCK_BIN/mv" <<'SH'
+fail_publication_at() {
+  write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
-if [[ ${GHA_DIAG_FAIL_COMMIT-} == true && ${1-} == *.update.* && ${1-} != *.backup && ${2-} == */vendor/LICENSE ]]; then
+if [[ $1 == *.update.* && $1 != *.backup && $2 == */"$FAIL_AT" ]]; then
+  printf '%s\n' "$VENDOR_DIR"/*
   exit 75
 fi
 exec "$REAL_MV" "$@"
 SH
-  chmod +x "$MOCK_BIN/mv"
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    GHA_DIAG_FAIL_COMMIT=true \
-    REAL_MV="$real_mv" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
-
+  run_updater FAIL_AT="$1" VENDOR_DIR="$VENDOR_DIR" REAL_MV="$(command -v mv)"
   [ "$status" -eq 75 ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/after-failure"
-  cmp "$BATS_TEST_TMPDIR/before-failure" "$BATS_TEST_TMPDIR/after-failure"
-  shopt -s nullglob
-  local leftovers=("$package_dir"/.*.update.* "$package_dir/vendor"/.*.update.*)
-  [ "${#leftovers[@]}" -eq 0 ]
+}
+
+@test "updater restores existing outputs after a partial publication" {
+  make_update_fixture
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    printf 'old-%s\n' "${file##*/}" >"$file"
+  done
+  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/before-failure"
+
+  fail_publication_at vendor/LICENSE
+
+  sha256sum --check "$BATS_TEST_TMPDIR/before-failure"
+  assert_no_update_files
+}
+
+@test "updater removes newly published files if the final metadata rename fails" {
+  make_update_fixture
+
+  fail_publication_at language-server.json
+
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    grep -Fxq "$file" <<<"$output"
+  done
+  assert_unpublished
 }
 
 @test "updater defers TERM received between rename and state recording" {
   make_update_fixture
-  local package_dir="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
   local real_mv
   real_mv=$(command -v mv)
 
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/mv"
-  cat >>"$MOCK_BIN/mv" <<'SH'
+  write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
 if [[ ${GHA_DIAG_SIGNAL_AFTER_RENAME-} == true && ${1-} == *.update.* && ${1-} != *.backup && ${2-} == */vendor/cli.bundle.cjs ]]; then
   "$REAL_MV" "$@"
@@ -675,35 +721,15 @@ if [[ ${GHA_DIAG_SIGNAL_AFTER_RENAME-} == true && ${1-} == *.update.* && ${1-} !
 fi
 exec "$REAL_MV" "$@"
 SH
-  chmod +x "$MOCK_BIN/mv"
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    GHA_DIAG_SIGNAL_AFTER_RENAME=true \
-    REAL_MV="$real_mv" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater GHA_DIAG_SIGNAL_AFTER_RENAME=true REAL_MV="$real_mv"
 
   [ "$status" -eq 143 ]
-  cmp "$FIXTURE_BUNDLE" "$package_dir/vendor/cli.bundle.cjs"
-  [ "$(jq -r .version "$package_dir/language-server.json")" = "$TEST_VERSION" ]
-  [ "$(jq -r '.registryVerification.reproductionDependencies' "$package_dir/language-server.json")" = true ]
-  [ "$(jq -r .schemaVersion "$package_dir/vendor/third-party-licenses.json")" = 'gha-diag-node-licenses-v2' ]
-  shopt -s nullglob
-  local leftovers=("$package_dir"/.*.update.* "$package_dir/vendor"/.*.update.*)
-  [ "${#leftovers[@]}" -eq 0 ]
+  assert_verified_outputs
 }
 
 @test "updater rejects a non-semver language server release" {
-  cat >"$MOCK_BIN/pnpm" <<EOF
-#!$BASH_BIN
+  write_bash_stub "$MOCK_BIN/pnpm" <<'EOF'
 cat <<'JSON'
 {
   "name": "@actions/languageserver",
@@ -727,7 +753,6 @@ cat <<'JSON'
 }
 JSON
 EOF
-  chmod +x "$MOCK_BIN/pnpm"
 
   run env PATH="$MOCK_BIN:$PATH" bash "$UPDATE_SCRIPT"
 

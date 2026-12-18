@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
+
 setup() {
-  if [[ -z ${NH_RESULT_ROOT_PRUNER_BIN:-} ]]; then
-    skip "NH_RESULT_ROOT_PRUNER_BIN is only available in the Nix-backed Bats check"
-  fi
+  require_nix_fixture NH_RESULT_ROOT_PRUNER_BIN "nh result root pruner"
   PRUNER=$NH_RESULT_ROOT_PRUNER_BIN
   export NH_GCROOTS_DIR="$BATS_TEST_TMPDIR/gcroots"
   mkdir -p "$NH_GCROOTS_DIR" "$BATS_TEST_TMPDIR/project/.direnv"
@@ -110,6 +111,30 @@ make_result_root() {
   [ "$status" -eq 0 ]
 }
 
+@test "a trailing newline in a registration cannot select a different link" {
+  make_result_root result "8 days ago"
+  local result="$BATS_TEST_TMPDIR/project/result"
+  ln -sfnT "$result"$'\n' "$NH_GCROOTS_DIR/result"
+
+  run "$PRUNER" --dry-run
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+
+  run "$PRUNER"
+  [ "$status" -eq 0 ]
+  [ -L "$result" ]
+}
+
+@test "reports the exact result-* path when it ends in a newline" {
+  local name=$'result-dev\n'
+  make_result_root "$name" "8 days ago"
+
+  "$PRUNER" >"$BATS_TEST_TMPDIR/report"
+
+  [ ! -L "$BATS_TEST_TMPDIR/project/$name" ]
+  printf 'removed %s\n' "$BATS_TEST_TMPDIR/project/$name" | cmp - "$BATS_TEST_TMPDIR/report"
+}
+
 @test "ignores relative registry destinations" {
   make_result_root result "8 days ago"
   rm "$NH_GCROOTS_DIR/result"
@@ -123,45 +148,62 @@ make_result_root() {
 
 @test "keeps result links not owned by the effective user" {
   make_result_root result "8 days ago"
-  local fake_bin="$BATS_TEST_TMPDIR/fake-bin"
+  write_bash_stub "$BATS_TEST_TMPDIR/id" <<'SH'
+printf '99999\n'
+SH
 
-  mkdir -p "$fake_bin"
-  printf '#!/bin/sh\nprintf "99999\\n"\n' >"$fake_bin/id"
-  chmod +x "$fake_bin/id"
-
-  run env NH_ID_BIN="$fake_bin/id" "$PRUNER" --keep-minutes 10080
+  run env NH_ID_BIN="$BATS_TEST_TMPDIR/id" "$PRUNER" --keep-minutes 10080
 
   [ "$status" -eq 0 ]
   [ -L "$BATS_TEST_TMPDIR/project/result" ]
 }
 
-@test "keeps a result link replaced during cleanup" {
+prepare_stat_race() {
   make_result_root result "8 days ago"
-  local fake_bin="$BATS_TEST_TMPDIR/fake-bin"
-  export REAL_STAT
-  export RACE_COUNTER="$BATS_TEST_TMPDIR/stat-count"
+  export NH_STAT_BIN="$BATS_TEST_TMPDIR/stat"
   export RACE_TARGET="$BATS_TEST_TMPDIR/project/result"
-  REAL_STAT=$(command -v stat)
+  export FIRST_STAT="$BATS_TEST_TMPDIR/first-stat"
+}
 
-  mkdir -p "$fake_bin"
-  printf '0\n' >"$RACE_COUNTER"
-  printf '%s\n' \
-    '#!/bin/sh' \
-    'count=$(cat "$RACE_COUNTER")' \
-    'if [ "$count" -eq 1 ]; then' \
-    '  rm "$RACE_TARGET"' \
-    '  ln -s /nix/store/new-output "$RACE_TARGET"' \
-    'fi' \
-    'printf "%s\n" "$((count + 1))" >"$RACE_COUNTER"' \
-    'exec "$REAL_STAT" "$@"' \
-    >"$fake_bin/stat"
-  chmod +x "$fake_bin/stat"
+@test "keeps a result link replaced during cleanup" {
+  prepare_stat_race
+  write_bash_stub "$NH_STAT_BIN" <<'SH'
+set -eu
+if [[ -e $FIRST_STAT ]]; then
+  ln -sfnT /nix/store/new-output "$RACE_TARGET"
+fi
+touch "$FIRST_STAT"
+exec stat "$@"
+SH
 
-  run env NH_STAT_BIN="$fake_bin/stat" "$PRUNER" --keep-minutes 10080
+  run "$PRUNER" --keep-minutes 10080
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"skipped changed result link: $RACE_TARGET"* ]]
   [ "$(readlink "$RACE_TARGET")" = "/nix/store/new-output" ]
+}
+
+@test "skipping a different inode after the last stat is a successful no-op" {
+  prepare_stat_race
+  ln -s /nix/store/test-output "$RACE_TARGET.next"
+  touch -h -r "$RACE_TARGET" "$RACE_TARGET.next"
+  local replacement
+  replacement=$(stat --format '%i' "$RACE_TARGET.next")
+  write_bash_stub "$NH_STAT_BIN" <<'SH'
+set -eu
+stat "$@"
+if [[ -e $FIRST_STAT ]]; then
+  mv -Tf "$RACE_TARGET.next" "$RACE_TARGET"
+else
+  touch "$FIRST_STAT"
+fi
+SH
+
+  run "$PRUNER" --keep-minutes 10080
+
+  [ "$(stat --format '%i' "$RACE_TARGET")" = "$replacement" ]
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"removed "* ]]
 }
 
 @test "never deletes a regular file named result" {

@@ -62,4 +62,16 @@ in
     expr = flake.checks.${system}.app-scripts.validationNames;
     expected = builtins.attrNames flake.apps.${system};
   };
+  testHostScriptsValidateThePublishedPrograms =
+    let
+      hostApps = [
+        "build"
+        "switch"
+      ]
+      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux "apply-winget";
+    in
+    {
+      expr = lib.genAttrs hostApps (name: lib.getExe flake.checks.${system}.app-scripts.entries.${name});
+      expected = lib.genAttrs hostApps (name: flake.apps.${system}.${name}.program);
+    };
 }

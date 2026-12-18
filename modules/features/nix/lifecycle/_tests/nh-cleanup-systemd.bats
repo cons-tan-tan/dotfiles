@@ -1,11 +1,13 @@
 #!/usr/bin/env bats
 
-DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  if [[ -z ${NH_CLEANUP_SYSTEMD_PACKAGE:-} ]]; then
+  if [[ $OSTYPE != linux* && -z ${NH_CLEANUP_SYSTEMD_PACKAGE:-} ]]; then
     skip "systemd units are only built on Linux"
   fi
+  require_nix_fixture NH_CLEANUP_SYSTEMD_PACKAGE "nh-clean systemd units"
 
   SERVICE="$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean.service"
   TIMER="$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean.timer"
@@ -21,49 +23,47 @@ setup() {
   SYSTEMCTL_PROBE="$BATS_TEST_TMPDIR/systemctl"
 
   mkdir -p "$SYSTEMCTL_STATE_DIRECTORY"
-  printf '%s\n' \
-    '#!/bin/sh' \
-    'set -eu' \
-    'printf "systemctl %s\n" "$*" >>"$SYSTEMCTL_LOG"' \
-    'command_name=$1' \
-    'if [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/installer.lock" ] && [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/cleanup.lock" ]; then' \
-    '  printf "locks=present\n" >>"$SYSTEMCTL_LOG"' \
-    'fi' \
-    'if [ "$command_name" = daemon-reload ]; then' \
-    '  [ -L "$NH_CLEANUP_TEST_GCROOT.next" ] && printf "next-root=present\n" >>"$SYSTEMCTL_LOG"' \
-    '  [ -f "$NH_CLEANUP_TEST_TARGET_DIRECTORY/nh-clean.service" ] && printf "units=present\n" >>"$SYSTEMCTL_LOG"' \
-    'fi' \
-    'if [ "$command_name" = restart ]; then' \
-    '  if [ -e "$NH_CLEANUP_TEST_GCROOT" ] || [ -L "$NH_CLEANUP_TEST_GCROOT" ]; then' \
-    '    printf "restart-root=present\n" >>"$SYSTEMCTL_LOG"' \
-    '  else' \
-    '    printf "restart-root=absent\n" >>"$SYSTEMCTL_LOG"' \
-    '  fi' \
-    'fi' \
-    'if [ "${SYSTEMCTL_FAIL_COMMAND:-}" = "$command_name" ]; then' \
-    '  exit 42' \
-    'fi' \
-    'case "$command_name" in' \
-    'show)' \
-    '  unit=$4' \
-    '  state_file="$SYSTEMCTL_STATE_DIRECTORY/$unit"' \
-    '  if [ -f "$state_file" ]; then' \
-    '    cat "$state_file"' \
-    '  elif [ "${unit%.timer}" != "$unit" ]; then' \
-    '    printf "active\n"' \
-    '  else' \
-    '    printf "inactive\n"' \
-    '  fi' \
-    '  ;;' \
-    'stop)' \
-    '  printf "inactive\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"' \
-    '  ;;' \
-    'start)' \
-    '  printf "active\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"' \
-    '  ;;' \
-    'esac' \
-    >"$SYSTEMCTL_PROBE"
-  chmod +x "$SYSTEMCTL_PROBE"
+  write_bash_stub "$SYSTEMCTL_PROBE" <<'SH'
+set -eu
+printf "systemctl %s\n" "$*" >>"$SYSTEMCTL_LOG"
+command_name=$1
+if [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/installer.lock" ] && [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/cleanup.lock" ]; then
+  printf "locks=present\n" >>"$SYSTEMCTL_LOG"
+fi
+if [ "$command_name" = daemon-reload ]; then
+  [ -L "$NH_CLEANUP_TEST_GCROOT.next" ] && printf "next-root=present\n" >>"$SYSTEMCTL_LOG"
+  [ -f "$NH_CLEANUP_TEST_TARGET_DIRECTORY/nh-clean.service" ] && printf "units=present\n" >>"$SYSTEMCTL_LOG"
+fi
+if [ "$command_name" = restart ]; then
+  if [ -e "$NH_CLEANUP_TEST_GCROOT" ] || [ -L "$NH_CLEANUP_TEST_GCROOT" ]; then
+    printf "restart-root=present\n" >>"$SYSTEMCTL_LOG"
+  else
+    printf "restart-root=absent\n" >>"$SYSTEMCTL_LOG"
+  fi
+fi
+if [ "${SYSTEMCTL_FAIL_COMMAND:-}" = "$command_name" ]; then
+  exit 42
+fi
+case "$command_name" in
+show)
+  unit=$4
+  state_file="$SYSTEMCTL_STATE_DIRECTORY/$unit"
+  if [ -f "$state_file" ]; then
+    cat "$state_file"
+  elif [ "${unit%.timer}" != "$unit" ]; then
+    printf "active\n"
+  else
+    printf "inactive\n"
+  fi
+  ;;
+stop)
+  printf "inactive\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"
+  ;;
+start)
+  printf "active\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"
+  ;;
+esac
+SH
 }
 
 invoke_installer() {
@@ -102,7 +102,8 @@ invoke_installer() {
   grep -Fqx "OnBootSec=5m" "$TIMER"
   grep -Fqx "OnUnitActiveSec=5m" "$TIMER"
   grep -Fqx "Unit=nh-clean.service" "$TIMER"
-  ! grep -q "OnCalendar" "$TIMER"
+  run grep -F 'OnCalendar' "$TIMER"
+  [ "$status" -eq 1 ]
   [ "${#timer_units[@]}" -eq 2 ]
   [ ! -e "$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean-growth-check.timer" ]
 }
@@ -130,7 +131,8 @@ invoke_installer() {
   grep -Fqx 'next-root=present' "$SYSTEMCTL_LOG"
   grep -Fqx 'units=present' "$SYSTEMCTL_LOG"
   grep -Fqx 'restart-root=absent' "$SYSTEMCTL_LOG"
-  ! grep -Fq 'systemctl start ' "$SYSTEMCTL_LOG"
+  run grep -F 'systemctl start ' "$SYSTEMCTL_LOG"
+  [ "$status" -eq 1 ]
 
   local reload_line enable_line restart_line
   reload_line=$(grep -nF 'systemctl daemon-reload' "$SYSTEMCTL_LOG" | cut -d: -f1)
@@ -138,6 +140,19 @@ invoke_installer() {
   restart_line=$(grep -nF 'systemctl restart nh-clean.timer nh-clean-result-roots.timer' "$SYSTEMCTL_LOG" | cut -d: -f1)
   [ "$reload_line" -lt "$enable_line" ]
   [ "$enable_line" -lt "$restart_line" ]
+}
+
+@test "a service installation failure leaves the matching timer untouched" {
+  mkdir -p "$INSTALL_TARGET/nh-clean.service"
+  printf 'old timer\n' >"$INSTALL_TARGET/nh-clean.timer"
+
+  run invoke_installer
+
+  [ "$status" -ne 0 ]
+  [ "$(<"$INSTALL_TARGET/nh-clean.timer")" = "old timer" ]
+  grep -Fqx 'systemctl start nh-clean.timer' "$SYSTEMCTL_LOG"
+  run grep -F 'systemctl daemon-reload' "$SYSTEMCTL_LOG"
+  [ "$status" -eq 1 ]
 }
 
 @test "installer failure preserves the old GC root and restores quiesced timers" {
@@ -154,6 +169,19 @@ invoke_installer() {
   [[ "$(readlink "$INSTALL_GCROOT.next")" == /nix/store/*-nh-cleanup-systemd-units ]]
   grep -Fqx 'systemctl start nh-clean.timer' "$SYSTEMCTL_LOG"
   grep -Fqx 'systemctl start nh-clean-result-roots.timer' "$SYSTEMCTL_LOG"
+}
+
+@test "installer failure leaves previously inactive timers stopped" {
+  printf 'inactive\n' >"$SYSTEMCTL_STATE_DIRECTORY/nh-clean-result-roots.timer"
+  SYSTEMCTL_FAIL_COMMAND=restart
+
+  run invoke_installer
+
+  [ "$status" -eq 42 ]
+  [ "$(<"$SYSTEMCTL_STATE_DIRECTORY/nh-clean.timer")" = active ]
+  [ "$(<"$SYSTEMCTL_STATE_DIRECTORY/nh-clean-result-roots.timer")" = inactive ]
+  run grep -E '^systemctl (stop|start) ' "$SYSTEMCTL_LOG"
+  [ "$output" = $'systemctl stop nh-clean.timer\nsystemctl start nh-clean.timer' ]
 }
 
 @test "system services serialize cleanup on the shared lock" {

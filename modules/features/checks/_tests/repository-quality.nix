@@ -9,7 +9,7 @@ let
   # Duplicating diagnostics across the structural and security analyzers would
   # couple one tool's upgrade to both contracts. Repository bytes are the only
   # inputs, so a Darwin rerun would not add platform coverage either.
-  workflowLint = ciCheck.buildEntry (ciCheck.targets.linux "repo-quality") (
+  workflowLint =
     assert lib.assertMsg (lib.versionAtLeast zizmor.version "1.29.0")
       "workflow-lint-tests requires zizmor 1.29.0 or newer for self-repository references";
     pkgs.runCommand "workflow-lint-tests"
@@ -26,9 +26,8 @@ let
         GH_ACTIONS_LOCK_REPO_ROOT="$PWD" gh-actions-lock --verify-local
         zizmor --offline --persona=regular .
         touch "$out"
-      ''
-  );
-  reuseLint = ciCheck.buildEntry (ciCheck.targets.linux "repo-quality") (
+      '';
+  reuseLint =
     # Provenance depends only on repository bytes, not the runner platform.
     pkgs.runCommand "reuse-lint"
       {
@@ -38,15 +37,14 @@ let
         cd ${repoRoot}
         reuse lint
         touch "$out"
-      ''
-  );
+      '';
 in
 ciCheck.mkBuildProducer {
   owner = "repository quality checks";
-  entries = lib.listToAttrs (
-    [ (lib.nameValuePair "workflow-lint-tests" workflowLint) ]
-    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-      (lib.nameValuePair "reuse-lint" reuseLint)
-    ]
+  entries = ciCheck.buildEntrySet (ciCheck.targets.linux "repo-quality") (
+    {
+      workflow-lint-tests = workflowLint;
+    }
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { reuse-lint = reuseLint; }
   );
 }
