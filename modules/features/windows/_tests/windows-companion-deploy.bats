@@ -9,16 +9,13 @@ setup() {
   # On macOS the default temporary directory can be under the /var symlink.
   WORK=$(realpath -- "$BATS_TEST_TMPDIR")
   export WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX="$WORK/Users"
-  export WINDOWS_COMPANION_DEPLOY_MV_STATE="$WORK/mv-state"
   export WINDOWS_COMPANION_DEPLOY_RSYNC_STATE="$WORK/rsync-state"
   ROOT="$WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX/test-user"
   SOURCE="$WORK/source"
   MANIFEST="$WORK/manifest.json"
 
   mkdir -p "$ROOT" "$SOURCE"
-  unset WINDOWS_COMPANION_DEPLOY_MV_FAIL_AT
-  unset WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_BEFORE_AT
-  unset WINDOWS_COMPANION_DEPLOY_MV_SIGNAL_AFTER_AT
+  unset WINDOWS_COMPANION_DEPLOY_MV_FAIL
   unset WINDOWS_COMPANION_DEPLOY_RSYNC_FAIL_AT
   unset WINDOWS_COMPANION_DEPLOY_RSYNC_SIGNAL_AFTER_AT
 }
@@ -194,6 +191,20 @@ assert_tree_restored() {
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -ne 0 ]
   [ ! -e "$ROOT/.config/tool/settings" ]
+  assert_no_stages
+}
+
+@test "preserves the original file and removes the staged copy when mv fails" {
+  printf 'existing\n' >"$ROOT/settings"
+  printf 'replacement\n' >"$SOURCE/settings"
+  files=$(jq -nc --arg source "$SOURCE/settings" \
+    '[{source: $source, destination: "settings"}]')
+  write_manifest "$files"
+  export WINDOWS_COMPANION_DEPLOY_MV_FAIL=1
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 71 ]
+  [ "$(cat "$ROOT/settings")" = existing ]
   assert_no_stages
 }
 
