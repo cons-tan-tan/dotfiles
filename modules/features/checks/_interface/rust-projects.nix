@@ -1,10 +1,10 @@
 {
   ciCheck,
+  descriptors,
   lib,
   pkgs,
 }:
 let
-  featuresRoot = ../..;
   duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
   inventoryDiff = discovered: declared: {
     missing = lib.subtractLists declared discovered;
@@ -28,16 +28,10 @@ let
       lockfiles = inventoryDiff discoveredLockfiles declaredLockfiles;
     };
 
-  projectFiles = lib.sort builtins.lessThan (
-    builtins.filter (
-      path:
-      lib.hasInfix "/_tests/" (toString path)
-      && builtins.elem (baseNameOf path) [
-        "rust-project.nix"
-        "rust-projects.nix"
-      ]
-    ) (lib.filesystem.listFilesRecursive featuresRoot)
-  );
+  projectFiles = descriptors [
+    "rust-project.nix"
+    "rust-projects.nix"
+  ];
   loadProjects =
     path:
     let

@@ -6,10 +6,12 @@
 }:
 let
   ciCheck = import ../ci/_interface/check.nix { inherit lib; };
-  modulesRoot = ../..;
+  repoRoot = ../../..;
   testDiscovery = import ./_lib/test-discovery.nix { inherit lib; };
+  files = testDiscovery.discoverRepository repoRoot;
   evalInventory = import ./_interface/eval/inventory.nix {
-    inherit modulesRoot testDiscovery;
+    inherit testDiscovery;
+    inherit (files) moduleTests;
   };
   externallyOwnedCheckNames = [
     "app-scripts"
@@ -114,7 +116,7 @@ let
         ++ builtins.attrNames moduleSuiteProducer.evaluationCompleteChecks;
       testCheckSet = import ./_interface/repository-tests.nix {
         configurationTargets = config.dotfiles.targets;
-        inherit evalInventory testDiscovery;
+        inherit evalInventory files testDiscovery;
         inherit
           ciCheck
           inputs

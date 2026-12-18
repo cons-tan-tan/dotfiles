@@ -1,10 +1,10 @@
-{ lib }:
+{ lib, repositoryFiles }:
 let
   ciCheck = import ../../ci/_interface/check.nix { inherit lib; };
   discovery = import ../_lib/test-discovery.nix { inherit lib; };
   bootstrap = import ../_data/bootstrap-paths.nix;
   inventory = import ../_interface/eval/inventory.nix {
-    modulesRoot = ../../..;
+    inherit (repositoryFiles) moduleTests;
     testDiscovery = discovery;
   };
   validateBatsCatalog = import ../_lib/bats/validate-catalog.nix { inherit lib; };
@@ -40,18 +40,42 @@ in
     };
   };
 
-  testSourceRootSelectionAppliesIncludePredicate = {
-    expr =
-      discovery.selectSourceRootFiles
-        {
-          include = path: lib.hasInfix "/_tests/" path;
-        }
-        [
-          "/repo/modules/feature/_tests/alpha.test.nix"
-          "/repo/modules/feature/alpha.nix"
+  testDiscoveryKeepsDistinctSourceBoundaries =
+    let
+      files = discovery.selectRepositoryFiles "/repo" [
+        "/repo/modules/features/z/_tests/manual-check.nix"
+        "/repo/modules/features/a/_tests/manual-check.nix"
+        "/repo/modules/features/a/manual-check.nix"
+        "/repo/modules/features-extra/_tests/manual-check.nix"
+        "/repo/modules/flake/_tests/alpha.test.nix"
+        "/repo/modules-extra/_tests/beta.test.nix"
+        "/repo/modules/features/b/_tests/test.bats"
+        "/repo/unassigned.bats"
+      ];
+    in
+    {
+      expr = {
+        inherit (files) moduleTests batsFiles;
+        descriptors = files.descriptors [ "manual-check.nix" ];
+      };
+      expected = {
+        moduleTests = [
+          "/repo/modules/features/z/_tests/manual-check.nix"
+          "/repo/modules/features/a/_tests/manual-check.nix"
+          "/repo/modules/features-extra/_tests/manual-check.nix"
+          "/repo/modules/flake/_tests/alpha.test.nix"
+          "/repo/modules/features/b/_tests/test.bats"
         ];
-    expected = [ "/repo/modules/feature/_tests/alpha.test.nix" ];
-  };
+        descriptors = [
+          "/repo/modules/features/a/_tests/manual-check.nix"
+          "/repo/modules/features/z/_tests/manual-check.nix"
+        ];
+        batsFiles = [
+          "modules/features/b/_tests/test.bats"
+          "unassigned.bats"
+        ];
+      };
+    };
 
   testFailureTestsAreNotAlsoPositiveTests = {
     expr = {

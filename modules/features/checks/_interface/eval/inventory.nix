@@ -1,17 +1,12 @@
 {
-  modulesRoot,
+  moduleTests,
   testDiscovery,
 }:
 let
   bootstrap = import ../../_data/bootstrap-paths.nix;
-  repositoryDiscovery = testDiscovery.discoverRepository {
-    inherit modulesRoot;
-  };
-  classifiedTests = testDiscovery.classify repositoryDiscovery.files;
-  testFiles = testDiscovery.excludePaths bootstrap.all classifiedTests.testFiles;
+  classifiedTests = testDiscovery.classify moduleTests;
 in
 {
-  inherit testFiles;
-  inherit (classifiedTests) moduleSuiteFiles;
-  inherit (classifiedTests) failureTestFiles;
+  inherit (classifiedTests) moduleSuiteFiles failureTestFiles;
+  testFiles = testDiscovery.excludePaths bootstrap.all classifiedTests.testFiles;
 }

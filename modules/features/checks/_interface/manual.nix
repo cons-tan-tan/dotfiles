@@ -1,6 +1,7 @@
 {
   ciCheck,
   currentTargets,
+  descriptors,
   flake,
   inputs,
   lib,
@@ -10,7 +11,6 @@
   username,
 }:
 let
-  featuresRoot = ../..;
   descriptorContext = {
     inherit
       ciCheck
@@ -24,12 +24,8 @@ let
       username
       ;
   };
-  descriptorFiles = lib.sort builtins.lessThan (
-    builtins.filter (
-      path: baseNameOf path == "manual-check.nix" && lib.hasInfix "/_tests/" (toString path)
-    ) (lib.filesystem.listFilesRecursive featuresRoot)
-  );
-  descriptors = map (
+  descriptorFiles = descriptors [ "manual-check.nix" ];
+  checks = map (
     path:
     let
       descriptor = import ../_lib/call-descriptor.nix {
@@ -54,7 +50,7 @@ let
     else
       throw "${toString path} must declare exactly owner, artifacts, and buildEntries"
   ) descriptorFiles;
-  artifacts = lib.concatMap (descriptor: descriptor.artifacts) descriptors;
+  artifacts = lib.concatMap (descriptor: descriptor.artifacts) checks;
   invalidArtifacts = builtins.filter (
     artifact:
     !builtins.isAttrs artifact
@@ -84,7 +80,7 @@ let
       inherit (descriptor) owner;
       entries = descriptor.buildEntries;
     }
-  ) descriptors;
+  ) checks;
   packageSmokeProducer = ciCheck.mkBuildProducer {
     owner = "Feature-owned package smoke checks";
     entries.package-smoke-tests = ciCheck.buildEntry (ciCheck.targets.both "package-smoke") (

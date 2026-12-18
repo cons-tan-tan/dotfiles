@@ -1,5 +1,6 @@
 {
   ciCheck,
+  files,
   lib,
   pkgs,
   publicApps,
@@ -8,7 +9,6 @@
   username,
 }:
 let
-  featuresRoot = ../../..;
   descriptorContext = {
     inherit
       ciCheck
@@ -20,16 +20,10 @@ let
       username
       ;
   };
-  descriptorFiles = lib.sort builtins.lessThan (
-    builtins.filter (
-      path:
-      lib.hasInfix "/_tests/" (toString path)
-      && builtins.elem (baseNameOf path) [
-        "bats-fragment.nix"
-        "bats-shard.nix"
-      ]
-    ) (lib.filesystem.listFilesRecursive featuresRoot)
-  );
+  descriptorFiles = files.descriptors [
+    "bats-fragment.nix"
+    "bats-shard.nix"
+  ];
   callDescriptor =
     source:
     import ../../_lib/call-descriptor.nix {
@@ -110,13 +104,6 @@ let
   declaredCatalog = map (entry: entry.shard) entries;
   duplicateFixtureNames = duplicates (map (shard: shard.fixture) declaredCatalog);
   catalog = map (entry: removeAttrs entry.shard [ "fixture" ] // entry.fixture) entries;
-  discoveredBatsFiles = lib.sort builtins.lessThan (
-    map (path: lib.removePrefix "${toString repoRoot}/" (toString path)) (
-      builtins.filter (path: lib.hasSuffix ".bats" (toString path)) (
-        lib.filesystem.listFilesRecursive repoRoot
-      )
-    )
-  );
   catalogValidation =
     if unknownGroups != [ ] then
       throw "Unknown Bats descriptor groups: ${builtins.toJSON unknownGroups}"
@@ -124,7 +111,7 @@ let
       throw "Bats fixture names have multiple owners: ${builtins.toJSON duplicateFixtureNames}"
     else
       (import ../../_lib/bats/validate-catalog.nix { inherit lib; }) {
-        discoveredFiles = discoveredBatsFiles;
+        discoveredFiles = files.batsFiles;
         reservedNames = [ "bats-tests" ];
         shards = declaredCatalog;
       };

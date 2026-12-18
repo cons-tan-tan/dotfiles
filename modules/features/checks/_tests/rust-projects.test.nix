@@ -3,11 +3,13 @@
   lib,
   pkgs,
   repoRoot,
+  repositoryFiles,
 }:
 let
   modulesRoot = repoRoot + "/modules";
   catalog = import ../_interface/rust-projects.nix {
     inherit ciCheck lib pkgs;
+    inherit (repositoryFiles) descriptors;
   };
   inherit (catalog) projects;
 

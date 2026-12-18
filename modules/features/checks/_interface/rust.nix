@@ -2,14 +2,15 @@
   advisoryDb,
   advisoryDbLastModified,
   ciCheck,
+  files,
   lib,
-  modulesRoot,
   pkgs,
   repoRoot,
 }:
 let
   rustCatalog = import ./rust-projects.nix {
     inherit ciCheck lib pkgs;
+    inherit (files) descriptors;
   };
   rustProjects = rustCatalog.projects;
   rustSubjectSets = map (project: project.subjects or { }) rustProjects;
@@ -29,17 +30,14 @@ let
   ) applicableRustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;
   rustPath = path: repoRoot + "/${path}";
-  rustSourceFiles = lib.filesystem.listFilesRecursive modulesRoot;
-  relativePath = path: lib.removePrefix "${toString repoRoot}/" (toString path);
-  discoveredRustManifests = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.toml") rustSourceFiles
-  );
-  discoveredRustLockfiles = map relativePath (
-    builtins.filter (path: baseNameOf path == "Cargo.lock") rustSourceFiles
-  );
+  cargoFiles =
+    name:
+    map (path: lib.removePrefix "${toString repoRoot}/" (toString path)) (
+      builtins.filter (path: baseNameOf path == name) files.moduleFiles
+    );
   rustInventory = rustCatalog.inventory {
-    discoveredManifests = discoveredRustManifests;
-    discoveredLockfiles = discoveredRustLockfiles;
+    discoveredManifests = cargoFiles "Cargo.toml";
+    discoveredLockfiles = cargoFiles "Cargo.lock";
   };
   emptyRustInventory = {
     manifests = {

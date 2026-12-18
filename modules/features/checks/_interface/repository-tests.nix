@@ -4,6 +4,7 @@
   ciCheck,
   configurationTargets,
   evalInventory,
+  files,
   flake,
   homeManager,
   inputs,
@@ -17,7 +18,6 @@
   reservedCheckNames ? [ ],
 }:
 let
-  modulesRoot = repoRoot + "/modules";
   currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
   testContext = {
     inherit
@@ -32,6 +32,7 @@ let
       repoRoot
       username
       ;
+    repositoryFiles = files;
   };
   eval = import ./eval {
     inventory = evalInventory;
@@ -49,8 +50,8 @@ let
       advisoryDb
       advisoryDbLastModified
       ciCheck
+      files
       lib
-      modulesRoot
       pkgs
       repoRoot
       ;
@@ -58,6 +59,7 @@ let
   bats = import ./bats {
     inherit
       ciCheck
+      files
       lib
       pkgs
       publicApps
@@ -77,6 +79,7 @@ let
       repoRoot
       username
       ;
+    inherit (files) descriptors;
     subjects = rust.subjects;
   };
   evaluationCompleteComposition = ciCheck.composeEvaluationCompleteProducers eval.evaluationCompleteProducers;
