@@ -302,16 +302,20 @@ fn assess_simple(
     let (classification, command_boundary) =
         command_grammar::classify_with_boundary(basename, &command.words, grammar)?;
 
+    let args = &command.words[1..];
+    let matches_command = |prefix: &[String]| {
+        let words = std::iter::once(Some(basename)).chain(args.iter().map(Word::static_value));
+        prefix_matches(words, prefix)
+    };
+
     // nix-shell is also a launcher, so its outer policy must be assessed before
     // returning to inspect a --run/--command payload. Function resolution must
     // happen first because a same-named shell function does not invoke nix-shell.
     if basename == "nix-shell" && !matches!(&classification, Classification::Terminal) {
-        let normalized = normalized_words(command)?;
-        add_exact_findings(&normalized, validated, findings);
-        add_semantic_findings(command, &normalized, None, grammar, validated, findings)?;
+        add_exact_findings(matches_command, validated, findings);
+        add_semantic_findings(command, matches_command, None, grammar, validated, findings)?;
     }
 
-    let args = &command.words[1..];
     let mut assess_inner = |inner: &SimpleCommand, cwd: Option<&Path>, context| {
         assess_simple(inner, cwd, assessment, depth + 1, context, scopes, findings)
     };
@@ -506,13 +510,14 @@ fn assess_simple(
         _ => {}
     }
 
-    let normalized = normalized_words(command)?;
     match &classification {
         Classification::Terminal => {}
         Classification::Canonical {
             words: canonical,
             selector_indices,
         } => {
+            let matches_canonical =
+                |prefix: &[String]| prefix_matches(canonical.iter().map(Option::as_deref), prefix);
             let end = command_boundary.unwrap_or(command.words.len());
             let semantic_arguments = command.words[..end]
                 .iter()
@@ -521,11 +526,11 @@ fn assess_simple(
                 .filter(|(index, _)| !selector_indices.contains(index))
                 .map(|(_, word)| word.clone())
                 .collect::<Vec<_>>();
-            add_exact_findings(&normalized, validated, findings);
-            add_exact_findings(canonical, validated, findings);
+            add_exact_findings(matches_command, validated, findings);
+            add_exact_findings(matches_canonical, validated, findings);
             add_semantic_findings(
                 command,
-                &normalized,
+                matches_command,
                 Some(&semantic_arguments),
                 grammar,
                 validated,
@@ -533,7 +538,7 @@ fn assess_simple(
             )?;
             add_semantic_findings(
                 command,
-                canonical,
+                matches_canonical,
                 Some(&semantic_arguments),
                 grammar,
                 validated,
@@ -541,8 +546,8 @@ fn assess_simple(
             )?;
         }
         Classification::NotApplicable => {
-            add_exact_findings(&normalized, validated, findings);
-            add_semantic_findings(command, &normalized, None, grammar, validated, findings)?;
+            add_exact_findings(matches_command, validated, findings);
+            add_semantic_findings(command, matches_command, None, grammar, validated, findings)?;
         }
     }
     add_shellfirm_findings(
@@ -660,24 +665,14 @@ fn eval_source(words: &[Word]) -> Result<String> {
         .map(|parts| parts.join(" "))
 }
 
-fn normalized_words(command: &SimpleCommand) -> Result<Vec<Option<String>>> {
-    command
-        .words
+fn prefix_matches<'a>(mut words: impl Iterator<Item = Option<&'a str>>, prefix: &[String]) -> bool {
+    prefix
         .iter()
-        .enumerate()
-        .map(|(index, word)| match word.static_value() {
-            Some(value) if index == 0 => Ok(Some(shell::executable_basename(value).to_owned())),
-            Some(value) => Ok(Some(value.to_owned())),
-            None if index == 0 => Err(GuardError::Policy(
-                "the executable name is dynamic".to_owned(),
-            )),
-            None => Ok(None),
-        })
-        .collect()
+        .all(|expected| words.next().flatten() == Some(expected.as_str()))
 }
 
 fn add_exact_findings(
-    words: &[Option<String>],
+    matches_prefix: impl Fn(&[String]) -> bool,
     validated: &ValidatedPolicy,
     findings: &mut Vec<Finding>,
 ) {
@@ -685,7 +680,7 @@ fn add_exact_findings(
         .policy
         .exact
         .iter()
-        .filter(|rule| prefix_matches(words, &rule.argv_prefix))
+        .filter(|rule| matches_prefix(&rule.argv_prefix))
         .max_by_key(|rule| rule.argv_prefix.len());
     if let Some(rule) = matched {
         findings.push(Finding {
@@ -698,7 +693,7 @@ fn add_exact_findings(
 
 fn add_semantic_findings(
     command: &SimpleCommand,
-    words: &[Option<String>],
+    matches_prefix: impl Fn(&[String]) -> bool,
     scan_words: Option<&[Word]>,
     grammar: Option<&CommandGrammar>,
     validated: &ValidatedPolicy,
@@ -710,7 +705,7 @@ fn add_semantic_findings(
         .policy
         .semantic
         .iter()
-        .filter(|rule| prefix_matches(words, &rule.command_prefix))
+        .filter(|rule| matches_prefix(&rule.command_prefix))
     {
         let deny_options = rule
             .deny
@@ -769,14 +764,6 @@ fn semantic_reason(deny: &SemanticDenyRule) -> String {
         deny.reason,
         deny.alternatives.join(" ")
     )
-}
-
-fn prefix_matches(words: &[Option<String>], prefix: &[String]) -> bool {
-    words.len() >= prefix.len()
-        && words
-            .iter()
-            .zip(prefix)
-            .all(|(actual, expected)| actual.as_deref() == Some(expected.as_str()))
 }
 
 fn add_shellfirm_findings(matches: Vec<ShellfirmMatch>, findings: &mut Vec<Finding>) {
