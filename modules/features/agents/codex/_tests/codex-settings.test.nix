@@ -42,7 +42,7 @@ in
 
   testDisabledPluginSkillRulesUseUniqueQualifiedNames = {
     expr = {
-      unique = builtins.length disabledSkillNames == builtins.length (lib.unique disabledSkillNames);
+      unique = lib.lists.allUnique disabledSkillNames;
       qualified = builtins.all (name: builtins.match "[^:]+:[^:]+" name != null) disabledSkillNames;
       nameOnly = builtins.all (entry: !(entry ? path)) namedSkillRules;
       disabled = builtins.all (entry: entry.enabled == false) namedSkillRules;

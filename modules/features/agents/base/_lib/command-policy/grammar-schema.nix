@@ -9,7 +9,6 @@ let
     "ignore"
   ];
 
-  isUnique = values: builtins.length values == builtins.length (lib.unique values);
   hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
   isCommandOption = value: builtins.match commandOptionPattern value != null;
   isCommandToken = value: builtins.isString value && builtins.match commandTokenPattern value != null;
@@ -95,13 +94,12 @@ let
     ) (builtins.attrNames options)
     && builtins.isList terminalOptions
     && lib.all isCommandOption terminalOptions
-    && isUnique terminalOptions
+    && lib.lists.allUnique ((builtins.attrNames options) ++ terminalOptions)
     && builtins.isList stages
     && lib.all validStage stages
     && lib.all isReachable stages
-    && isUnique stagePaths
+    && lib.lists.allUnique stagePaths
     && (stages == [ ] || lib.elem (builtins.toJSON [ ]) stagePaths)
-    && isUnique ((builtins.attrNames options) ++ terminalOptions)
     && lib.all (
       option: !(builtins.hasAttr option options) && !(builtins.elem option terminalOptions)
     ) selectorOptions;

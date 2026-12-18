@@ -24,7 +24,6 @@ let
     "Critical"
   ];
 
-  isUnique = values: builtins.length values == builtins.length (lib.unique values);
   isNonBlankString = value: builtins.isString value && builtins.match "^[[:space:]]*$" value == null;
   isSelectorToken = value: value != "" && !lib.hasInfix ":" value;
   hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
@@ -125,7 +124,7 @@ let
       ) values
     then
       throw "agent command policy ${label} must contain valid command options"
-    else if !isUnique values then
+    else if !lib.lists.allUnique values then
       throw "agent command policy ${label} contains duplicate command options"
     else
       values;
@@ -157,7 +156,7 @@ let
           value.optionalEquals or [ ]
         );
       in
-      if !isUnique (valueTaking ++ optionalEquals) then
+      if !lib.lists.allUnique (valueTaking ++ optionalEquals) then
         throw "agent command policy semantic option aliases must not overlap: ${builtins.toJSON commandPrefix}"
       else
         { inherit optionalEquals valueTaking; };
@@ -187,7 +186,7 @@ let
         optionGroups = map normalizeOptionGroup rule.when.options.all;
         aliases = lib.concatLists optionGroups;
       in
-      if !isUnique aliases then
+      if !lib.lists.allUnique aliases then
         throw "agent command policy semantic deny option aliases must be unique: ${builtins.toJSON commandPrefix}"
       else if !(rule ? reason) || !isNonBlankString rule.reason then
         throw "agent command policy semantic deny reason must be non-empty: ${builtins.toJSON commandPrefix}"
@@ -196,7 +195,7 @@ let
         || !builtins.isList rule.alternatives
         || rule.alternatives == [ ]
         || !lib.all isNonBlankString rule.alternatives
-        || !isUnique rule.alternatives
+        || !lib.lists.allUnique rule.alternatives
       then
         throw "agent command policy semantic deny alternatives are invalid: ${builtins.toJSON commandPrefix}"
       else

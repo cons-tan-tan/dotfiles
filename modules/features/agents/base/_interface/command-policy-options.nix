@@ -9,7 +9,6 @@ let
   isCommandOption = value: builtins.match commandOptionPattern value != null;
   isSelectorToken = value: value != "" && !lib.hasInfix ":" value;
   isNonBlankString = value: builtins.isString value && builtins.match "^[[:space:]]*$" value == null;
-  isUnique = values: builtins.length values == builtins.length (lib.unique values);
   hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
 
   validOptionSyntax =
@@ -22,7 +21,7 @@ let
     && builtins.isList (value.valueTaking or [ ])
     && builtins.isList (value.optionalEquals or [ ])
     && lib.all isCommandOption ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]))
-    && isUnique ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]));
+    && lib.lists.allUnique ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]));
 
   validDenyRule =
     rule:
@@ -42,16 +41,16 @@ let
     && builtins.isList rule.when.options.all
     && rule.when.options.all != [ ]
     && lib.all (
-      group: builtins.isList group && group != [ ] && lib.all isCommandOption group && isUnique group
+      group: builtins.isList group && group != [ ] && lib.all isCommandOption group
     ) rule.when.options.all
-    && isUnique (lib.concatLists rule.when.options.all)
+    && lib.lists.allUnique (lib.concatLists rule.when.options.all)
     && rule ? reason
     && isNonBlankString rule.reason
     && rule ? alternatives
     && builtins.isList rule.alternatives
     && rule.alternatives != [ ]
     && lib.all isNonBlankString rule.alternatives
-    && isUnique rule.alternatives;
+    && lib.lists.allUnique rule.alternatives;
 
   validateCommandTree =
     tree:

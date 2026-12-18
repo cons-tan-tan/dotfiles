@@ -27,9 +27,8 @@ in
     in
     assert lib.assertMsg (lib.all (lib.hasPrefix "--") options)
       "abbreviated long-option profiles support only canonical long options";
-    assert lib.assertMsg (
-      builtins.length options == builtins.length (lib.unique options)
-    ) "abbreviated long-option profile options must be unique";
+    assert lib.assertMsg (lib.lists.allUnique options)
+      "abbreviated long-option profile options must be unique";
     {
       optionSyntax = {
         valueTaking = expandOptions valueTaking;
