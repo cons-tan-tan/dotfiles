@@ -71,6 +71,7 @@ mod tests {
     fn envelope_round_trips_binary_data() {
         let plaintext = b"binary\0with\nnewlines\r\nand\xffbytes";
         assert_eq!(unwrap(wrap(plaintext).unwrap()).unwrap(), plaintext);
+        assert_eq!(unwrap(wrap(b"").unwrap()).unwrap(), b"");
     }
 
     #[test]
@@ -84,5 +85,21 @@ mod tests {
     fn envelope_rejects_oversized_input() {
         let input = vec![0u8; MAX_PLAINTEXT_BYTES + 1];
         assert_eq!(wrap(&input), Err(EnvelopeError::InputTooLarge));
+        let mut envelope = wrap(&input[..MAX_PLAINTEXT_BYTES]).unwrap();
+        assert_eq!(unwrap(envelope.clone()).unwrap().len(), MAX_PLAINTEXT_BYTES);
+        envelope.push(0);
+        assert_eq!(unwrap(envelope), Err(EnvelopeError::InputTooLarge));
+    }
+
+    #[test]
+    fn envelope_checks_header_length_before_format() {
+        assert_eq!(
+            unwrap(vec![0; HEADER_BYTES - 1]),
+            Err(EnvelopeError::Truncated)
+        );
+        assert_eq!(
+            unwrap(vec![0; HEADER_BYTES]),
+            Err(EnvelopeError::InvalidFormat)
+        );
     }
 }
