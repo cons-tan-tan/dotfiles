@@ -229,6 +229,24 @@ state_field() {
   [ "$(state_field 2)" -eq 0 ]
 }
 
+@test "preserves the largest supported size and rejects invalid measurements without advancing state" {
+  set_store_size 9223372036854775807
+  run record_growth
+  [ "$status" -eq 0 ]
+  [ "$(state_field 2)" = 9223372036854775807 ]
+
+  local baseline size
+  baseline=$(cat "$STATE_DIRECTORY/state")
+  change_store 1000000001
+  for size in -1 null '"12"' 1.5 9223372036854775808; do
+    set_store_size "$size"
+    run check_growth
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"invalid"* ]]
+    [ "$(cat "$STATE_DIRECTORY/state")" = "$baseline" ]
+  done
+}
+
 @test "does not acknowledge a failed Nix query" {
   set_store_size 100
   run record_growth

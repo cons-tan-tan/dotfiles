@@ -110,22 +110,32 @@ store_mtime() {
 }
 
 store_nar_bytes() {
+  local bytes
   local json_format_arguments=()
 
   if [[ ${NIX_STORE_GROWTH_JSON_FORMAT_1:-false} == true ]]; then
     json_format_arguments=(--json-format 1)
   fi
-  "${NIX_STORE_GROWTH_NIX:-nix}" path-info --store daemon --json \
-    "${json_format_arguments[@]}" --all |
-    jq --exit-status --raw-output '
-    if type != "object" then
-      error("nix path-info did not return an object")
-    elif all(.[]; (.narSize | type) == "number" and .narSize >= 0) then
-      [.[] | .narSize] | add // 0
-    else
-      error("nix path-info returned an invalid narSize")
-    end
-  '
+  bytes=$(
+    "${NIX_STORE_GROWTH_NIX:-nix}" path-info --store daemon --json \
+      "${json_format_arguments[@]}" --all |
+      jq --exit-status --raw-output '
+        def checked_size:
+          if type == "number" and . >= 0 then .
+          else error("nix path-info returned an invalid narSize")
+          end;
+        if type != "object" then
+          error("nix path-info did not return an object")
+        else
+          add(.[].narSize | checked_size) // 0
+        end
+      '
+  ) || return
+  is_uint63 "$bytes" || {
+    echo "invalid Nix store NAR size: $bytes" >&2
+    return 2
+  }
+  printf '%s\n' "$bytes"
 }
 
 write_state() {
@@ -169,10 +179,6 @@ record_baseline() {
   # remains visible to the next check instead of being hidden by this record.
   observed_mtime=$(store_mtime)
   current_bytes=$(store_nar_bytes)
-  is_uint63 "$current_bytes" || {
-    echo "invalid Nix store NAR size: $current_bytes" >&2
-    exit 2
-  }
 
   write_state "$current_bytes" "$observed_mtime" "$last_success_epoch" "$last_trigger_epoch"
   printf '%s: %s bytes\n' "$message" "$current_bytes"
@@ -223,10 +229,6 @@ if [[ $observed_mtime == "$previous_mtime" ]]; then
 fi
 
 current_bytes=$(store_nar_bytes)
-is_uint63 "$current_bytes" || {
-  echo "invalid Nix store NAR size: $current_bytes" >&2
-  exit 2
-}
 
 if ((current_bytes < baseline_bytes)); then
   # Accommodate a manual or externally initiated GC without repeatedly
