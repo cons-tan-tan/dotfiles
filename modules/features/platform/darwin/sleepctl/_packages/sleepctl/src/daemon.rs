@@ -893,57 +893,44 @@ fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) ->
             Err(error) => break Err(error),
         };
         let reply = match request {
-            Request::Acquire { duration_ms } => {
-                if owned_lease.is_some() {
-                    Reply::Error {
-                        code: "duplicate_acquire".into(),
-                        message: "one connection may own only one lease".into(),
-                    }
-                } else {
-                    match manager.acquire(duration_ms, sink.clone()) {
-                        Ok(lease_id) => {
-                            owned_lease = Some(lease_id);
-                            continue;
-                        }
-                        Err(message) => Reply::Error {
-                            code: "acquire_refused".into(),
-                            message,
-                        },
-                    }
+            Request::Acquire { .. } if owned_lease.is_some() => Reply::Error {
+                code: "duplicate_acquire".into(),
+                message: "one connection may own only one lease".into(),
+            },
+            Request::Acquire { duration_ms } => match manager.acquire(duration_ms, sink.clone()) {
+                Ok(lease_id) => {
+                    owned_lease = Some(lease_id);
+                    continue;
+                }
+                Err(message) => Reply::Error {
+                    code: "acquire_refused".into(),
+                    message,
+                },
+            },
+            Request::Heartbeat { lease_id } | Request::Release { lease_id }
+                if owned_lease.as_ref() != Some(&lease_id) =>
+            {
+                Reply::Error {
+                    code: "lease_not_owned".into(),
+                    message: "connection does not own this lease".into(),
                 }
             }
-            Request::Heartbeat { lease_id } => {
-                if owned_lease.as_deref() != Some(lease_id.as_str()) {
-                    Reply::Error {
-                        code: "lease_not_owned".into(),
-                        message: "connection does not own this lease".into(),
-                    }
-                } else {
-                    match manager.heartbeat(&lease_id) {
-                        Ok(()) => Reply::HeartbeatAck,
-                        Err(message) => Reply::Error {
-                            code: "heartbeat_failed".into(),
-                            message,
-                        },
-                    }
-                }
-            }
+            Request::Heartbeat { lease_id } => match manager.heartbeat(&lease_id) {
+                Ok(()) => Reply::HeartbeatAck,
+                Err(message) => Reply::Error {
+                    code: "heartbeat_failed".into(),
+                    message,
+                },
+            },
             Request::Release { lease_id } => {
-                if owned_lease.as_deref() != Some(lease_id.as_str()) {
-                    Reply::Error {
-                        code: "lease_not_owned".into(),
-                        message: "connection does not own this lease".into(),
-                    }
-                } else {
-                    let result = manager.release(&lease_id);
-                    owned_lease = None;
-                    match result {
-                        Ok(()) => Reply::Released,
-                        Err(message) => Reply::Error {
-                            code: "release_failed".into(),
-                            message,
-                        },
-                    }
+                let result = manager.release(&lease_id);
+                owned_lease = None;
+                match result {
+                    Ok(()) => Reply::Released,
+                    Err(message) => Reply::Error {
+                        code: "release_failed".into(),
+                        message,
+                    },
                 }
             }
             Request::Status => Reply::Status(manager.status()),
