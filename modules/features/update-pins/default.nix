@@ -1,13 +1,8 @@
-{ ... }:
-let
-  updatePins = import ./_interface;
-  appsFor = { pkgs, ... }: updatePins.mkAppSet { inherit pkgs; };
-in
 {
   perSystem =
     { pkgs, ... }:
     let
-      appSet = appsFor { inherit pkgs; };
+      appSet = (import ./_interface).mkAppSet { inherit pkgs; };
     in
     {
       inherit (appSet) apps;
