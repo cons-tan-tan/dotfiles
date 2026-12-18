@@ -218,17 +218,17 @@ impl Policy {
     }
 }
 
+fn valid_executable(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || "_+@%.-".contains(c))
+}
+
 fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Result<()> {
     for (executable, grammar) in grammars {
-        if executable.is_empty()
-            || !executable
-                .chars()
-                .all(|value| value.is_ascii_alphanumeric() || "_+@%.-".contains(value))
-            || !executable
-                .chars()
-                .next()
-                .is_some_and(|value| value.is_ascii_alphanumeric() || value == '_')
-        {
+        if !valid_executable(executable) {
             return Err(GuardError::Policy(format!(
                 "invalid command grammar executable {executable:?}"
             )));
@@ -243,14 +243,7 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
         for (alias, resolved) in &grammar.executable_aliases {
             if alias.is_empty()
                 || alias.chars().any(char::is_whitespace)
-                || resolved.is_empty()
-                || !resolved
-                    .chars()
-                    .all(|value| value.is_ascii_alphanumeric() || "_+@%.-".contains(value))
-                || !resolved
-                    .chars()
-                    .next()
-                    .is_some_and(|value| value.is_ascii_alphanumeric() || value == '_')
+                || !valid_executable(resolved)
             {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has an invalid executable alias {alias:?}"
@@ -561,6 +554,29 @@ mod tests {
             }
         });
         assert!(deserialize(value).validate_structure().is_ok());
+    }
+
+    #[test]
+    fn checks_grammar_names_and_alias_targets_against_the_same_rules() {
+        for (name, valid) in [
+            ("", false),
+            ("-tool", false),
+            ("tool/dir", false),
+            ("toolé", false),
+            ("_tool+@%.-", true),
+            ("7zip", true),
+        ] {
+            for (executable, target) in [(name, "demo"), ("demo", name)] {
+                let mut policy = policy_json();
+                policy["commandGrammars"] = json!({
+                    (executable): {
+                        "executableAliases": {"fixture#tool": target},
+                        "options": {}, "terminalOptions": [], "stages": []
+                    }
+                });
+                assert_eq!(deserialize(policy).validate_structure().is_ok(), valid);
+            }
+        }
     }
 
     #[test]
