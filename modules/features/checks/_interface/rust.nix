@@ -9,7 +9,12 @@
 }:
 let
   rustCatalog = import ./rust-projects.nix {
-    inherit ciCheck lib pkgs;
+    inherit
+      ciCheck
+      lib
+      pkgs
+      repoRoot
+      ;
     inherit (files) descriptors;
   };
   rustProjects = rustCatalog.projects;

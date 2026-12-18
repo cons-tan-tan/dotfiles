@@ -8,7 +8,12 @@
 let
   modulesRoot = repoRoot + "/modules";
   catalog = import ../_interface/rust-projects.nix {
-    inherit ciCheck lib pkgs;
+    inherit
+      ciCheck
+      lib
+      pkgs
+      repoRoot
+      ;
     inherit (repositoryFiles) descriptors;
   };
   inherit (catalog) projects;

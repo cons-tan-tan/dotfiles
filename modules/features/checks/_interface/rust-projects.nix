@@ -3,6 +3,7 @@
   descriptors,
   lib,
   pkgs,
+  repoRoot,
 }:
 let
   duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
@@ -28,6 +29,49 @@ let
       lockfiles = inventoryDiff discoveredLockfiles declaredLockfiles;
     };
 
+  mkProject =
+    {
+      name,
+      root,
+      package ? pkgs.callPackage root { },
+      subject ? null,
+      ciTargets ? ciCheck.targets.both "rust-and-bats",
+      platformPredicate ? _platform: true,
+      clippyFlags ? [
+        "--all-targets"
+        "--all-features"
+      ],
+    }:
+    let
+      directory = lib.removePrefix "${toString repoRoot}/" (toString root);
+    in
+    {
+      inherit name ciTargets platformPredicate;
+      manifest = "${directory}/Cargo.toml";
+      subjects = lib.optionalAttrs (subject != null) { ${subject} = package; };
+      advisoryOnly = false;
+      lock = {
+        owner = name;
+        path = "${directory}/Cargo.lock";
+        ignoredAdvisories = [ ];
+      };
+      packages.default = package;
+      buildVariants = [
+        {
+          name = "default";
+          checkName = "${name}-rust";
+          inherit package;
+        }
+      ];
+      clippyVariants = [
+        {
+          name = "default";
+          checkName = name;
+          inherit package clippyFlags;
+        }
+      ];
+    };
+
   projectFiles = descriptors [
     "rust-project.nix"
     "rust-projects.nix"
@@ -35,7 +79,11 @@ let
   loadProjects =
     path:
     let
-      declaration = import path { inherit ciCheck pkgs; };
+      declaration = import ../_lib/call-descriptor.nix {
+        source = path;
+        kind = "Rust project";
+        context = { inherit ciCheck mkProject pkgs; };
+      };
       projectsForOwner = lib.toList declaration;
     in
     if
