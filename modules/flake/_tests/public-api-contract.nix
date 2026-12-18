@@ -42,62 +42,40 @@ let
     "write-inputs"
     "write-lock"
   ];
-  appNames = lib.mapAttrs (_: value: builtins.attrNames value) apps;
-  devShellNames = lib.mapAttrs (_: value: builtins.attrNames value) devShells;
-  invalidApps = lib.concatMap (
-    system:
-    lib.concatLists (
-      lib.mapAttrsToList (
-        name: app:
-        lib.optional (
-          !builtins.isAttrs app
-          || (app.type or null) != "app"
-          || !(builtins.isString (app.program or null))
-          || app.program == ""
-          || !(builtins.isString (app.meta.description or null))
-          || app.meta.description == ""
-        ) "${system}.${name}"
-      ) apps.${system}
-    )
-  ) (builtins.attrNames apps);
-  invalidDevShells = lib.concatMap (
-    system:
-    lib.concatLists (
-      lib.mapAttrsToList (
-        name: shell: lib.optional (!lib.isDerivation shell) "${system}.${name}"
-      ) devShells.${system}
-    )
-  ) (builtins.attrNames devShells);
-  invalidFormatters = lib.concatLists (
-    lib.mapAttrsToList (system: value: lib.optional (!lib.isDerivation value) system) formatter
-  );
-  invalidFlakeFilePackages = lib.concatMap (
-    system:
-    lib.concatLists (
-      lib.mapAttrsToList (
-        name: package: lib.optional (!lib.isDerivation package) "${system}.${name}"
-      ) packages.${system}
-    )
-  ) (builtins.attrNames packages);
+  namesBySystem = builtins.mapAttrs (_: builtins.attrNames);
+  invalidNames =
+    valid: outputs: builtins.filter (name: !valid outputs.${name}) (builtins.attrNames outputs);
+  invalidBySystem =
+    valid: outputs:
+    lib.concatMap (system: map (name: "${system}.${name}") (invalidNames valid outputs.${system})) (
+      builtins.attrNames outputs
+    );
+  nonEmptyString = value: builtins.isString value && value != "";
+  validApp =
+    app:
+    builtins.isAttrs app
+    && (app.type or null) == "app"
+    && nonEmptyString (app.program or null)
+    && nonEmptyString (app.meta.description or null);
   actual = {
     systems = sort systems;
     appSystems = builtins.attrNames apps;
-    inherit appNames;
+    appNames = namesBySystem apps;
     darwinConfigurations = builtins.attrNames darwinConfigurations;
     devShellSystems = builtins.attrNames devShells;
-    inherit devShellNames;
+    devShellNames = namesBySystem devShells;
     formatterSystems = builtins.attrNames formatter;
     homeConfigurations = builtins.attrNames homeConfigurations;
+    invalidFlakeFilePackages = invalidBySystem lib.isDerivation packages;
+    invalidApps = invalidBySystem validApp apps;
+    invalidDevShells = invalidBySystem lib.isDerivation devShells;
+    invalidFormatters = invalidNames lib.isDerivation formatter;
     inherit
-      invalidFlakeFilePackages
-      invalidApps
-      invalidDevShells
-      invalidFormatters
       rootHestiaCiPresent
       rootHydraCiPresent
       rootPackagesPresent
       ;
-    packageNames = lib.mapAttrs (_: value: builtins.attrNames value) packages;
+    packageNames = namesBySystem packages;
     packageSystems = builtins.attrNames packages;
     nixosConfigurations = builtins.attrNames nixosConfigurations;
   };
