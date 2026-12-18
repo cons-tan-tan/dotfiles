@@ -177,95 +177,82 @@ fn validated_state_suffix_for_event(key: &str, expected_event: &str) -> Result<S
 mod tests {
     use super::*;
 
-    fn response(hooks: Vec<HookMetadata>) -> HooksListResponse {
-        HooksListResponse {
-            data: vec![HooksListEntry { hooks }],
+    fn spec(event: &str, matcher: Option<&str>, command: &str) -> HookSpec {
+        HookSpec {
+            event_name: event.to_owned(),
+            handler_type: "command".to_owned(),
+            matcher: matcher.map(str::to_owned),
+            command: command.to_owned(),
+            timeout_sec: 10,
         }
     }
 
-    fn hook(key: &str, command: &str) -> HookMetadata {
+    fn hook(spec: &HookSpec, key: &str) -> HookMetadata {
         HookMetadata {
-            key: key.to_string(),
-            event_name: "sessionStart".to_string(),
-            handler_type: Some("command".to_string()),
-            matcher: None,
-            command: Some(command.to_string()),
-            timeout_sec: Some(10),
+            key: key.to_owned(),
+            event_name: spec.event_name.clone(),
+            handler_type: Some(spec.handler_type.clone()),
+            matcher: spec.matcher.clone(),
+            command: Some(spec.command.clone()),
+            timeout_sec: Some(spec.timeout_sec),
             enabled: Some(true),
-            current_hash: "sha256:from-codex".to_string(),
+            current_hash: "sha256:from-codex".to_owned(),
         }
+    }
+
+    fn payload(specs: &[HookSpec], hooks: Vec<HookMetadata>) -> Result<Value> {
+        let response = HooksListResponse {
+            data: vec![HooksListEntry { hooks }],
+        };
+        build_payload_for_specs(&response, specs, Path::new("/home/me/.codex/hooks.json"))
     }
 
     #[test]
-    fn verifies_every_manifest_identity_field_and_event_spelling() {
-        let mut session = hook("source:session_start:0:0", "herdr");
-        let mut pre_tool = hook("source:pre_tool_use:1:0", "guard");
-        pre_tool.event_name = "preToolUse".to_string();
-        pre_tool.matcher = Some("Bash".to_string());
-        let specs = vec![
-            HookSpec {
-                event_name: "sessionStart".to_string(),
-                handler_type: "command".to_string(),
-                matcher: None,
-                command: "herdr".to_string(),
-                timeout_sec: 10,
-            },
-            HookSpec {
-                event_name: "preToolUse".to_string(),
-                handler_type: "command".to_string(),
-                matcher: Some("Bash".to_string()),
-                command: "guard".to_string(),
-                timeout_sec: 10,
-            },
+    fn keeps_the_event_and_indices_when_replacing_the_hook_source() {
+        let specs = [
+            spec("sessionStart", None, "herdr"),
+            spec("preToolUse", Some("Bash"), "guard"),
+            spec("userPromptSubmit", None, "submit"),
         ];
-        let payload = build_payload_for_specs(
-            &response(vec![session.clone(), pre_tool.clone()]),
-            &specs,
-            Path::new("/home/me/.codex/hooks.json"),
-        )
-        .unwrap();
-        assert_eq!(payload["hooks"]["state"].as_object().unwrap().len(), 2);
+        let hooks = vec![
+            hook(&specs[0], "plugin:name:path:session_start:10:2"),
+            hook(&specs[1], "source:pre_tool_use:1:0"),
+            hook(&specs[2], "source:user_prompt_submit:0:0"),
+        ];
+        let expected = json!({"trusted_hash": "sha256:from-codex", "enabled": true});
         assert_eq!(
-            payload["hooks"]["state"]["/home/me/.codex/hooks.json:session_start:0:0"]["trusted_hash"],
-            "sha256:from-codex"
+            payload(&specs, hooks).unwrap(),
+            json!({"hooks": {"state": {
+                "/home/me/.codex/hooks.json:session_start:10:2": expected,
+                "/home/me/.codex/hooks.json:pre_tool_use:1:0": expected,
+                "/home/me/.codex/hooks.json:user_prompt_submit:0:0": expected,
+            }}})
         );
         assert_eq!(
-            validated_state_suffix_for_event(
-                "plugin:name:path:session_start:10:2",
-                "session_start"
-            )
-            .unwrap(),
-            "session_start:10:2"
+            hooks_event_name("userPromptSubmit").unwrap(),
+            "UserPromptSubmit"
         );
+    }
 
-        session.timeout_sec = Some(11);
-        assert!(
-            build_payload_for_specs(
-                &response(vec![session, pre_tool.clone()]),
-                &specs,
-                Path::new("/home/me/.codex/hooks.json")
-            )
-            .is_err()
-        );
-        pre_tool.matcher = None;
-        assert!(
-            build_payload_for_specs(
-                &response(vec![hook("source:session_start:0:0", "herdr"), pre_tool]),
-                &specs,
-                Path::new("/home/me/.codex/hooks.json")
-            )
-            .is_err()
-        );
+    #[test]
+    fn rejects_each_manifest_mismatch_and_untrusted_hook() {
+        let specs = [spec("preToolUse", Some("Bash"), "guard")];
+        let valid = hook(&specs[0], "source:pre_tool_use:1:0");
+        let assert_rejected = |change: fn(&mut HookMetadata)| {
+            let mut hook = valid.clone();
+            change(&mut hook);
+            let error = payload(&specs, vec![hook]).unwrap_err();
+            assert!(error.to_string().contains("found 0"), "{error}");
+        };
+        assert_rejected(|hook| hook.event_name = "sessionStart".to_owned());
+        assert_rejected(|hook| hook.handler_type = None);
+        assert_rejected(|hook| hook.matcher = None);
+        assert_rejected(|hook| hook.command = Some("other".to_owned()));
+        assert_rejected(|hook| hook.timeout_sec = Some(11));
+        assert_rejected(|hook| hook.enabled = Some(false));
+        assert_rejected(|hook| hook.current_hash.clear());
 
-        let mut empty_hash = hook("source:session_start:0:0", "herdr");
-        empty_hash.current_hash.clear();
-        assert!(
-            build_payload_for_specs(
-                &response(vec![empty_hash]),
-                &specs[..1],
-                Path::new("/home/me/.codex/hooks.json")
-            )
-            .is_err()
-        );
+        let error = payload(&specs, vec![valid.clone(), valid]).unwrap_err();
+        assert!(error.to_string().contains("found 2"), "{error}");
     }
 }
