@@ -72,8 +72,12 @@ def installables(row: dict[str, object]) -> list[str]:
     return values
 
 
+def group_installables(rows: Sequence[dict[str, object]]) -> list[str]:
+    return sorted({value for row in rows for value in installables(row)})
+
+
 def root_drv_paths(row: dict[str, object]) -> list[str]:
-    return [value.removesuffix("^*") for value in installables(row)]
+    return sorted(value.removesuffix("^*") for value in installables(row))
 
 
 def collect_missing_plan(
@@ -87,7 +91,7 @@ def collect_missing_plan(
         "--no-link",
         "--log-format",
         "raw",
-        *sorted({value for row in rows for value in installables(row)}),
+        *group_installables(rows),
     ]
     environment = os.environ.copy()
     environment["LC_ALL"] = "C"
@@ -165,7 +169,7 @@ def collect_group_plans(
     # avoids repeated closure scans and needs no executor to drain on failure.
     plans = []
     for row in rows:
-        closure = closure_provider(sorted(root_drv_paths(row)), remaining())
+        closure = closure_provider(root_drv_paths(row), remaining())
         remaining()
         plans.append(closure & missing)
     return plans
@@ -206,7 +210,7 @@ def optimize_candidates(
         key=lambda candidate: (
             candidate.runner,
             candidate.names,
-            tuple(sorted(root_drv_paths(candidate.rows[0]))),
+            root_drv_paths(candidate.rows[0]),
         ),
     )
     baseline = max((len(candidate.plan) for candidate in optimized), default=0)
@@ -240,10 +244,9 @@ def optimize_candidates(
 
 
 def candidate_to_row(candidate: Candidate) -> dict[str, object]:
-    values = sorted({value for row in candidate.rows for value in installables(row)})
     result = dict(candidate.rows[0])
     result["name"] = "+".join(candidate.names)
-    result["installables"] = " ".join(values)
+    result["installables"] = " ".join(group_installables(candidate.rows))
     return result
 
 
