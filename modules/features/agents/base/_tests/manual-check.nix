@@ -3,16 +3,11 @@
   lib,
   pkgs,
   repositoryHome,
-  subjects,
 }:
 let
   commandPolicyInterface = import ../_interface/command-policy.nix;
-  agentCommandGuard = subjects.agentCommandGuard;
   agentCommandPolicy = repositoryHome.dotfiles.agentCommandPolicyCompiled;
-  agentCommandGuardHook = commandPolicyInterface.mkGuard {
-    inherit lib pkgs;
-    policy = agentCommandPolicy.guardPolicy;
-  };
+  inherit (agentCommandPolicy) guardHook;
   codexCommandRules = pkgs.writeText "codex-command-policy.rules" agentCommandPolicy.codexRulesContent;
   mixedAgentCommandPolicy = commandPolicyInterface.compiler {
     inherit lib;
@@ -82,18 +77,18 @@ in
       pkgs.runCommand "agent-command-shellfirm-catalog"
         {
           nativeBuildInputs = [
-            agentCommandGuard
+            guardHook.guard
             pkgs.jq
             pkgs.ripgrep
           ];
         }
         ''
           agent-command-guard --validate-policy \
-            --policy ${agentCommandGuardHook.policyFile}
+            --policy ${guardHook.policyFile}
 
           mkdir -p "$out"
           agent-command-guard --list-effective-shellfirm-rules \
-            --policy ${agentCommandGuardHook.policyFile} \
+            --policy ${guardHook.policyFile} \
             > "$out/effective-shellfirm-rules.txt"
           test -s "$out/effective-shellfirm-rules.txt"
           ! rg '^(fs-strict|git-strict|kubernetes-strict):' \
@@ -111,7 +106,7 @@ in
                 tool_name: "Bash",
                 tool_input: {command: $command}
               }' \
-              | agent-command-guard --policy ${agentCommandGuardHook.policyFile}
+              | agent-command-guard --policy ${guardHook.policyFile}
           }
 
           check_safe() {

@@ -75,7 +75,6 @@ let
       username
       ;
     inherit (files) descriptors;
-    inherit (rust) subjects;
   };
 in
 {

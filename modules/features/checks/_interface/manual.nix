@@ -7,7 +7,6 @@
   lib,
   pkgs,
   repoRoot,
-  subjects,
   username,
 }:
 let
@@ -25,7 +24,6 @@ let
       lib
       pkgs
       repoRoot
-      subjects
       username
       ;
   };

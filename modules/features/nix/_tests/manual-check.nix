@@ -3,14 +3,9 @@
   lib,
   pkgs,
   repositoryHome,
-  subjects,
 }:
 let
-  commandPolicyInterface = import ../../agents/base/_interface/command-policy.nix;
-  guardHook = commandPolicyInterface.mkGuard {
-    inherit lib pkgs;
-    policy = repositoryHome.dotfiles.agentCommandPolicyCompiled.guardPolicy;
-  };
+  inherit (repositoryHome.dotfiles.agentCommandPolicyCompiled) guardHook;
 
   exactDenyReason = "Forbidden by the shared agent command policy";
   semanticDenyReason = "Agents must not";
@@ -209,7 +204,7 @@ in
           {
             nativeBuildInputs = [
               pkgs.jq
-              subjects.agentCommandGuard
+              guardHook.guard
             ];
           }
           ''

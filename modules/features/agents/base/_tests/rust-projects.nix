@@ -15,7 +15,6 @@ in
     name = "agent-command-guard";
     root = packageSources.commandGuard;
     package = pkgs.dotfilesPackages.agent-command-guard;
-    subject = "agentCommandGuard";
   })
   {
     # shellfirm is built from an upstream source, but its vendored lockfile is
