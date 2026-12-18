@@ -55,8 +55,36 @@ impl ExecutionContext {
 
 #[derive(Clone, Copy)]
 struct FunctionScopes<'a> {
-    immediate: &'a [FunctionDefinition],
-    deferred: &'a [FunctionDefinition],
+    all: &'a [FunctionDefinition],
+    // Nested commands inherit a fixed prefix, independent of their own byte offsets.
+    visible_end: Option<usize>,
+}
+
+impl<'a> FunctionScopes<'a> {
+    fn at(self, command: &SimpleCommand) -> Self {
+        // The parser walks definitions in source order and rejects nested definitions.
+        let end = self.visible_end.unwrap_or_else(|| {
+            self.all
+                .partition_point(|definition| definition.source_start < command.source.start)
+        });
+        Self {
+            visible_end: Some(end),
+            ..self
+        }
+    }
+
+    fn visible(self) -> &'a [FunctionDefinition] {
+        &self.all[..self.visible_end.unwrap_or(self.all.len())]
+    }
+
+    fn resolve(self, executable: &str) -> Option<&'a FunctionDefinition> {
+        if executable.contains('/') {
+            return None;
+        }
+        self.visible()
+            .iter()
+            .rfind(|definition| definition.name == executable)
+    }
 }
 
 struct Assessment<'a> {
@@ -91,7 +119,7 @@ fn assess_source(
     assessment: &mut Assessment<'_>,
     depth: usize,
 ) -> Result<Vec<Finding>> {
-    assess_source_with_functions(source, cwd, assessment, depth, &[], &[])
+    assess_source_with_functions(source, cwd, assessment, depth, None)
 }
 
 fn assess_source_with_functions(
@@ -99,8 +127,7 @@ fn assess_source_with_functions(
     cwd: Option<&Path>,
     assessment: &mut Assessment<'_>,
     depth: usize,
-    inherited_functions: &[FunctionDefinition],
-    deferred_functions: &[FunctionDefinition],
+    inherited: Option<FunctionScopes<'_>>,
 ) -> Result<Vec<Finding>> {
     let validated = assessment.validated;
     if depth > validated.policy.unknown.max_decode_depth {
@@ -114,36 +141,12 @@ fn assess_source_with_functions(
             GuardError::Policy("nested command decoding exceeded the analysis budget".to_owned())
         })?;
     let parsed = shell::parse(source)?;
-    let mut functions = inherited_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    functions.extend(parsed.functions.iter().cloned());
-    let mut deferred_functions = deferred_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    deferred_functions.extend(parsed.functions.iter().cloned());
-    assess_parsed(
-        &parsed,
-        cwd,
-        assessment,
-        depth,
-        FunctionScopes {
-            immediate: &functions,
-            deferred: &deferred_functions,
-        },
-    )
+    debug_assert!(inherited.is_none() || parsed.functions.is_empty());
+    let scopes = inherited.unwrap_or(FunctionScopes {
+        all: &parsed.functions,
+        visible_end: None,
+    });
+    assess_parsed(&parsed, cwd, assessment, depth, scopes)
 }
 
 fn assess_parsed(
@@ -160,7 +163,7 @@ fn assess_parsed(
     for command in &parsed.commands {
         if may_change_directory(
             command,
-            scopes.immediate,
+            scopes.visible(),
             validated.policy.unknown.max_decode_depth,
         )? {
             cwd = None;
@@ -185,7 +188,7 @@ fn assess_parsed(
             pipeline,
             validated.policy.unknown.max_decode_depth,
             &validated.policy.command_grammars,
-            scopes.immediate,
+            scopes,
         )? {
             add_shellfirm_findings(
                 validated.shellfirm_matches(&pipeline.projection(), cwd),
@@ -200,7 +203,7 @@ fn assess_parsed(
             assessment,
             depth,
             ExecutionContext::Shell,
-            scopes,
+            scopes.at(command),
             &mut findings,
         ) && !has_deny_findings(&findings)
         {
@@ -290,38 +293,18 @@ fn assess_simple(
     };
     let basename = shell::executable_basename(executable);
 
-    let scoped_functions = scopes
-        .immediate
-        .iter()
-        .filter(|definition| definition.inherited || definition.source_start < command.source.start)
-        .cloned()
-        .collect::<Vec<_>>();
     if context == ExecutionContext::Shell
-        && let Some(function) = resolve_shell_function(command, executable, &scoped_functions)
+        && let Some(function) = scopes.resolve(executable)
     {
         findings.extend(assess_source_with_functions(
             &function.body,
             cwd,
             assessment,
             depth + 1,
-            &scoped_functions,
-            scopes.deferred,
+            Some(scopes),
         )?);
         return Ok(());
     }
-    let nested_functions = scoped_functions
-        .iter()
-        .cloned()
-        .map(|mut definition| {
-            definition.source_start = 0;
-            definition.inherited = true;
-            definition
-        })
-        .collect::<Vec<_>>();
-    let nested_scopes = FunctionScopes {
-        immediate: &nested_functions,
-        deferred: scopes.deferred,
-    };
     let grammar = validated.policy.command_grammars.get(basename);
     let (classification, command_boundary) =
         command_grammar::classify_with_boundary(basename, &command.words, grammar)?;
@@ -344,7 +327,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::ShellNoFunctions,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -358,7 +341,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -372,7 +355,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::ShellNoFunctions,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -393,7 +376,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -409,7 +392,7 @@ fn assess_simple(
                         assessment,
                         depth + 1,
                         ExecutionContext::External,
-                        nested_scopes,
+                        scopes,
                         findings,
                     )?;
                 }
@@ -453,8 +436,7 @@ fn assess_simple(
                     cwd,
                     assessment,
                     depth + 1,
-                    &scoped_functions,
-                    scopes.deferred,
+                    Some(scopes),
                 )?);
             }
             return Ok(());
@@ -467,14 +449,16 @@ fn assess_simple(
                     ));
                 }
                 // A trap can fire before a later definition or redefinition is reached.
-                for end in 0..=scopes.deferred.len() {
+                for end in 0..=scopes.all.len() {
                     findings.extend(assess_source_with_functions(
                         &action,
                         cwd,
                         assessment,
                         depth + 1,
-                        &scopes.deferred[..end],
-                        scopes.deferred,
+                        Some(FunctionScopes {
+                            visible_end: Some(end),
+                            ..scopes
+                        }),
                     )?);
                 }
             }
@@ -532,7 +516,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -545,7 +529,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -559,7 +543,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -573,7 +557,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -590,7 +574,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -603,7 +587,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -617,7 +601,7 @@ fn assess_simple(
                     assessment,
                     depth + 1,
                     ExecutionContext::External,
-                    nested_scopes,
+                    scopes,
                     findings,
                 )?;
             }
@@ -675,7 +659,7 @@ fn normalize_pipeline(
     pipeline: &Pipeline,
     max_depth: usize,
     grammars: &BTreeMap<String, CommandGrammar>,
-    functions: &[FunctionDefinition],
+    scopes: FunctionScopes<'_>,
 ) -> Result<Option<Pipeline>> {
     let commands = pipeline
         .commands
@@ -687,7 +671,7 @@ fn normalize_pipeline(
                 max_depth,
                 ExecutionContext::Shell,
                 grammars,
-                functions,
+                scopes.at(command),
             )
         })
         .collect::<Result<Option<Vec<_>>>>()?;
@@ -703,7 +687,7 @@ fn normalize_pipeline_command(
     max_depth: usize,
     context: ExecutionContext,
     grammars: &BTreeMap<String, CommandGrammar>,
-    functions: &[FunctionDefinition],
+    scopes: FunctionScopes<'_>,
 ) -> Result<Option<SimpleCommand>> {
     if depth > max_depth {
         return Err(GuardError::Policy(
@@ -715,9 +699,7 @@ fn normalize_pipeline_command(
     };
     let executable = static_word(first, "pipeline executable")?;
     let basename = shell::executable_basename(executable);
-    if context == ExecutionContext::Shell
-        && resolve_shell_function(command, executable, functions).is_some()
-    {
+    if context == ExecutionContext::Shell && scopes.resolve(executable).is_some() {
         return Ok(Some(command.clone()));
     }
     let args = &command.words[1..];
@@ -753,33 +735,7 @@ fn normalize_pipeline_command(
     let Some(inner) = inner else {
         return Ok(None);
     };
-    normalize_pipeline_command(
-        &inner,
-        depth + 1,
-        max_depth,
-        next_context,
-        grammars,
-        functions,
-    )
-}
-
-fn resolve_shell_function<'a>(
-    command: &SimpleCommand,
-    executable: &str,
-    functions: &'a [FunctionDefinition],
-) -> Option<&'a FunctionDefinition> {
-    if executable.contains('/') {
-        return None;
-    }
-    functions
-        .iter()
-        .enumerate()
-        .filter(|(_, definition)| {
-            definition.inherited || definition.source_start < command.source.start
-        })
-        .filter(|(_, definition)| definition.name == executable)
-        .max_by_key(|(index, definition)| (!definition.inherited, definition.source_start, *index))
-        .map(|(_, definition)| definition)
+    normalize_pipeline_command(&inner, depth + 1, max_depth, next_context, grammars, scopes)
 }
 
 fn eval_source(words: &[Word]) -> Result<String> {
