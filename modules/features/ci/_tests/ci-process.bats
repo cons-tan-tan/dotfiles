@@ -5,8 +5,9 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 
 setup() {
   export PYTHONDONTWRITEBYTECODE=1
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  CI_SCRIPT_DIR="$REPO_ROOT/modules/features/ci/_scripts"
+  EMPTY_MATRIX='{"include":[]}'
+  LINUX_MATRIX='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
+  CI_SCRIPT_DIR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts"
   HESTIA_MATRIX_OPTIMIZER="$CI_SCRIPT_DIR/optimize_hestia_matrix.py"
   HESTIA_MATRIX_VALIDATOR="$CI_SCRIPT_DIR/validate_hestia_matrix.py"
   SUBSTITUTER_CHECK_SCRIPT="$CI_SCRIPT_DIR/verify_binary_substituters.sh"
@@ -33,6 +34,15 @@ run_hestia_matrix_validation() {
     MATRIX_OUTPUT_MAX_CHARS="$matrix_output_max_chars" \
     SYSTEM="$system" \
     python3 "$HESTIA_MATRIX_VALIDATOR"
+}
+
+optimizer_matrix() {
+  jq -cn --args '
+    {include: ($ARGS.positional | to_entries | map(
+      ("/nix/store/" + ((.key | tostring) * 32) + "-" + .value + ".drv") as $drv |
+      {drvPath: $drv, system: "x86_64-linux", name: .value, os: ["ubuntu-latest"], installables: ($drv + "^*")}
+    ))}
+  ' "$@"
 }
 
 run_hestia_matrix_optimization() {
@@ -108,24 +118,24 @@ SH
 }
 
 @test "system matrix validation preserves nonempty and empty matrices" {
-  local empty='{"include":[]}'
-  local linux='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
-  local linux_with_axis='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}],"unexpected":["axis"]}'
+  local linux_with_axis
+  linux_with_axis=$(jq -c '.unexpected = ["axis"]' <<<"$LINUX_MATRIX")
 
   run_hestia_matrix_validation "$linux_with_axis" 12
   [ "$status" -eq 0 ]
   [ "$(sed -n 's/^any-jobs=//p' "$MATRIX_OUTPUT")" = true ]
   [ "$(sed -n 's/^manifest-version=//p' "$MATRIX_OUTPUT")" -eq 12 ]
-  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$linux" ]
+  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$LINUX_MATRIX" ]
 
-  run_hestia_matrix_validation "$empty" 0
+  run_hestia_matrix_validation "$EMPTY_MATRIX" 0
   [ "$status" -eq 0 ]
   [ "$(sed -n 's/^any-jobs=//p' "$MATRIX_OUTPUT")" = false ]
-  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$empty" ]
+  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$EMPTY_MATRIX" ]
 }
 
 @test "system matrix optimization merges only beneficial static groups" {
-  local matrix='{"include":[{"drvPath":"/nix/store/00000000000000000000000000000000-configurations.drv","system":"x86_64-linux","name":"configurations","os":["ubuntu-latest"],"installables":"/nix/store/00000000000000000000000000000000-configurations.drv^*"},{"drvPath":"/nix/store/11111111111111111111111111111111-eval-tests.drv","system":"x86_64-linux","name":"eval-tests","os":["ubuntu-latest"],"installables":"/nix/store/11111111111111111111111111111111-eval-tests.drv^*"},{"drvPath":"/nix/store/22222222222222222222222222222222-quality.drv","system":"x86_64-linux","name":"quality","os":["ubuntu-latest"],"installables":"/nix/store/22222222222222222222222222222222-quality.drv^*"}]}'
+  local matrix
+  matrix=$(optimizer_matrix configurations eval-tests quality)
 
   run_hestia_matrix_optimization "$matrix"
   [ "$status" -eq 0 ]
@@ -150,7 +160,8 @@ SH
 }
 
 @test "system matrix optimization falls back after a dry-run failure" {
-  local matrix='{"include":[{"drvPath":"/nix/store/00000000000000000000000000000000-configurations.drv","system":"x86_64-linux","name":"configurations","os":["ubuntu-latest"],"installables":"/nix/store/00000000000000000000000000000000-configurations.drv^*"},{"drvPath":"/nix/store/11111111111111111111111111111111-eval-tests.drv","system":"x86_64-linux","name":"eval-tests","os":["ubuntu-latest"],"installables":"/nix/store/11111111111111111111111111111111-eval-tests.drv^*"}]}'
+  local matrix
+  matrix=$(optimizer_matrix configurations eval-tests)
 
   run_hestia_matrix_optimization "$matrix" 1
   [ "$status" -eq 0 ]
@@ -160,10 +171,9 @@ SH
 }
 
 @test "system matrix optimization skips Nix for empty and single groups" {
-  local matrix
-  for matrix in \
-    '{"include":[]}' \
-    '{"include":[{"drvPath":"/nix/store/00000000000000000000000000000000-only.drv","system":"x86_64-linux","name":"only","os":["ubuntu-latest"],"installables":"/nix/store/00000000000000000000000000000000-only.drv^*"}]}'; do
+  local matrix single
+  single=$(optimizer_matrix only)
+  for matrix in "$EMPTY_MATRIX" "$single"; do
     run_hestia_matrix_optimization "$matrix" 42
     [ "$status" -eq 0 ]
     [[ $output != *"optimization skipped"* ]]
@@ -208,22 +218,19 @@ SH
 }
 
 @test "system matrix validation requires a matching manifest registration" {
-  local linux='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
 
-  run_hestia_matrix_validation "$linux" 0
+  run_hestia_matrix_validation "$LINUX_MATRIX" 0
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
 
-  run_hestia_matrix_validation "$linux" 12 x86_64-linux false
+  run_hestia_matrix_validation "$LINUX_MATRIX" 12 x86_64-linux false
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia any-jobs output does not match its matrix"* ]]
 }
 
 @test "system matrix validation rejects malformed, mixed, and oversized inputs" {
-  local empty='{"include":[]}'
-  local linux='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
   local incomplete='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux"}]}'
-  local invalid_os='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":"ubuntu-latest","installables":"/nix/store/linux-a.drv^*"}]}'
+  local invalid_os
   local mixed='{"include":[{"drvPath":"/nix/store/darwin-a.drv","system":"aarch64-darwin","name":"darwin-a","os":["macos-15"],"installables":"/nix/store/darwin-a.drv^*"}]}'
   local duplicate='{"include":[{"drvPath":"/nix/store/shared.drv","system":"x86_64-linux","name":"first","os":["ubuntu-latest"],"installables":"/nix/store/shared.drv^*"},{"drvPath":"/nix/store/shared.drv","system":"x86_64-linux","name":"second","os":["ubuntu-latest"],"installables":"/nix/store/shared.drv^*"}]}'
   local oversized
@@ -240,6 +247,7 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia matrix row has invalid build fields"* ]]
 
+  invalid_os=$(jq -c '.include[0].os = "ubuntu-latest"' <<<"$LINUX_MATRIX")
   run_hestia_matrix_validation "$invalid_os" 1
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia matrix row has invalid build fields"* ]]
@@ -257,19 +265,19 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia matrix exceeds 256 rows"* ]]
 
-  run_hestia_matrix_validation "$empty" latest
+  run_hestia_matrix_validation "$EMPTY_MATRIX" latest
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
 
-  run_hestia_matrix_validation "$linux" 18446744073709551615
+  run_hestia_matrix_validation "$LINUX_MATRIX" 18446744073709551615
   [ "$status" -eq 0 ]
   [ "$(sed -n 's/^manifest-version=//p' "$MATRIX_OUTPUT")" = 18446744073709551615 ]
 
-  run_hestia_matrix_validation "$linux" 18446744073709551616
+  run_hestia_matrix_validation "$LINUX_MATRIX" 18446744073709551616
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
 
-  run_hestia_matrix_validation "$linux" 1 x86_64-linux true 20
+  run_hestia_matrix_validation "$LINUX_MATRIX" 1 x86_64-linux true 20
   [ "$status" -ne 0 ]
   [[ "$output" == *"Hestia matrix exceeds the GitHub job output limit"* ]]
 }
