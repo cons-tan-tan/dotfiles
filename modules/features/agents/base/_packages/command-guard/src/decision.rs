@@ -954,11 +954,7 @@ fn render_findings(findings: &[Finding], kind: FindingKind) -> String {
 }
 
 fn synthetic_from(words: &[Word]) -> Option<SimpleCommand> {
-    (!words.is_empty()).then(|| SimpleCommand {
-        words: words.to_vec(),
-        redirects: Vec::new(),
-        source: 0..0,
-    })
+    (!words.is_empty()).then(|| SimpleCommand::from_words(words.to_vec()))
 }
 
 fn unwrap_command_builtin(words: &[Word]) -> Result<Option<SimpleCommand>> {
@@ -1735,10 +1731,7 @@ fn fd_command(
             FdExecutionMode::Batch => Word::dynamic(),
         });
     }
-    Ok((
-        synthetic_from(&command_words).expect("fd command is non-empty"),
-        index,
-    ))
+    Ok((SimpleCommand::from_words(command_words), index))
 }
 
 fn decode_static_fd_template(mut value: &str) -> Option<String> {
@@ -1950,7 +1943,7 @@ fn find_exec_commands(words: &[Word]) -> Result<Vec<SimpleCommand>> {
                 _ => word.clone(),
             })
             .collect::<Vec<_>>();
-        commands.push(synthetic_from(&command_words).expect("find command is non-empty"));
+        commands.push(SimpleCommand::from_words(command_words));
         index += 1;
     }
     Ok(commands)
@@ -2026,7 +2019,7 @@ fn unwrap_nix_run(words: &[Word], grammar: &CommandGrammar) -> Result<Option<Sim
     })?;
     let mut resolved = vec![Word::synthetic(executable)];
     resolved.extend_from_slice(&words[argument_index..]);
-    Ok(synthetic_from(&resolved))
+    Ok(Some(SimpleCommand::from_words(resolved)))
 }
 
 fn static_word<'a>(word: &'a Word, context: &str) -> Result<&'a str> {

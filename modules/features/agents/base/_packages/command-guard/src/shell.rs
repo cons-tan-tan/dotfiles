@@ -122,8 +122,12 @@ pub(crate) fn is_shell_assignment(value: &str) -> bool {
 
 impl SimpleCommand {
     pub fn synthetic(words: impl IntoIterator<Item = String>) -> Self {
+        Self::from_words(words.into_iter().map(Word::synthetic).collect())
+    }
+
+    pub(crate) fn from_words(words: Vec<Word>) -> Self {
         Self {
-            words: words.into_iter().map(Word::synthetic).collect(),
+            words,
             redirects: Vec::new(),
             source: 0..0,
         }
