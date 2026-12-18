@@ -39,31 +39,26 @@ cleanup_active_stage() {
   trap - EXIT HUP INT TERM
 
   if [[ -n $rollback_target ]]; then
-    if ((rollback_remove_target)); then
+    if [[ -z $backup ]]; then
       remove_tree "$rollback_target"
-    elif [[ -n $rollback_source && -d $rollback_source ]]; then
-      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete --delay-updates -- "$rollback_source/" "$rollback_target/"; then
-        echo "windows-companion-deploy: rollback failed; recovery snapshot kept at $rollback_source" >&2
+    elif [[ -d $backup/original ]]; then
+      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete --delay-updates -- "$backup/original/" "$rollback_target/"; then
+        echo "windows-companion-deploy: rollback failed; recovery snapshot kept at $backup/original" >&2
         restored=0
         status=1
       fi
     fi
   fi
-  if [[ -n $active_stage && -e $active_stage ]]; then
-    remove_tree "$active_stage"
-  fi
-  if ((restored)) && [[ -n $active_backup && -e $active_backup ]]; then
-    remove_tree "$active_backup"
+  remove_tree "$stage"
+  if ((restored)); then
+    remove_tree "$backup"
   fi
   exit "$status"
 }
 
 arm_stage_cleanup() {
-  active_stage=$1
-  active_backup=
-  rollback_source=
+  backup=
   rollback_target=
-  rollback_remove_target=0
   trap cleanup_active_stage EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -121,7 +116,7 @@ while IFS=$'\t' read -r source destination mode; do
     exit 1
   fi
   stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
-  arm_stage_cleanup "$stage"
+  arm_stage_cleanup
   if ! install -m "$mode" -- "$source" "$stage"; then
     exit 1
   fi
@@ -140,7 +135,7 @@ while IFS= read -r tree; do
   fi
   staging_prefix="${target%/*}/.${target##*/}"
   stage=$(mktemp -d "$staging_prefix.new.XXXXXX")
-  arm_stage_cleanup "$stage"
+  arm_stage_cleanup
   rsync_args=(-aL --chmod=u+w --delete --delete-excluded)
   while IFS= read -r exclude; do
     rsync_args+=("--exclude=$exclude")
@@ -148,17 +143,14 @@ while IFS= read -r tree; do
   if ! "$rsync_bin" "${rsync_args[@]}" -- "$source/" "$stage/"; then
     exit 1
   fi
-  backup=$(mktemp -d "$staging_prefix.backup.XXXXXX")
-  active_backup=$backup
   if [[ -e $target ]]; then
+    backup=$(mktemp -d "$staging_prefix.backup.XXXXXX")
     mkdir -- "$backup/original"
     if ! "$rsync_bin" -a --delete -- "$target/" "$backup/original/"; then
       exit 1
     fi
-    rollback_source="$backup/original"
   else
     mkdir -- "$target"
-    rollback_remove_target=1
   fi
   rollback_target=$target
 
