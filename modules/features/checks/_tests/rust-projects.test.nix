@@ -30,11 +30,7 @@ let
   );
   invalidAdvisoryOnlyProjects = map (project: project.name) (
     builtins.filter (
-      project:
-      project.manifest != null
-      || project.buildVariants != [ ]
-      || project.clippyVariants != [ ]
-      || project.packages != { }
+      project: project.manifest != null || project.buildVariants != [ ] || project.clippyVariants != [ ]
     ) advisoryOnlyProjects
   );
 

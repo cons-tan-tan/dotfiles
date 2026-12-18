@@ -14,22 +14,18 @@ in
     path = "modules/features/security/dpapi/_packages/wsl-dpapi/Cargo.lock";
     ignoredAdvisories = [ ];
   };
-  packages.default = package;
   buildVariants = [
     {
-      name = "windows";
       checkName = "wsl-dpapi-windows-rust";
       inherit package;
     }
     {
-      name = "native-tests";
       checkName = "wsl-dpapi-native-tests-rust";
       package = nativeTests;
     }
   ];
   clippyVariants = [
     {
-      name = "native-tests";
       checkName = "wsl-dpapi-native-tests";
       package = nativeTests;
       clippyFlags = [ "--all-targets" ];

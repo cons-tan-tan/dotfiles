@@ -5,9 +5,6 @@ let
     inherit (package) core;
     inherit (pkgs.dotfilesPackages) curl-fetch;
   };
-  packages = package // {
-    check = checkPackage;
-  };
 in
 {
   name = "safe-fetch";
@@ -20,17 +17,14 @@ in
     path = "modules/features/network/curl/_packages/safe-fetch/Cargo.lock";
     ignoredAdvisories = [ ];
   };
-  inherit packages;
   buildVariants = [
     {
-      name = "default";
       checkName = "safe-fetch-rust";
       package = checkPackage;
     }
   ];
   clippyVariants = [
     {
-      name = "default";
       checkName = "safe-fetch";
       package = package.core;
       clippyFlags = [

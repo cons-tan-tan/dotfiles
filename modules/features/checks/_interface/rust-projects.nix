@@ -46,17 +46,14 @@ let
         path = "${directory}/Cargo.lock";
         ignoredAdvisories = [ ];
       };
-      packages.default = package;
       buildVariants = [
         {
-          name = "default";
           checkName = "${name}-rust";
           inherit package;
         }
       ];
       clippyVariants = [
         {
-          name = "default";
           checkName = name;
           inherit package clippyFlags;
         }
@@ -88,7 +85,6 @@ in
     duplicates
     inventory
     inventoryDiff
-    projectFiles
     projects
     ;
 }

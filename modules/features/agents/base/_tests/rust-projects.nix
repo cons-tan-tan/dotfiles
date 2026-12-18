@@ -29,7 +29,6 @@ in
       path = "modules/features/agents/base/_packages/shellfirm/Cargo.lock";
       ignoredAdvisories = [ ];
     };
-    packages = { };
     buildVariants = [ ];
     clippyVariants = [ ];
   }
