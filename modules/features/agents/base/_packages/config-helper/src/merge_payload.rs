@@ -29,12 +29,12 @@ pub fn parse(bytes: &[u8], path: &Path) -> Result<MergePayload> {
             error.column()
         ))
     })?;
-    let mut root = value.as_object().cloned().ok_or_else(|| {
-        AppError::new(format!(
+    let Value::Object(mut root) = value else {
+        return Err(AppError::new(format!(
             "agent-config-helper: merge payload in {} must be a JSON object",
             path.display()
-        ))
-    })?;
+        )));
+    };
 
     let delete_paths = match root.remove(DELETE_CONTROL) {
         Some(value) => parse_delete_paths(&value, path)?,
