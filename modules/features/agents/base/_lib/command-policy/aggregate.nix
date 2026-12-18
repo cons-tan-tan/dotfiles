@@ -48,10 +48,10 @@ let
           inherit owner path;
         }
       ];
-  ownership = lib.concatMap (entry: ownedLeaves entry.owner [ ] entry.policy) checked;
-  isPrefix =
-    left: right:
-    builtins.length left <= builtins.length right && lib.take (builtins.length left) right == left;
+  leavesByEntry = map (entry: ownedLeaves entry.owner [ ] entry.policy) checked;
+  ownership = builtins.concatLists leavesByEntry;
+  duplicateOwners = duplicates owners;
+  inherit (lib.lists) hasPrefix;
   conflicts = lib.concatMap (
     left:
     map
@@ -64,7 +64,8 @@ let
       })
       (
         builtins.filter (
-          right: left.owner < right.owner && (isPrefix left.path right.path || isPrefix right.path left.path)
+          right:
+          left.owner < right.owner && (hasPrefix left.path right.path || hasPrefix right.path left.path)
         ) ownership
       )
   ) ownership;
@@ -72,11 +73,12 @@ let
     conflict:
     "${lib.concatStringsSep "." conflict.path} (${lib.concatStringsSep " and " conflict.owners})";
 in
-assert lib.assertMsg (duplicates owners == [ ])
-  "agent-command-policy contains duplicate owners: ${lib.concatStringsSep ", " (duplicates owners)}";
+assert lib.assertMsg (
+  duplicateOwners == [ ]
+) "agent-command-policy contains duplicate owners: ${lib.concatStringsSep ", " duplicateOwners}";
 assert lib.assertMsg (lib.all (
-  entry: ownedLeaves entry.owner [ ] entry.policy != [ ]
-) checked) "agent-command-policy fragments must own at least one policy leaf";
+  leaves: leaves != [ ]
+) leavesByEntry) "agent-command-policy fragments must own at least one policy leaf";
 assert lib.assertMsg (conflicts == [ ])
   "agent-command-policy ownership conflicts: ${lib.concatStringsSep ", " (map formatConflict conflicts)}";
 {
