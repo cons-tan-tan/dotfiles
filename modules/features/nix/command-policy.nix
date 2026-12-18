@@ -27,12 +27,33 @@ let
 
   # Executable-wide option arities used for syntax-aware scanning. Some options
   # are only valid for selected subcommands; semantic policy owns that decision.
-  nixKnownOptions = {
-    "--accept-flake-config" = 0;
+  commonOptions = {
+    "--log-format" = 1;
+    "--option" = 2;
+    "--quiet" = 0;
+    "--verbose" = 0;
+    "-v" = 0;
+  };
+
+  expressionOptions = commonOptions // {
     "--arg" = 2;
     "--arg-from-file" = 2;
     "--arg-from-stdin" = 1;
     "--argstr" = 2;
+    "-I" = 1;
+  };
+
+  legacyBuildSettings = expressionOptions // {
+    "--cores" = 1;
+    "--max-jobs" = 1;
+    "--max-silent-time" = 1;
+    "--repair" = 0;
+    "--timeout" = 1;
+    "-j" = 1;
+  };
+
+  nixKnownOptions = expressionOptions // {
+    "--accept-flake-config" = 0;
     "--commit-lock-file" = 0;
     "--debug" = 0;
     "--debugger" = 0;
@@ -44,19 +65,16 @@ let
     "--impure" = 0;
     "--include" = 1;
     "--inputs-from" = 1;
-    "--log-format" = 1;
     "--no-registries" = 0;
     "--no-update-lock-file" = 0;
     "--no-write-lock-file" = 0;
     "--offline" = 0;
-    "--option" = 2;
     "--override-flake" = 2;
     "--override-input" = 2;
     "--output-lock-file" = 1;
     "--print-build-logs" = 0;
     "--priority" = 1;
     "--profile" = 1;
-    "--quiet" = 0;
     "--recreate-lock-file" = 0;
     "--reference-lock-file" = 1;
     "--refresh" = 0;
@@ -64,24 +82,16 @@ let
     "--stdin" = 0;
     "--store" = 1;
     "--update-input" = 1;
-    "--verbose" = 0;
-    "-I" = 1;
     "-L" = 0;
     "-f" = 1;
-    "-v" = 0;
   };
 
-  nixEnvOptions = {
+  nixEnvOptions = legacyBuildSettings // {
     "--always" = 0;
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
     "--attr" = 1;
     "--attr-path" = 0;
     "--available" = 0;
     "--compare-versions" = 0;
-    "--cores" = 1;
     "--description" = 0;
     "--drv-path" = 0;
     "--dry-run" = 0;
@@ -98,30 +108,21 @@ let
     "--keep-failed" = 0;
     "--keep-going" = 0;
     "--leq" = 0;
-    "--log-format" = 1;
     "--lt" = 0;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
     "--meta" = 0;
     "--no-build-output" = 0;
     "--no-name" = 0;
-    "--option" = 2;
     "--out-path" = 0;
     "--prebuilt-only" = 0;
     "--preserve-installed" = 0;
     "--profile" = 1;
-    "--quiet" = 0;
     "--readonly-mode" = 0;
     "--remove-all" = 0;
-    "--repair" = 0;
     "--status" = 0;
     "--system" = 0;
     "--system-filter" = 1;
-    "--timeout" = 1;
-    "--verbose" = 0;
     "--xml" = 0;
     "-A" = 1;
-    "-I" = 1;
     "-K" = 0;
     "-P" = 0;
     "-Q" = 0;
@@ -129,47 +130,26 @@ let
     "-b" = 0;
     "-c" = 0;
     "-f" = 1;
-    "-j" = 1;
     "-k" = 0;
     "-p" = 1;
     "-r" = 0;
     "-s" = 0;
-    "-v" = 0;
   };
 
-  commonLegacyOptions = {
-    "--log-format" = 1;
-    "--option" = 2;
-    "--quiet" = 0;
-    "--verbose" = 0;
-    "-v" = 0;
-  };
-
-  legacyEvaluatorOptions = commonLegacyOptions // {
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
+  legacyEvaluatorOptions = legacyBuildSettings // {
     "--attr" = 1;
-    "--cores" = 1;
     "--eval-store" = 1;
     "--expr" = 0;
     "--file" = 1;
     "--include" = 1;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
     "--override-flake" = 2;
-    "--repair" = 0;
     "--store" = 1;
-    "--timeout" = 1;
     "-A" = 1;
     "-E" = 0;
-    "-I" = 1;
     "-f" = 1;
-    "-j" = 1;
   };
 
-  legacyBuildOptions = legacyEvaluatorOptions // {
+  buildAndShellOptions = legacyEvaluatorOptions // {
     "--drv-link" = 1;
     "--exclude" = 1;
     "--keep" = 1;
@@ -177,23 +157,12 @@ let
     "-o" = 1;
   };
 
-  nixStoreOptions = commonLegacyOptions // {
-    "--arg" = 2;
-    "--arg-from-file" = 2;
-    "--arg-from-stdin" = 1;
-    "--argstr" = 2;
+  nixStoreOptions = legacyBuildSettings // {
     "--add-root" = 1;
     "--binding" = 1;
-    "--cores" = 1;
     "--max-freed" = 1;
-    "--max-jobs" = 1;
-    "--max-silent-time" = 1;
-    "--repair" = 0;
     "--store" = 1;
-    "--timeout" = 1;
-    "-I" = 1;
     "-b" = 1;
-    "-j" = 1;
   };
 
   stage =
@@ -329,7 +298,7 @@ in
             };
 
             "nix-build" = {
-              options = legacyBuildOptions // {
+              options = buildAndShellOptions // {
                 "--dry-run" = 0;
                 "--no-out-link" = 0;
               };
@@ -353,7 +322,7 @@ in
             };
 
             "nix-shell" = {
-              options = legacyBuildOptions // {
+              options = buildAndShellOptions // {
                 "--command" = 1;
                 "--packages" = 0;
                 "--pure" = 0;
@@ -367,7 +336,7 @@ in
             };
 
             "nix-channel" = {
-              options = commonLegacyOptions;
+              options = commonOptions;
               inherit terminalOptions;
               stages = [
                 (stage {
@@ -386,7 +355,7 @@ in
             };
 
             "nix-collect-garbage" = {
-              options = commonLegacyOptions // {
+              options = commonOptions // {
                 "--dry-run" = 0;
                 "--max-freed" = 1;
               };
