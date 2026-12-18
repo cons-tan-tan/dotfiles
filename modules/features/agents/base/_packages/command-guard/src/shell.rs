@@ -673,8 +673,7 @@ fn extract_word(node: Node<'_>, source: &[u8]) -> Result<Word> {
     let raw = std::str::from_utf8(bytes)
         .map_err(|_| GuardError::Parser("shell command is not valid UTF-8".to_owned()))?;
     let may_split = dynamic_word_may_split(raw);
-    let dynamic = contains_dynamic(node) || contains_unquoted_shell_expansion(raw) || may_split;
-    let value = if dynamic {
+    let value = if may_split || contains_dynamic(node) {
         WordValue::Dynamic
     } else {
         WordValue::Static(decode_shell_literal(raw)?)
@@ -690,75 +689,63 @@ fn extract_word(node: Node<'_>, source: &[u8]) -> Result<Word> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuoteState {
+    Unquoted,
+    Single,
+    Double,
+    Ansi,
+}
+
 fn dynamic_word_may_split(raw: &str) -> bool {
-    if contains_unquoted_shell_expansion(raw) {
-        return true;
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
-    let chars = raw.chars().collect::<Vec<_>>();
-    let mut state = State::Unquoted;
-    let mut index = 0;
-    while index < chars.len() {
-        let current = chars[index];
-        match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
-                '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
-                    index += 1;
-                }
-                '$' | '`' => return true,
-                '<' | '>' if chars.get(index + 1) == Some(&'(') => return true,
-                '\\' => index += 1,
-                _ => {}
-            },
-            State::Single => {
-                if current == '\'' {
-                    state = State::Unquoted;
+    let mut chars = raw.char_indices();
+    let mut state = QuoteState::Unquoted;
+    let mut bracket_start = None;
+    let mut brace_starts = Vec::new();
+    while let Some((index, current)) = chars.next() {
+        let rest = chars.as_str();
+        match (state, current) {
+            (QuoteState::Unquoted, '\'') => state = QuoteState::Single,
+            (QuoteState::Unquoted, '"') => state = QuoteState::Double,
+            (QuoteState::Unquoted, '$') if rest.starts_with('\'') => {
+                state = QuoteState::Ansi;
+                chars.next();
+            }
+            (QuoteState::Single | QuoteState::Ansi, '\'') | (QuoteState::Double, '"') => {
+                state = QuoteState::Unquoted
+            }
+            (QuoteState::Unquoted | QuoteState::Double | QuoteState::Ansi, '\\') => {
+                chars.next();
+            }
+            (QuoteState::Unquoted, '$' | '`' | '*' | '?') => return true,
+            (QuoteState::Unquoted, '<' | '>') if rest.starts_with('(') => return true,
+            (QuoteState::Unquoted, '[') => bracket_start = Some(index),
+            (QuoteState::Unquoted, ']') if bracket_start.is_some_and(|start| index > start + 1) => {
+                return true;
+            }
+            (QuoteState::Unquoted, '{') => brace_starts.push(index),
+            (QuoteState::Unquoted, '}') => {
+                if let Some(start) = brace_starts.pop() {
+                    let body = &raw[start + 1..index];
+                    if body.contains(',') || body.contains("..") {
+                        return true;
+                    }
                 }
             }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
-                '\\' => index += 1,
-                '$' if chars.get(index + 1) == Some(&'@') => return true,
-                '$' if chars
-                    .get(index + 1)
-                    .is_some_and(|value| matches!(*value, '=' | '^')) =>
+            (QuoteState::Double, '$') => {
+                if rest.starts_with(['@', '=', '^']) {
+                    return true;
+                }
+                if let Some((body, _)) = rest.strip_prefix('{').and_then(|s| s.split_once('}'))
+                    && (body.starts_with(['@', '(', '=', '^'])
+                        || body.contains("[@]")
+                        || (body.starts_with('!') && body.ends_with('@')))
                 {
                     return true;
                 }
-                '$' if chars.get(index + 1) == Some(&'{') => {
-                    if let Some(end) = chars[index + 2..].iter().position(|value| *value == '}') {
-                        let body = chars[index + 2..index + 2 + end].iter().collect::<String>();
-                        if body.starts_with('@')
-                            || body.contains("[@]")
-                            || (body.starts_with('!') && body.ends_with('@'))
-                            || body.starts_with('(')
-                            || body.starts_with('=')
-                            || body.starts_with('^')
-                        {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            State::Ansi => match current {
-                '\'' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
+            }
+            _ => {}
         }
-        index += 1;
     }
     false
 }
@@ -780,87 +767,19 @@ fn contains_dynamic(node: Node<'_>) -> bool {
     node.named_children(&mut cursor).any(contains_dynamic)
 }
 
-fn contains_unquoted_shell_expansion(raw: &str) -> bool {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
-    let chars = raw.chars().collect::<Vec<_>>();
-    let mut state = State::Unquoted;
-    let mut bracket_start = None;
-    let mut brace_starts = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let current = chars[index];
-        match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
-                '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
-                    index += 1;
-                }
-                '\\' => index += 1,
-                '*' | '?' => return true,
-                '[' => bracket_start = Some(index),
-                ']' if bracket_start.is_some_and(|start| index > start + 1) => return true,
-                '{' => brace_starts.push(index),
-                '}' => {
-                    if let Some(start) = brace_starts.pop() {
-                        let body = &chars[start + 1..index];
-                        if body.contains(&',') || body.windows(2).any(|pair| pair == ['.', '.']) {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            State::Single => {
-                if current == '\'' {
-                    state = State::Unquoted;
-                }
-            }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
-            State::Ansi => match current {
-                '\'' => state = State::Unquoted,
-                '\\' => index += 1,
-                _ => {}
-            },
-        }
-        index += 1;
-    }
-    false
-}
-
 fn decode_shell_literal(raw: &str) -> Result<String> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum State {
-        Unquoted,
-        Single,
-        Double,
-        Ansi,
-    }
-
     let chars = raw.chars().collect::<Vec<_>>();
     let mut output = String::new();
-    let mut state = State::Unquoted;
+    let mut state = QuoteState::Unquoted;
     let mut index = 0;
     while index < chars.len() {
         let current = chars[index];
         match state {
-            State::Unquoted => match current {
-                '\'' => state = State::Single,
-                '"' => state = State::Double,
+            QuoteState::Unquoted => match current {
+                '\'' => state = QuoteState::Single,
+                '"' => state = QuoteState::Double,
                 '$' if chars.get(index + 1) == Some(&'\'') => {
-                    state = State::Ansi;
+                    state = QuoteState::Ansi;
                     index += 1;
                 }
                 '\\' => {
@@ -874,15 +793,15 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
                 }
                 _ => output.push(current),
             },
-            State::Single => {
+            QuoteState::Single => {
                 if current == '\'' {
-                    state = State::Unquoted;
+                    state = QuoteState::Unquoted;
                 } else {
                     output.push(current);
                 }
             }
-            State::Double => match current {
-                '"' => state = State::Unquoted,
+            QuoteState::Double => match current {
+                '"' => state = QuoteState::Unquoted,
                 '\\' => {
                     index += 1;
                     let escaped = chars.get(index).ok_or_else(|| {
@@ -897,9 +816,9 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
                 }
                 _ => output.push(current),
             },
-            State::Ansi => {
+            QuoteState::Ansi => {
                 if current == '\'' {
-                    state = State::Unquoted;
+                    state = QuoteState::Unquoted;
                 } else if current == '\\' {
                     index += 1;
                     let escaped = chars.get(index).ok_or_else(|| {
@@ -946,7 +865,7 @@ fn decode_shell_literal(raw: &str) -> Result<String> {
         }
         index += 1;
     }
-    if state != State::Unquoted {
+    if state != QuoteState::Unquoted {
         return Err(GuardError::Parser(
             "shell word has an unclosed quote".to_owned(),
         ));
@@ -1072,10 +991,26 @@ mod tests {
             );
         }
         for raw in ["to[ol]", "r*", "trash-empt?", "r{m..m}", "r{m,{x}}"] {
-            assert!(contains_unquoted_shell_expansion(raw), "{raw}");
+            assert!(dynamic_word_may_split(raw), "{raw}");
         }
         for raw in ["[", "'to[ol]'", "\"r*\"", "trash\\-empt\\?", "r\\{m..m\\}"] {
-            assert!(!contains_unquoted_shell_expansion(raw), "{raw}");
+            assert!(!dynamic_word_may_split(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn distinguishes_quoted_scalars_from_multiword_expansions() {
+        for raw in ["$name", r#""$@""#, r#""${args[@]}""#, r#""$=name""#, "[あ]"] {
+            assert!(dynamic_word_may_split(raw), "{raw}");
+        }
+        for raw in [
+            "'$name'",
+            r#""$name""#,
+            r#""${args[0]}""#,
+            r"$'\x72\x6d'",
+            r"\*",
+        ] {
+            assert!(!dynamic_word_may_split(raw), "{raw}");
         }
     }
 
