@@ -20,10 +20,10 @@ let
     builtins.seq validation { inherit fixture path; };
 
   mkCheck =
-    entry:
+    { fixture, path }:
     let
-      inherit (entry) fixture path;
-      inherit (fixture.meta) checkName execution hestiaGroup;
+      inherit (fixture.meta) checkName hestiaGroup;
+      isBuild = fixture.meta.execution == "build";
       positiveResult = lib.debug.throwTestFailures {
         failures = lib.debug.runTests fixture.tests;
       };
@@ -112,24 +112,15 @@ let
     in
     {
       name = checkName;
-      inherit execution;
-      value = check;
-      buildEntry = ciCheck.buildEntry (ciCheck.targets.linux hestiaGroup) check;
+      inherit isBuild;
+      value = if isBuild then ciCheck.buildEntry (ciCheck.targets.linux hestiaGroup) check else check;
     };
 
   entries = map loadEntry moduleSuiteFiles;
   identitiesValid = protocol.validateSuiteIdentities entries;
-  checks = map mkCheck entries;
-  evaluationCompleteChecks = lib.listToAttrs (
-    map (check: {
-      inherit (check) name value;
-    }) (builtins.filter (check: check.execution == "evaluation-complete") checks)
-  );
-  buildEntries = lib.listToAttrs (
-    map (check: {
-      inherit (check) name;
-      value = check.buildEntry;
-    }) (builtins.filter (check: check.execution == "build") checks)
-  );
+  checks = builtins.partition (check: check.isBuild) (map mkCheck entries);
 in
-builtins.seq identitiesValid { inherit buildEntries evaluationCompleteChecks; }
+builtins.seq identitiesValid {
+  buildEntries = lib.listToAttrs checks.right;
+  evaluationCompleteChecks = lib.listToAttrs checks.wrong;
+}
