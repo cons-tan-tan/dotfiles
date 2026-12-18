@@ -30,29 +30,22 @@ let
     assert lib.assertMsg (
       entry ? provenance && lib.elem entry.provenance validProvenance
     ) "agent skill contribution has an invalid provenance";
-    entry;
-  enablePredicate =
-    entry:
-    if entry ? enable then
-      config:
-      let
-        enabled = entry.enable config;
-      in
-      assert lib.assertMsg (builtins.isBool enabled)
-        "agent skill contribution enable predicate must return a boolean";
-      enabled
-    else
-      _: true;
+    lib.nameValuePair entry.name {
+      inherit (entry) definition provenance;
+      enable =
+        config:
+        let
+          enabled = (entry.enable or (_: true)) config;
+        in
+        assert lib.assertMsg (builtins.isBool enabled)
+          "agent skill contribution enable predicate must return a boolean";
+        enabled;
+    };
   checked = map validateEntry entries;
   duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
   duplicateNames = duplicates (map (entry: entry.name) checked);
-  byName = builtins.listToAttrs (map (entry: lib.nameValuePair entry.name entry) checked);
 in
 assert lib.assertMsg (
   duplicateNames == [ ]
 ) "agent skills contain duplicate names: ${lib.concatStringsSep ", " duplicateNames}";
-{
-  definitions = lib.mapAttrs (_: entry: entry.definition) byName;
-  provenance = lib.mapAttrs (_: entry: entry.provenance) byName;
-  enablePredicates = lib.mapAttrs (_: enablePredicate) byName;
-}
+builtins.listToAttrs checked

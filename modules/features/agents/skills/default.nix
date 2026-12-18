@@ -46,14 +46,12 @@ in
           ...
         }:
         let
-          aggregated = import (skillsLib + "/aggregate.nix") {
+          contributions = import (skillsLib + "/aggregate.nix") {
             inherit lib;
           } config.dotfiles.agentSkillContributions;
           # Evaluate predicates here so every deployment target shares the
           # same filtered definitions, including config-dependent skills.
-          enabledDefinitions = lib.filterAttrs (
-            name: _: aggregated.enablePredicates.${name} config
-          ) aggregated.definitions;
+          enabled = lib.filterAttrs (_: entry: entry.enable config) contributions;
           skills = config.dotfiles.agentSkills.externalSkills;
           mkSkillSource = import (skillsLib + "/mk-skill-source.nix") { inherit pkgs; };
 
@@ -61,7 +59,7 @@ in
             name: definition:
             mkSkillSource {
               inherit definition name;
-              provenance = aggregated.provenance.${name};
+              inherit (contributions.${name}) provenance;
             }
           ) skills;
           commitProfiles =
@@ -81,7 +79,7 @@ in
         in
         {
           imports = [ ./_interface/options.nix ];
-          dotfiles.agentSkills.externalSkills = enabledDefinitions;
+          dotfiles.agentSkills.externalSkills = lib.mapAttrs (_: entry: entry.definition) enabled;
           dotfiles.agentSkills.commitProfiles = commitProfiles;
           home.file = lib.mergeAttrsList (map deployTo destinations);
         }
