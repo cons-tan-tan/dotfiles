@@ -29,9 +29,7 @@ SH
 }
 
 @test "Nix package pins the Pi child and managed package directory" {
-  if [[ -z ${PI_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "PI_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture PI_WRAPPER_TEST_PACKAGE "Pi wrapper"
 
   run "$PI_WRAPPER_TEST_PACKAGE/bin/pi" --model package-test
 

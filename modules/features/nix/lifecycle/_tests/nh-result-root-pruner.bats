@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
+
 setup() {
-  if [[ -z ${NH_RESULT_ROOT_PRUNER_BIN:-} ]]; then
-    skip "NH_RESULT_ROOT_PRUNER_BIN is only available in the Nix-backed Bats check"
-  fi
+  require_nix_fixture NH_RESULT_ROOT_PRUNER_BIN "nh result root pruner"
   PRUNER=$NH_RESULT_ROOT_PRUNER_BIN
   export NH_GCROOTS_DIR="$BATS_TEST_TMPDIR/gcroots"
   mkdir -p "$NH_GCROOTS_DIR" "$BATS_TEST_TMPDIR/project/.direnv"

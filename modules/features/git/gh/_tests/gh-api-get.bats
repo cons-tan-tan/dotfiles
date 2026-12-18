@@ -14,9 +14,7 @@ setup() {
 }
 
 @test "extension root keeps the gh extension executable contract" {
-  if [[ -z ${GH_API_GET_EXTENSION_ROOT:-} ]]; then
-    skip "GH_API_GET_EXTENSION_ROOT is only available in the Nix check"
-  fi
+  require_nix_fixture GH_API_GET_EXTENSION_ROOT "gh-api-get extension"
 
   [ -L "$GH_API_GET_EXTENSION_ROOT/gh-api-get" ]
   [ -x "$GH_API_GET_EXTENSION_ROOT/gh-api-get" ]

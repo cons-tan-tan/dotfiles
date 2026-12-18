@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 
+DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
+
 setup() {
-  if [[ -z ${GPG_WSL_AUTH_SOCK_TEST_BIN:-} ]]; then
-    skip "GPG_WSL_AUTH_SOCK_TEST_BIN is only available in the Nix-backed Bats check"
-  fi
+  require_nix_fixture GPG_WSL_AUTH_SOCK_TEST_BIN "WSL GPG socket helper"
   export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 }
 

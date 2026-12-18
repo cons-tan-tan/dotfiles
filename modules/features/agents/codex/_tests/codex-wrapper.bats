@@ -68,9 +68,7 @@ run_wrapper() {
 }
 
 @test "Nix package pins the Codex child instead of using runtime overrides" {
-  if [[ -z ${CODEX_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "CODEX_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture CODEX_WRAPPER_TEST_PACKAGE "Codex wrapper"
 
   run env HERDR_ENV=1 CODEX_BIN=/missing/codex \
     "$CODEX_WRAPPER_TEST_PACKAGE/bin/codex" package-arg

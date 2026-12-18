@@ -1,11 +1,13 @@
 #!/usr/bin/env bats
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  if [[ -z ${NH_CLEANUP_SYSTEMD_PACKAGE:-} ]]; then
+  if [[ $OSTYPE != linux* && -z ${NH_CLEANUP_SYSTEMD_PACKAGE:-} ]]; then
     skip "systemd units are only built on Linux"
   fi
+  require_nix_fixture NH_CLEANUP_SYSTEMD_PACKAGE "nh-clean systemd units"
 
   SERVICE="$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean.service"
   TIMER="$NH_CLEANUP_SYSTEMD_PACKAGE/lib/systemd/system/nh-clean.timer"

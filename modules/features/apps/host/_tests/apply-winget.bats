@@ -96,6 +96,7 @@ run_apply_winget() {
 }
 
 @test "Nix public app pins the Windows home and owner script" {
+  [[ ${HOST_APP_KIND:-} != darwin ]] || skip "Linux only"
   require_nix_fixture APPLY_WINGET_PUBLIC_BIN "Linux apply-winget app"
 
   local public_script

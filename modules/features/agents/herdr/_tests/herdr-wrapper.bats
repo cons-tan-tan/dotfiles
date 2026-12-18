@@ -124,9 +124,7 @@ assert_stub_args() {
 }
 
 @test "Nix package pins both the Herdr child and sleep dependency" {
-  if [[ -z ${HERDR_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "HERDR_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture HERDR_WRAPPER_TEST_PACKAGE "Herdr wrapper"
 
   run env TEST_TMPDIR="$BATS_TEST_TMPDIR" \
     "$HERDR_WRAPPER_TEST_PACKAGE/bin/herdr" package-arg

@@ -50,9 +50,7 @@ apply_with_private_umask() {
 }
 
 @test "public app pins the generated snippet and Rust core" {
-  if [[ -z ${APPLY_NIX_SETTINGS_PUBLIC_BIN:-} ]]; then
-    skip "APPLY_NIX_SETTINGS_PUBLIC_BIN is only available in the Nix check"
-  fi
+  require_nix_fixture APPLY_NIX_SETTINGS_PUBLIC_BIN "public apply-nix-settings app"
 
   local public_script
   public_script="$(readlink -f "$APPLY_NIX_SETTINGS_PUBLIC_BIN")"

@@ -50,9 +50,7 @@ MANIFEST='[{"src":"secrets/demo.conf","dst":".ssh/config.d/50-demo.conf","mode":
 }
 
 @test "public app pins the repository manifest sops and Rust core" {
-  if [[ -z ${APPLY_SECRETS_PUBLIC_BIN:-} ]]; then
-    skip "APPLY_SECRETS_PUBLIC_BIN is only available in the Nix check"
-  fi
+  require_nix_fixture APPLY_SECRETS_PUBLIC_BIN "public apply-secrets app"
 
   local public_script
   public_script="$(readlink -f "$APPLY_SECRETS_PUBLIC_BIN")"

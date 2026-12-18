@@ -73,9 +73,7 @@ SH
 }
 
 @test "Nix package pins the Claude child Node path and Herdr plugin" {
-  if [[ -z ${CLAUDE_WRAPPER_TEST_PACKAGE:-} ]]; then
-    skip "CLAUDE_WRAPPER_TEST_PACKAGE is only available in the Nix check"
-  fi
+  require_nix_fixture CLAUDE_WRAPPER_TEST_PACKAGE "Claude wrapper"
 
   run env HERDR_ENV=1 \
     "$CLAUDE_WRAPPER_TEST_PACKAGE/bin/claude" package-arg
