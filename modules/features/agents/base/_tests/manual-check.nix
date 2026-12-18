@@ -87,14 +87,13 @@ in
             --policy ${guardHook.policyFile}
 
           mkdir -p "$out"
+          rules="$out/effective-shellfirm-rules.txt"
           agent-command-guard --list-effective-shellfirm-rules \
-            --policy ${guardHook.policyFile} \
-            > "$out/effective-shellfirm-rules.txt"
-          test -s "$out/effective-shellfirm-rules.txt"
-          ! rg '^(fs-strict|git-strict|kubernetes-strict):' \
-            "$out/effective-shellfirm-rules.txt"
-          ! rg '^fs:flush_file_content$' "$out/effective-shellfirm-rules.txt"
-          rg '^fs:truncate_zero$' "$out/effective-shellfirm-rules.txt"
+            --policy ${guardHook.policyFile} > "$rules"
+          if rg -e '^(fs-strict|git-strict|kubernetes-strict):' -e '^fs:flush_file_content$' "$rules"; then
+            exit 1
+          fi
+          rg '^fs:truncate_zero$' "$rules"
 
           run_guard() {
             jq --null-input --compact-output \
