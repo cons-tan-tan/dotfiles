@@ -89,6 +89,7 @@ ensure_directory() {
   local relative=$1
   local current=$root
   local component
+  local -a components
   validate_relative "$relative"
   IFS=/ read -r -a components <<<"$relative"
   for component in "${components[@]}"; do
@@ -111,24 +112,26 @@ ensure_directory() {
   done
 }
 
+ensure_parent() {
+  local relative=$1
+  validate_relative "$relative"
+  if [[ $relative == */* ]]; then
+    ensure_directory "${relative%/*}"
+  fi
+}
+
 while IFS= read -r relative; do
   ensure_directory "$relative"
 done < <(jq -er '.directories[] | select(type == "string")' "$manifest")
 
 while IFS=$'\t' read -r source destination mode; do
-  validate_relative "$destination"
-  parent=${destination%/*}
-  if [[ $parent == "$destination" ]]; then
-    parent=.
-  else
-    ensure_directory "$parent"
-  fi
+  ensure_parent "$destination"
   target="$root/$destination"
   if [[ -L $target || -d $target ]]; then
     echo "windows-companion-deploy: unsafe file destination: $target" >&2
     exit 1
   fi
-  stage=$(mktemp "$root/$parent/.deploy-file.XXXXXX")
+  stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
   arm_stage_cleanup "$stage"
   if ! install -m "$mode" -- "$source" "$stage"; then
     exit 1
@@ -140,20 +143,14 @@ done < <(jq -er '.files[] | [.source, .destination, (.mode // "0644")] | @tsv' "
 while IFS= read -r tree; do
   source=$(jq -er '.source' <<<"$tree")
   destination=$(jq -er '.destination' <<<"$tree")
-  validate_relative "$destination"
-  parent=${destination%/*}
-  base=${destination##*/}
-  if [[ $parent == "$destination" ]]; then
-    parent=.
-  else
-    ensure_directory "$parent"
-  fi
+  ensure_parent "$destination"
   target="$root/$destination"
   if [[ -L $target || (-e $target && ! -d $target) ]]; then
     echo "windows-companion-deploy: unsafe tree destination: $target" >&2
     exit 1
   fi
-  stage=$(mktemp -d "$root/$parent/.${base}.new.XXXXXX")
+  staging_prefix="${target%/*}/.${target##*/}"
+  stage=$(mktemp -d "$staging_prefix.new.XXXXXX")
   arm_stage_cleanup "$stage"
   rsync_args=(-aL --chmod=u+w --delete --delete-excluded)
   while IFS= read -r exclude; do
@@ -162,7 +159,7 @@ while IFS= read -r tree; do
   if ! "$rsync_bin" "${rsync_args[@]}" -- "$source/" "$stage/"; then
     exit 1
   fi
-  backup=$(mktemp -d "$root/$parent/.${base}.backup.XXXXXX")
+  backup=$(mktemp -d "$staging_prefix.backup.XXXXXX")
   active_backup=$backup
   if [[ -e $target ]]; then
     mkdir -- "$backup/original"
