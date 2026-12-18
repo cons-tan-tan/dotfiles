@@ -2,8 +2,6 @@
   lib,
   runCommand,
   herdr,
-  version,
-  platforms,
 }:
 let
   # Let Herdr generate its native hooks in a throwaway home.
@@ -14,20 +12,18 @@ let
       homeDir,
       files,
     }:
-    runCommand "herdr-${target}-integration-${version}"
+    runCommand "herdr-${target}-integration-${herdr.version}"
       {
         meta = {
           inherit description;
-          homepage = "https://herdr.dev";
-          inherit (herdr.meta) license;
-          inherit platforms;
+          inherit (herdr.meta) homepage license platforms;
         };
       }
       ''
         # Herdr embeds HOME in Claude's hook template. Keep the build path out of it.
         export HOME=home
         mkdir -p "$HOME/${homeDir}"
-        XDG_CONFIG_HOME="$PWD/$HOME/.config" ${herdr}/bin/herdr integration install ${target} >/dev/null
+        XDG_CONFIG_HOME="$PWD/$HOME/.config" ${lib.getExe herdr} integration install ${target} >/dev/null
         ${lib.concatMapAttrsStringSep "\n" (path: mode: ''
           install -Dm${mode} "$HOME/${homeDir}/${path}" "$out/${path}"
         '') files}
