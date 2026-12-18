@@ -1,34 +1,21 @@
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
+use std::sync::LazyLock;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerPin {
+    version: String,
+    experimental_features: Vec<String>,
+}
+
+static SERVER: LazyLock<ServerPin> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../language-server.json")).expect("language server metadata")
+});
 
 fn node() -> String {
     std::env::var("GHA_DIAG_TEST_NODE").unwrap_or_else(|_| "node".to_owned())
-}
-
-fn language_server_version() -> String {
-    let metadata: Value = serde_json::from_str(include_str!("../language-server.json"))
-        .expect("language server metadata");
-    metadata["version"]
-        .as_str()
-        .expect("language server version")
-        .to_owned()
-}
-
-fn experimental_features() -> Vec<String> {
-    let metadata: Value = serde_json::from_str(include_str!("../language-server.json"))
-        .expect("language server metadata");
-    metadata["experimentalFeatures"]
-        .as_array()
-        .expect("experimental feature inventory")
-        .iter()
-        .map(|feature| {
-            feature
-                .as_str()
-                .expect("experimental feature name")
-                .to_owned()
-        })
-        .collect()
 }
 
 #[test]
@@ -40,10 +27,7 @@ fn reports_versions_without_starting_node() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).expect("UTF-8");
     assert!(stdout.contains(&format!("gha-diag {}", env!("CARGO_PKG_VERSION"))));
-    assert!(stdout.contains(&format!(
-        "@actions/languageserver {}",
-        language_server_version()
-    )));
+    assert!(stdout.contains(&format!("@actions/languageserver {}", SERVER.version)));
 }
 
 #[test]
@@ -87,7 +71,7 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     assert!(!stdout.contains("[enabled ]"));
     assert!(stdout.contains(&format!(
         "Validator: @actions/languageserver {} (experimental=all; fail-on=error)",
-        language_server_version()
+        SERVER.version
     )));
     assert!(stdout.contains("Result: FAIL (exit_code=1, blocking_diagnostics="));
     assert!(stdout.contains("Summary: files=3 workflows=2 actions=1 diagnostics="));
@@ -113,7 +97,7 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     assert!(verbose_stdout.contains(&format!("Tool: gha-diag {}", env!("CARGO_PKG_VERSION"))));
     assert!(verbose_stdout.contains("Language server: @actions/languageserver"));
     assert!(verbose_stdout.contains("Experimental features: all"));
-    for feature in experimental_features() {
+    for feature in &SERVER.experimental_features {
         assert!(verbose_stdout.contains(&format!("[enabled ] {feature}")));
     }
     assert!(verbose_stdout.contains("Failure threshold: error"));
@@ -201,7 +185,7 @@ fn validates_with_the_bundled_language_server() {
     assert_eq!(report["schemaVersion"], "gha-diag-report-v1");
     assert_eq!(
         report["languageServer"]["experimentalFeatures"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
     assert_eq!(
         report["languageServer"]["experimentalFeaturePolicy"]["mode"],
@@ -216,10 +200,7 @@ fn validates_with_the_bundled_language_server() {
             .as_u64()
             .is_some_and(|count| count > 0)
     );
-    assert_eq!(
-        report["languageServer"]["version"],
-        language_server_version()
-    );
+    assert_eq!(report["languageServer"]["version"], SERVER.version);
     assert_eq!(
         report["languageServer"]["bundleReproduction"]["byteForByte"],
         true
@@ -282,7 +263,7 @@ fn validates_with_the_bundled_language_server() {
 
 #[test]
 fn lists_effective_experimental_features_without_starting_node() {
-    let inventory = experimental_features();
+    let inventory = &SERVER.experimental_features;
     let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
         .env("GHA_DIAG_NODE", "/definitely/not/a/node")
         .args(["features", "--format", "json"])
@@ -298,18 +279,11 @@ fn lists_effective_experimental_features_without_starting_node() {
     assert_eq!(report["policy"], "all");
     let features = report["features"].as_array().expect("features");
     assert_eq!(features.len(), inventory.len());
-    assert_eq!(
-        features
-            .iter()
-            .map(|feature| feature["name"].as_str().expect("feature name"))
-            .collect::<Vec<_>>(),
-        inventory.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    assert!(
-        features
-            .iter()
-            .all(|feature| { feature["enabled"] == true && feature["overridden"] == false })
-    );
+    for (feature, name) in features.iter().zip(inventory) {
+        assert_eq!(feature["name"], name.as_str());
+        assert_eq!(feature["enabled"], true);
+        assert_eq!(feature["overridden"], false);
+    }
 
     if let Some(feature) = inventory.first() {
         let overridden = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
@@ -348,7 +322,7 @@ fn lists_effective_experimental_features_without_starting_node() {
 
 #[test]
 fn reports_partial_feature_overrides_without_starting_node() {
-    let inventory = experimental_features();
+    let inventory = &SERVER.experimental_features;
     let Some((disabled, enabled)) = inventory.split_first() else {
         return;
     };
@@ -418,7 +392,7 @@ fn records_default_and_opt_out_feature_policies() {
     );
     assert_eq!(
         enabled_report["languageServer"]["experimentalFeatures"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
 
     let disabled = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
@@ -441,7 +415,7 @@ fn records_default_and_opt_out_feature_policies() {
     );
     assert_eq!(
         disabled_report["languageServer"]["experimentalFeaturePolicy"]["disabled"],
-        serde_json::json!(experimental_features())
+        serde_json::json!(SERVER.experimental_features)
     );
     assert_eq!(
         disabled_report["languageServer"]["experimentalFeatures"],
@@ -475,7 +449,8 @@ fn records_default_and_opt_out_feature_policies() {
 
 #[test]
 fn warnings_are_reported_but_only_fail_at_the_requested_threshold() {
-    if !experimental_features()
+    if !SERVER
+        .experimental_features
         .iter()
         .any(|feature| feature == "blockScalarChompingWarning")
     {
