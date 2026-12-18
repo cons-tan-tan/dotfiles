@@ -137,38 +137,26 @@ impl SafetyPolicy {
         battery: Result<BatteryState, ()>,
         has_active_lease: bool,
     ) -> Option<TripReason> {
-        match battery {
+        let reason = match battery {
             Ok(BatteryState {
                 source: BatterySource::Ac,
                 ..
-            }) => None,
+            }) => return None,
             Ok(BatteryState {
                 source: BatterySource::Battery,
                 percent: Some(percent),
-            }) if percent <= LOW_BATTERY_PERCENT => {
-                let reason = TripReason::LowBattery { percent };
-                if has_active_lease {
-                    self.last_trip = Some(reason.clone());
+            }) => {
+                if percent > LOW_BATTERY_PERCENT {
+                    return None;
                 }
-                Some(reason)
+                TripReason::LowBattery { percent }
             }
-            Ok(BatteryState {
-                source: BatterySource::Battery,
-                percent: None,
-            })
-            | Ok(BatteryState {
-                source: BatterySource::Unknown,
-                ..
-            })
-            | Err(()) => {
-                let reason = TripReason::BatteryUnavailable;
-                if has_active_lease {
-                    self.last_trip = Some(reason.clone());
-                }
-                Some(reason)
-            }
-            Ok(_) => None,
+            _ => TripReason::BatteryUnavailable,
+        };
+        if has_active_lease {
+            self.last_trip = Some(reason.clone());
         }
+        Some(reason)
     }
 
     fn unless_latched(&self, decision: ThermalDecision) -> ThermalDecision {
