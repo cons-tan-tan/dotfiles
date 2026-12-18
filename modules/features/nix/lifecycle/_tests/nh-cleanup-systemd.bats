@@ -23,49 +23,47 @@ setup() {
   SYSTEMCTL_PROBE="$BATS_TEST_TMPDIR/systemctl"
 
   mkdir -p "$SYSTEMCTL_STATE_DIRECTORY"
-  printf '%s\n' \
-    '#!/bin/sh' \
-    'set -eu' \
-    'printf "systemctl %s\n" "$*" >>"$SYSTEMCTL_LOG"' \
-    'command_name=$1' \
-    'if [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/installer.lock" ] && [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/cleanup.lock" ]; then' \
-    '  printf "locks=present\n" >>"$SYSTEMCTL_LOG"' \
-    'fi' \
-    'if [ "$command_name" = daemon-reload ]; then' \
-    '  [ -L "$NH_CLEANUP_TEST_GCROOT.next" ] && printf "next-root=present\n" >>"$SYSTEMCTL_LOG"' \
-    '  [ -f "$NH_CLEANUP_TEST_TARGET_DIRECTORY/nh-clean.service" ] && printf "units=present\n" >>"$SYSTEMCTL_LOG"' \
-    'fi' \
-    'if [ "$command_name" = restart ]; then' \
-    '  if [ -e "$NH_CLEANUP_TEST_GCROOT" ] || [ -L "$NH_CLEANUP_TEST_GCROOT" ]; then' \
-    '    printf "restart-root=present\n" >>"$SYSTEMCTL_LOG"' \
-    '  else' \
-    '    printf "restart-root=absent\n" >>"$SYSTEMCTL_LOG"' \
-    '  fi' \
-    'fi' \
-    'if [ "${SYSTEMCTL_FAIL_COMMAND:-}" = "$command_name" ]; then' \
-    '  exit 42' \
-    'fi' \
-    'case "$command_name" in' \
-    'show)' \
-    '  unit=$4' \
-    '  state_file="$SYSTEMCTL_STATE_DIRECTORY/$unit"' \
-    '  if [ -f "$state_file" ]; then' \
-    '    cat "$state_file"' \
-    '  elif [ "${unit%.timer}" != "$unit" ]; then' \
-    '    printf "active\n"' \
-    '  else' \
-    '    printf "inactive\n"' \
-    '  fi' \
-    '  ;;' \
-    'stop)' \
-    '  printf "inactive\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"' \
-    '  ;;' \
-    'start)' \
-    '  printf "active\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"' \
-    '  ;;' \
-    'esac' \
-    >"$SYSTEMCTL_PROBE"
-  chmod +x "$SYSTEMCTL_PROBE"
+  write_bash_stub "$SYSTEMCTL_PROBE" <<'SH'
+set -eu
+printf "systemctl %s\n" "$*" >>"$SYSTEMCTL_LOG"
+command_name=$1
+if [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/installer.lock" ] && [ -f "$NH_CLEANUP_TEST_LOCK_DIRECTORY/cleanup.lock" ]; then
+  printf "locks=present\n" >>"$SYSTEMCTL_LOG"
+fi
+if [ "$command_name" = daemon-reload ]; then
+  [ -L "$NH_CLEANUP_TEST_GCROOT.next" ] && printf "next-root=present\n" >>"$SYSTEMCTL_LOG"
+  [ -f "$NH_CLEANUP_TEST_TARGET_DIRECTORY/nh-clean.service" ] && printf "units=present\n" >>"$SYSTEMCTL_LOG"
+fi
+if [ "$command_name" = restart ]; then
+  if [ -e "$NH_CLEANUP_TEST_GCROOT" ] || [ -L "$NH_CLEANUP_TEST_GCROOT" ]; then
+    printf "restart-root=present\n" >>"$SYSTEMCTL_LOG"
+  else
+    printf "restart-root=absent\n" >>"$SYSTEMCTL_LOG"
+  fi
+fi
+if [ "${SYSTEMCTL_FAIL_COMMAND:-}" = "$command_name" ]; then
+  exit 42
+fi
+case "$command_name" in
+show)
+  unit=$4
+  state_file="$SYSTEMCTL_STATE_DIRECTORY/$unit"
+  if [ -f "$state_file" ]; then
+    cat "$state_file"
+  elif [ "${unit%.timer}" != "$unit" ]; then
+    printf "active\n"
+  else
+    printf "inactive\n"
+  fi
+  ;;
+stop)
+  printf "inactive\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"
+  ;;
+start)
+  printf "active\n" >"$SYSTEMCTL_STATE_DIRECTORY/$2"
+  ;;
+esac
+SH
 }
 
 invoke_installer() {
