@@ -491,7 +491,7 @@ case ${2-} in
   '@actions/workflow-parser@'*) file=workflow-parser.json ;;
   *) printf 'unexpected pnpm invocation: %s\n' "$*" >&2; exit 1 ;;
 esac
-cp "$METADATA_FIXTURE/$file" /dev/stdout
+cat "$METADATA_FIXTURE/$file"
 SH
   write_bash_stub "$MOCK_BIN/npm" <<'SH'
 set -euo pipefail
