@@ -128,6 +128,32 @@ fn text_output_lists_checked_files_and_a_machine_readable_summary() {
 }
 
 #[test]
+#[cfg(unix)]
+fn starts_the_language_server_with_a_symlinked_tmpdir() {
+    let repository = tempfile::tempdir().expect("repository");
+    let link = repository.path().join("tmp");
+    fs::create_dir(repository.path().join("real")).expect("temporary directory");
+    std::os::unix::fs::symlink("real", &link).expect("TMPDIR symlink");
+    fs::write(
+        repository.path().join("workflow.yaml"),
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+    )
+    .expect("workflow");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        .current_dir(repository.path())
+        .env("TMPDIR", &link)
+        .args(["--node", &node(), "workflow.yaml"])
+        .output()
+        .expect("run gha-diag");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn validates_with_the_bundled_language_server() {
     let repository = tempfile::tempdir().expect("repository");
     let workflows = repository.path().join(".github/workflows");

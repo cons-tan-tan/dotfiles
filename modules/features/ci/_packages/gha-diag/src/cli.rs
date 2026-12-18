@@ -114,14 +114,19 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
 
     let temporary = tempfile::tempdir()
         .map_err(|error| format!("cannot create private temporary directory: {error}"))?;
-    let bundle = temporary.path().join("actions-languageserver.cjs");
+    // Node's permission model denies traversal of symlinks in the entry path.
+    let temporary_home = temporary
+        .path()
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve private temporary directory: {error}"))?;
+    let bundle = temporary_home.join("actions-languageserver.cjs");
     fs::write(&bundle, LANGUAGE_SERVER_BUNDLE)
         .map_err(|error| format!("cannot materialize bundled language server: {error}"))?;
     let environment_node = std::env::var_os("GHA_DIAG_NODE").map(PathBuf::from);
     let requested_node = options.node.as_deref().or(environment_node.as_deref());
     let runtime = inspect_node(
         requested_node,
-        temporary.path(),
+        &temporary_home,
         Duration::from_secs(options.timeout_seconds),
     )?;
 
@@ -129,7 +134,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         &runtime,
         &bundle,
         &root,
-        temporary.path(),
+        &temporary_home,
         Duration::from_secs(options.timeout_seconds),
         options.max_memory_mib,
     )?;
