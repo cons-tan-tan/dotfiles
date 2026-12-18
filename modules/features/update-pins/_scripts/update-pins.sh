@@ -18,32 +18,6 @@ list_targets() {
     "$UPDATE_PINS_REGISTRY"
 }
 
-run_target() {
-  local target=$1
-  local -a update_command
-
-  if ! jq -e --arg target "$target" 'has($target)' \
-    "$UPDATE_PINS_REGISTRY" >/dev/null; then
-    printf 'update-pins: unknown target: %s\n' "$target" >&2
-    return 2
-  fi
-
-  mapfile -d '' -t update_command < <(
-    jq -j --arg target "$target" \
-      '.[$target].command[] | ., "\u0000"' \
-      "$UPDATE_PINS_REGISTRY"
-  )
-  printf 'update-pins: updating %s\n' "$target"
-  "${update_command[@]}"
-}
-
-run_targets() {
-  local target
-  for target in "$@"; do
-    run_target "$target"
-  done
-}
-
 check=false
 list=false
 targets=()
@@ -73,6 +47,7 @@ if ((${#targets[@]} == 0)); then
   mapfile -t targets < <(jq -r 'keys[]' "$UPDATE_PINS_REGISTRY")
 fi
 
+# Validate every target before an updater can have side effects.
 for target in "${targets[@]}"; do
   if ! jq -e --arg target "$target" 'has($target)' \
     "$UPDATE_PINS_REGISTRY" >/dev/null; then
@@ -93,7 +68,13 @@ git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
 
 (
   cd "$work_dir/repo"
-  run_targets "${targets[@]}"
+  for target in "${targets[@]}"; do
+    mapfile -d '' -t update_command < <(
+      jq -j --arg target "$target" '.[$target].command[] | ., "\u0000"' "$UPDATE_PINS_REGISTRY"
+    )
+    printf 'update-pins: updating %s\n' "$target"
+    "${update_command[@]}"
+  done
 )
 
 clone_status=$(git -C "$work_dir/repo" status --short)

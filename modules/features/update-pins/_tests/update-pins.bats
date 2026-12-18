@@ -36,11 +36,13 @@ setup() {
   run "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
+}
 
-  run "$UPDATE_PINS_TEST_BIN" missing
+@test "runner rejects all unknown targets before starting an update" {
+  run "$UPDATE_PINS_TEST_BIN" alpha missing
   [ "$status" -eq 2 ]
   [[ "$output" == *"unknown target: missing"* ]]
-  [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
+  [ ! -s "$UPDATE_PINS_TEST_LOG" ]
 }
 
 @test "runner updates every target in stable name order" {
