@@ -4,12 +4,7 @@ setup() {
   if [[ -z ${GPG_WSL_AUTH_SOCK_TEST_BIN:-} ]]; then
     skip "GPG_WSL_AUTH_SOCK_TEST_BIN is only available in the Nix-backed Bats check"
   fi
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 }
 
 run_helper() {
