@@ -13,20 +13,16 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [
-      awsConfigReconcileTestPackage
-    ];
-    environment = {
-      AWS_CONFIG_RECONCILE_TEST_PACKAGE = awsConfigReconcileTestPackage;
-    };
+  nativeBuildInputs = [
+    awsConfigReconcileTestPackage
+  ];
+  environment = {
+    AWS_CONFIG_RECONCILE_TEST_PACKAGE = awsConfigReconcileTestPackage;
   };
-  shard = {
-    testFiles = [
-      "modules/features/cloud/aws/_tests/aws-config-activation.bats"
-    ];
-    sourceFiles = [
-      "modules/features/cloud/aws/_packages/reconcile-package.nix"
-    ];
-  };
+  testFiles = [
+    "modules/features/cloud/aws/_tests/aws-config-activation.bats"
+  ];
+  sourceFiles = [
+    "modules/features/cloud/aws/_packages/reconcile-package.nix"
+  ];
 }

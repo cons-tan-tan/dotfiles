@@ -75,31 +75,27 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [
-      pkgs.coreutils
-      pkgs.git
-      pkgs.jq
-      pkgs.ripgrep
-      pkgs.zip
-      testPackage
-    ];
-    environment = {
-      CODEX_UPDATE_TEST_BIN = pkgs.lib.getExe updateApp;
-      CODEX_WRAPPER_TEST_PACKAGE = testPackage;
-      CODEX_CONFIG_RECONCILE_TEST_PACKAGE = hooksConfig.reconcile;
-      CODEX_HOOK_STATE_TEST_GENERATOR = hooksConfig.generateState;
-      CODEX_HOOK_STATE_TEST_PAYLOAD = hooksConfig.mergePayload;
-    };
+  nativeBuildInputs = [
+    pkgs.coreutils
+    pkgs.git
+    pkgs.jq
+    pkgs.ripgrep
+    pkgs.zip
+    testPackage
+  ];
+  environment = {
+    CODEX_UPDATE_TEST_BIN = pkgs.lib.getExe updateApp;
+    CODEX_WRAPPER_TEST_PACKAGE = testPackage;
+    CODEX_CONFIG_RECONCILE_TEST_PACKAGE = hooksConfig.reconcile;
+    CODEX_HOOK_STATE_TEST_GENERATOR = hooksConfig.generateState;
+    CODEX_HOOK_STATE_TEST_PAYLOAD = hooksConfig.mergePayload;
   };
-  shard = {
-    testFiles = [
-      "modules/features/agents/codex/_tests/codex-wrapper.bats"
-      "modules/features/agents/codex/_tests/update-app.bats"
-      "modules/features/agents/codex/_tests/hooks-config.bats"
-    ];
-    sourceFiles = [
-      "modules/features/agents/codex/_packages/codex/codex-wrapper.sh"
-    ];
-  };
+  testFiles = [
+    "modules/features/agents/codex/_tests/codex-wrapper.bats"
+    "modules/features/agents/codex/_tests/update-app.bats"
+    "modules/features/agents/codex/_tests/hooks-config.bats"
+  ];
+  sourceFiles = [
+    "modules/features/agents/codex/_packages/codex/codex-wrapper.sh"
+  ];
 }

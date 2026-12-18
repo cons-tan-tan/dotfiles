@@ -24,6 +24,23 @@ let
     "bats-fragment.nix"
     "bats-shard.nix"
   ];
+  mkFragment =
+    {
+      group,
+      testFiles,
+      sourceFiles ? [ ],
+      nativeBuildInputs ? [ ],
+      environment ? { },
+    }:
+    {
+      inherit
+        group
+        testFiles
+        sourceFiles
+        nativeBuildInputs
+        environment
+        ;
+    };
   loadDescriptor =
     source:
     let
@@ -40,17 +57,10 @@ let
         throw "${toString source} must declare a standalone Bats shard"
       else
         descriptor
-    else if
-      builtins.attrNames descriptor == [
-        "fixture"
-        "group"
-        "shard"
-      ]
-      && builtins.isString descriptor.group
-    then
-      descriptor
+    else if builtins.isString (descriptor.group or null) then
+      mkFragment descriptor
     else
-      throw "${toString source} must declare exactly group, fixture, and shard";
+      throw "${toString source} must declare a Bats group";
   descriptors = builtins.partition (descriptor: descriptor ? group) (
     map loadDescriptor descriptorFiles
   );
@@ -62,7 +72,7 @@ let
     id: group:
     let
       members = fragments.${id} or [ ];
-      environments = map (member: member.fixture.environment) members;
+      environments = map (member: member.environment) members;
       duplicateEnvironmentNames = duplicates (lib.concatMap builtins.attrNames environments);
     in
     if duplicateEnvironmentNames != [ ] then
@@ -70,10 +80,10 @@ let
     else
       group
       // {
-        nativeBuildInputs = lib.concatMap (member: member.fixture.nativeBuildInputs) members;
+        nativeBuildInputs = lib.concatMap (member: member.nativeBuildInputs) members;
         environment = lib.mergeAttrsList environments;
-        testFiles = lib.concatMap (member: member.shard.testFiles) members;
-        sourceFiles = lib.concatMap (member: member.shard.sourceFiles) members ++ [
+        testFiles = lib.concatMap (member: member.testFiles) members;
+        sourceFiles = lib.concatMap (member: member.sourceFiles) members ++ [
           "modules/features/checks/_interface/bats/test-helper.bash"
         ];
         platformPredicate = _platform: true;

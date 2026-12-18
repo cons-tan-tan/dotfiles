@@ -19,18 +19,14 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ testPackage ];
-    environment.PI_WRAPPER_TEST_PACKAGE = testPackage;
-  };
-  shard = {
-    testFiles = [
-      "modules/features/agents/pi/_tests/pi-package-manager.bats"
-      "modules/features/agents/pi/_tests/pi-wrapper.bats"
-    ];
-    sourceFiles = [
-      "modules/features/agents/pi/_packages/pi/package-manager.sh"
-      "modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
-    ];
-  };
+  nativeBuildInputs = [ testPackage ];
+  environment.PI_WRAPPER_TEST_PACKAGE = testPackage;
+  testFiles = [
+    "modules/features/agents/pi/_tests/pi-package-manager.bats"
+    "modules/features/agents/pi/_tests/pi-wrapper.bats"
+  ];
+  sourceFiles = [
+    "modules/features/agents/pi/_packages/pi/package-manager.sh"
+    "modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
+  ];
 }

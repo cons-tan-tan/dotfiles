@@ -1,17 +1,13 @@
 { pkgs }:
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = with pkgs; [
-      coreutils
-      git
-      jq
-      yq-go
-    ];
-    environment.DIFIT_UPDATE_TEST_FIXTURE = "1";
-  };
-  shard = {
-    testFiles = [ "modules/features/agents/difit/_tests/update-script.bats" ];
-    sourceFiles = [ "modules/features/agents/difit/_scripts/update.sh" ];
-  };
+  nativeBuildInputs = with pkgs; [
+    coreutils
+    git
+    jq
+    yq-go
+  ];
+  environment.DIFIT_UPDATE_TEST_FIXTURE = "1";
+  testFiles = [ "modules/features/agents/difit/_tests/update-script.bats" ];
+  sourceFiles = [ "modules/features/agents/difit/_scripts/update.sh" ];
 }

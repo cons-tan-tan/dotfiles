@@ -1,14 +1,9 @@
 { pkgs }:
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ pkgs.git ];
-    environment = { };
-  };
-  shard = {
-    testFiles = [ "modules/features/git/ghq-sync/_tests/ghq-fetch-all.bats" ];
-    sourceFiles = [
-      "modules/features/git/ghq-sync/_packages/fetch-all/ghq-fetch-all.sh"
-    ];
-  };
+  nativeBuildInputs = [ pkgs.git ];
+  testFiles = [ "modules/features/git/ghq-sync/_tests/ghq-fetch-all.bats" ];
+  sourceFiles = [
+    "modules/features/git/ghq-sync/_packages/fetch-all/ghq-fetch-all.sh"
+  ];
 }

@@ -1,12 +1,7 @@
 { lib, subjects }:
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ subjects.nixMutationTest ];
-    environment.NIX_MUTATION_TEST_BIN = lib.getExe subjects.nixMutationTest;
-  };
-  shard = {
-    testFiles = [ "modules/features/devshell/_tests/nix-mutation-test.bats" ];
-    sourceFiles = [ ];
-  };
+  nativeBuildInputs = [ subjects.nixMutationTest ];
+  environment.NIX_MUTATION_TEST_BIN = lib.getExe subjects.nixMutationTest;
+  testFiles = [ "modules/features/devshell/_tests/nix-mutation-test.bats" ];
 }

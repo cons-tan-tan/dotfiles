@@ -59,14 +59,10 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ pkgs.jq ];
-    environment = {
-      WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
-    };
+  nativeBuildInputs = [ pkgs.jq ];
+  environment = {
+    WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
   };
-  shard = {
-    testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];
-    sourceFiles = [ "modules/features/windows/_packages/companion-deploy/deploy.sh" ];
-  };
+  testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];
+  sourceFiles = [ "modules/features/windows/_packages/companion-deploy/deploy.sh" ];
 }

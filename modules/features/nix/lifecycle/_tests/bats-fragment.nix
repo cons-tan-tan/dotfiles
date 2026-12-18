@@ -53,43 +53,39 @@ let
 in
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [
-      cleanGrowthRunnerContract
-      cleanGrowthTimeoutRunnerContract
-      resultRootPruner
-      storeGrowthChecker
-    ];
-    environment = {
-      NH_CLEAN_GROWTH_RUNNER_BIN = lib.getExe cleanGrowthRunnerContract;
-      NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN = lib.getExe cleanGrowthTimeoutRunnerContract;
-      NH_DEFAULTS_BIN = lib.getExe nhWithDefaults;
-      NH_RESULT_ROOT_PRUNER_BIN = lib.getExe resultRootPruner;
-      NIX_STORE_GROWTH_CHECKER_BIN = lib.getExe storeGrowthChecker;
-    }
-    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-      NH_CLEANUP_SYSTEMD_PACKAGE = pkgs.callPackage ../_packages/cleanup-systemd {
-        enableTestOverrides = true;
-        homedir = "/home/${username}";
-        inherit username;
-        nh = pkgs.nh;
-        nix = pkgs.nix;
-      };
+  nativeBuildInputs = [
+    cleanGrowthRunnerContract
+    cleanGrowthTimeoutRunnerContract
+    resultRootPruner
+    storeGrowthChecker
+  ];
+  environment = {
+    NH_CLEAN_GROWTH_RUNNER_BIN = lib.getExe cleanGrowthRunnerContract;
+    NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN = lib.getExe cleanGrowthTimeoutRunnerContract;
+    NH_DEFAULTS_BIN = lib.getExe nhWithDefaults;
+    NH_RESULT_ROOT_PRUNER_BIN = lib.getExe resultRootPruner;
+    NIX_STORE_GROWTH_CHECKER_BIN = lib.getExe storeGrowthChecker;
+  }
+  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    NH_CLEANUP_SYSTEMD_PACKAGE = pkgs.callPackage ../_packages/cleanup-systemd {
+      enableTestOverrides = true;
+      homedir = "/home/${username}";
+      inherit username;
+      nh = pkgs.nh;
+      nix = pkgs.nix;
     };
   };
-  shard = {
-    testFiles = [
-      "modules/features/nix/lifecycle/_tests/nh-clean-growth-runner.bats"
-      "modules/features/nix/lifecycle/_tests/nh-cleanup-systemd.bats"
-      "modules/features/nix/lifecycle/_tests/nh-defaults.bats"
-      "modules/features/nix/lifecycle/_tests/nh-result-root-pruner.bats"
-      "modules/features/nix/lifecycle/_tests/nix-store-growth-checker.bats"
-    ];
-    sourceFiles = [
-      "modules/features/nix/lifecycle/_packages/cleanup-systemd/install-nh-cleanup-systemd.sh"
-      "modules/features/nix/lifecycle/_packages/clean-growth-runner/nh-clean-growth-runner.sh"
-      "modules/features/nix/lifecycle/_packages/result-root-pruner/nh-prune-result-roots.sh"
-      "modules/features/nix/lifecycle/_packages/store-growth-checker/nix-store-growth-checker.sh"
-    ];
-  };
+  testFiles = [
+    "modules/features/nix/lifecycle/_tests/nh-clean-growth-runner.bats"
+    "modules/features/nix/lifecycle/_tests/nh-cleanup-systemd.bats"
+    "modules/features/nix/lifecycle/_tests/nh-defaults.bats"
+    "modules/features/nix/lifecycle/_tests/nh-result-root-pruner.bats"
+    "modules/features/nix/lifecycle/_tests/nix-store-growth-checker.bats"
+  ];
+  sourceFiles = [
+    "modules/features/nix/lifecycle/_packages/cleanup-systemd/install-nh-cleanup-systemd.sh"
+    "modules/features/nix/lifecycle/_packages/clean-growth-runner/nh-clean-growth-runner.sh"
+    "modules/features/nix/lifecycle/_packages/result-root-pruner/nh-prune-result-roots.sh"
+    "modules/features/nix/lifecycle/_packages/store-growth-checker/nix-store-growth-checker.sh"
+  ];
 }

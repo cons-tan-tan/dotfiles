@@ -1,12 +1,7 @@
 { pkgs }:
 {
   group = "shellWrappers";
-  fixture = {
-    nativeBuildInputs = [ pkgs.coreutils ];
-    environment = { };
-  };
-  shard = {
-    testFiles = [ "modules/features/trash/_tests/prepare-trash-directory.bats" ];
-    sourceFiles = [ "modules/features/trash/_scripts/prepare-trash-directory.sh" ];
-  };
+  nativeBuildInputs = [ pkgs.coreutils ];
+  testFiles = [ "modules/features/trash/_tests/prepare-trash-directory.bats" ];
+  sourceFiles = [ "modules/features/trash/_scripts/prepare-trash-directory.sh" ];
 }
