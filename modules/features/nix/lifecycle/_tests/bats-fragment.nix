@@ -81,8 +81,5 @@ in
   ];
   sourceFiles = [
     "modules/features/nix/lifecycle/_packages/cleanup-systemd/install-nh-cleanup-systemd.sh"
-    "modules/features/nix/lifecycle/_packages/clean-growth-runner/nh-clean-growth-runner.sh"
-    "modules/features/nix/lifecycle/_packages/result-root-pruner/nh-prune-result-roots.sh"
-    "modules/features/nix/lifecycle/_packages/store-growth-checker/nix-store-growth-checker.sh"
   ];
 }
