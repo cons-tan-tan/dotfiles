@@ -1,7 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
-use crate::PolicyError;
+use crate::{
+    PolicyError, contains, contains_control, find_flag, find_value_flag, is_unsafe_header_name,
+    split_long,
+};
 
 const LONG_NO_VALUE: &[&str] = &[
     "--silent",
@@ -119,10 +122,7 @@ pub fn build_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Policy
 }
 
 fn parse_long(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
-    let split = argument.iter().position(|byte| *byte == b'=');
-    let (flag, value) = split.map_or((argument, None), |index| {
-        (&argument[..index], Some(&argument[index + 1..]))
-    });
+    let (flag, value) = split_long(argument);
     if let Some(canonical) = find_flag(flag, LONG_NO_VALUE) {
         if value.is_some() {
             return Err(PolicyError::new(format!(
@@ -131,7 +131,7 @@ fn parse_long(argument: &[u8]) -> Result<Option<ValueOption>, PolicyError> {
         }
         return Ok(None);
     }
-    if let Some(option) = find_value_flag(flag) {
+    if let Some(option) = find_value_flag(flag, LONG_VALUE) {
         if let Some(value) = value {
             validate_value(option, value)?;
             Ok(None)
@@ -238,12 +238,7 @@ fn validate_header(option: &str, value: &[u8]) -> Result<(), PolicyError> {
         .iter()
         .position(|byte| matches!(byte, b':' | b';'))
         .unwrap_or(value.len());
-    let name = trim_ascii_space(&value[..name_end]);
-    if name.is_empty()
-        || name.starts_with(b":")
-        || contains_ascii_case_insensitive(name, b"method")
-        || is_unsafe_framing_header(name)
-    {
+    if is_unsafe_header_name(&value[..name_end]) {
         return Err(PolicyError::new(format!(
             "Error: '{option}' does not allow this header name in curl-fetch.\n\
              Reason: method override, pseudo, routing, and framing headers can bypass a read-only GET.\n\
@@ -251,43 +246,6 @@ fn validate_header(option: &str, value: &[u8]) -> Result<(), PolicyError> {
         )));
     }
     Ok(())
-}
-
-fn contains_control(value: &[u8]) -> bool {
-    value.iter().any(|byte| *byte < 0x20 || *byte == 0x7f)
-}
-
-fn trim_ascii_space(mut value: &[u8]) -> &[u8] {
-    while value.first() == Some(&b' ') {
-        value = &value[1..];
-    }
-    while value.last() == Some(&b' ') {
-        value = &value[..value.len() - 1];
-    }
-    value
-}
-
-fn contains_ascii_case_insensitive(value: &[u8], needle: &[u8]) -> bool {
-    value
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
-}
-
-fn is_unsafe_framing_header(name: &[u8]) -> bool {
-    [
-        b"connection".as_slice(),
-        b"content-length".as_slice(),
-        b"expect".as_slice(),
-        b"host".as_slice(),
-        b"keep-alive".as_slice(),
-        b"proxy-connection".as_slice(),
-        b"te".as_slice(),
-        b"trailer".as_slice(),
-        b"transfer-encoding".as_slice(),
-        b"upgrade".as_slice(),
-    ]
-    .iter()
-    .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 fn validate_url(value: &[u8]) -> Result<(), PolicyError> {
@@ -298,25 +256,6 @@ fn validate_url(value: &[u8]) -> Result<(), PolicyError> {
             "Error: URLs passed to curl-fetch must use http:// or https://",
         ))
     }
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-fn find_flag(flag: &[u8], allowed: &[&'static str]) -> Option<&'static str> {
-    allowed
-        .iter()
-        .copied()
-        .find(|candidate| flag == candidate.as_bytes())
-}
-
-fn find_value_flag(flag: &[u8]) -> Option<ValueOption> {
-    LONG_VALUE
-        .iter()
-        .find_map(|(name, option)| (flag == name.as_bytes()).then_some(*option))
 }
 
 fn reject_lossy<T>(option: &[u8]) -> Result<T, PolicyError> {
@@ -617,6 +556,17 @@ mod tests {
         ] {
             assert!(build_arguments(args(&values)).is_err(), "{values:?}");
         }
+    }
+
+    #[test]
+    fn empty_header_syntax_checks_the_trimmed_header_name() {
+        let error =
+            build_arguments(args(&["--header= HoST ;", "https://example.com"])).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not allow this header name")
+        );
     }
 
     #[test]
