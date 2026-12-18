@@ -27,6 +27,11 @@ let
       expectedFragments = [ "fixture failure" ];
     };
   };
+  validateFailure =
+    changes:
+    harness.validateFixture path (
+      fixture // { failureCases.exampleFailure = fixture.failureCases.exampleFailure // changes; }
+    );
   force = value: builtins.deepSeq value true;
   cases = {
     unknownRootField = {
@@ -34,7 +39,20 @@ let
       expectedFragment = "must contain exactly failureCases, meta, and tests";
     };
     invalidMetadata = {
-      expression = harness.validateFixture path (fixture // { meta.checkName = "invalid_check_name"; });
+      expression = harness.validateFixture path (
+        fixture // { meta = removeAttrs fixture.meta [ "execution" ]; }
+      );
+      expectedFragment = "has invalid Module suite metadata";
+    };
+    invalidCheckName = {
+      expression = harness.validateFixture path (
+        fixture
+        // {
+          meta = fixture.meta // {
+            checkName = "invalid_check_name";
+          };
+        }
+      );
       expectedFragment = "has invalid Module suite metadata";
     };
     emptyPositiveTests = {
@@ -63,27 +81,25 @@ let
       );
       expectedFragment = "contains invalid positive tests";
     };
-    emptyExpectedFragments = {
-      expression = harness.validateFixture path (
-        fixture // { failureCases.exampleFailure.expectedFragments = [ ]; }
-      );
-      expectedFragment = "contains invalid failure cases";
-    };
-    blankExpectedFragment = {
-      expression = harness.validateFixture path (
-        fixture // { failureCases.exampleFailure.expectedFragments = [ "  " ]; }
-      );
-      expectedFragment = "contains invalid failure cases";
-    };
-    unknownFailureCaseField = {
+    missingFailureExpression = {
       expression = harness.validateFixture path (
         fixture
         // {
-          failureCases.exampleFailure = fixture.failureCases.exampleFailure // {
-            unexpected = true;
-          };
+          failureCases.exampleFailure = removeAttrs fixture.failureCases.exampleFailure [ "expression" ];
         }
       );
+      expectedFragment = "contains invalid failure cases";
+    };
+    emptyExpectedFragments = {
+      expression = validateFailure { expectedFragments = [ ]; };
+      expectedFragment = "contains invalid failure cases";
+    };
+    blankExpectedFragment = {
+      expression = validateFailure { expectedFragments = [ "  " ]; };
+      expectedFragment = "contains invalid failure cases";
+    };
+    unknownFailureCaseField = {
+      expression = validateFailure { unexpected = true; };
       expectedFragment = "contains invalid failure cases";
     };
     evaluationCompleteFailureCase = {
