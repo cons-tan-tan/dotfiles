@@ -86,7 +86,6 @@ let
         sourceFiles = lib.concatMap (member: member.sourceFiles) members ++ [
           "modules/features/checks/_interface/bats/test-helper.bash"
         ];
-        platformPredicate = _platform: true;
       };
   catalog = descriptors.wrong ++ lib.mapAttrsToList mergeGroup groups;
   catalogValidation =
@@ -101,16 +100,14 @@ let
   harness = import ../../_lib/bats/harness.nix {
     inherit lib pkgs repoRoot;
   };
-  applicableShards = builtins.filter (
-    shard: shard.platformPredicate pkgs.stdenv.hostPlatform
-  ) catalog;
+  applicableShards = builtins.filter (shard: shard.enabled or true) catalog;
   shardEntries = map (shard: {
     inherit (shard) name;
     targets = shard.ciTargets or (ciCheck.targets.both "rust-and-bats");
     path = harness (
       removeAttrs shard [
         "ciTargets"
-        "platformPredicate"
+        "enabled"
       ]
     );
   }) applicableShards;

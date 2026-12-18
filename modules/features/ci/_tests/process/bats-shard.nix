@@ -10,13 +10,10 @@
     "modules/features/ci/_scripts/validate_hestia_matrix.py"
     "modules/features/ci/_scripts/verify_binary_substituters.sh"
   ];
-  initializeGit = false;
-  platformPredicate = _platform: true;
   nativeBuildInputs = [
     pkgs.gitMinimal
     pkgs.jq
     pkgs.python3
     pkgs.yq-go
   ];
-  environment = { };
 }

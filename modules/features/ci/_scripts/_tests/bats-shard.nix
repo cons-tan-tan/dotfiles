@@ -10,8 +10,6 @@
     "modules/features/ci/_scripts/update-gha-diag.nix"
     "modules/features/ci/_scripts/update-gha-diag.sh"
   ];
-  initializeGit = false;
-  platformPredicate = _platform: true;
   nativeBuildInputs = [
     pkgs.coreutils
     pkgs.gnugrep
@@ -21,5 +19,4 @@
     pkgs.nodejs_24
     pkgs.openssl
   ];
-  environment = { };
 }

@@ -50,7 +50,6 @@ in
     "modules/features/update-pins/_scripts/update-pins.sh"
   ];
   initializeGit = true;
-  platformPredicate = _platform: true;
   nativeBuildInputs = [
     pkgs.git
     runner

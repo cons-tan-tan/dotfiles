@@ -4,7 +4,7 @@
   repoRoot,
 }:
 {
-  environment,
+  environment ? { },
   initializeGit ? false,
   name,
   nativeBuildInputs,

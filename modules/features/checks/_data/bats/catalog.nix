@@ -1,12 +1,6 @@
 {
-  safeFetch = {
-    name = "safe-fetch-e2e";
-    initializeGit = false;
-  };
-  rustCli = {
-    name = "rust-cli-e2e";
-    initializeGit = false;
-  };
+  safeFetch.name = "safe-fetch-e2e";
+  rustCli.name = "rust-cli-e2e";
   shellWrappers = {
     name = "shell-wrapper-tests";
     initializeGit = true;
