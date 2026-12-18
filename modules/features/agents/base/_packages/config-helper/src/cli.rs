@@ -118,15 +118,9 @@ fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
     let mut manifest = None;
     let mut hooks_json_path = None;
     let mut cwd = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let option = &arguments[index];
-        let value = arguments.get(index + 1).ok_or_else(|| {
-            AppError::new(format!(
-                "agent-config-helper: {} requires a value",
-                option.to_string_lossy()
-            ))
-        })?;
+    let mut args = arguments.iter();
+    while let Some(option) = args.next() {
+        let value = option_value(&mut args, option)?;
         match option.to_str() {
             Some("--codex-bin") => set_once(&mut codex_bin, PathBuf::from(value), option)?,
             Some("--manifest") => set_once(&mut manifest, PathBuf::from(value), option)?,
@@ -134,14 +128,8 @@ fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
                 set_once(&mut hooks_json_path, PathBuf::from(value), option)?;
             }
             Some("--cwd") => set_once(&mut cwd, PathBuf::from(value), option)?,
-            _ => {
-                return Err(AppError::new(format!(
-                    "agent-config-helper: unknown option: {}",
-                    option.to_string_lossy()
-                )));
-            }
+            _ => return Err(unknown_option(option)),
         }
-        index += 2;
     }
     Ok(Action::Run(Command::GenerateManagedHookState {
         codex_bin: required(codex_bin, "--codex-bin")?,
@@ -187,26 +175,41 @@ fn parse_claude_select_integration(arguments: &[OsString]) -> Result<Action> {
 }
 
 fn parse_claude_rewrite_session_command(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(arguments, &["--command"]) {
-        return Ok(Action::Help);
-    }
-    let (command, settings) = parse_command_and_path(
+    parse_option_and_path(
         arguments,
-        "Claude settings JSON",
         "claude rewrite-session-command",
-    )?;
-    Ok(Action::Run(Command::ClaudeRewriteSessionCommand {
-        command,
-        settings,
-    }))
+        "--command",
+        "Claude settings JSON",
+        |value| {
+            value
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| AppError::new("agent-config-helper: command must be valid UTF-8"))
+        },
+        |command, settings| Command::ClaudeRewriteSessionCommand { command, settings },
+    )
 }
 
 fn parse_claude_merge_settings(arguments: &[OsString]) -> Result<Action> {
     if help_requested(arguments, &["--base", "--herdr"]) {
         return Ok(Action::Help);
     }
-    let (base, herdr) = parse_two_named_paths(arguments, "claude merge-settings")?;
-    Ok(Action::Run(Command::ClaudeMergeSettings { base, herdr }))
+    let mut base = None;
+    let mut herdr = None;
+    let mut args = arguments.iter();
+    while let Some(option) = args.next() {
+        let slot = match option.to_str() {
+            Some("--base") => &mut base,
+            Some("--herdr") => &mut herdr,
+            _ => return Err(unknown_option(option)),
+        };
+        let value = option_value(&mut args, option)?;
+        set_once(slot, PathBuf::from(value), option)?;
+    }
+    Ok(Action::Run(Command::ClaudeMergeSettings {
+        base: required(base, "claude merge-settings: --base")?,
+        herdr: required(herdr, "claude merge-settings: --herdr")?,
+    }))
 }
 
 fn parse_codex(arguments: &[OsString]) -> Result<Action> {
@@ -243,79 +246,30 @@ fn parse_codex_extract_hook_state(arguments: &[OsString]) -> Result<Action> {
 }
 
 fn parse_codex_rekey_hook_state(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(arguments, &["--hooks-path"]) {
-        return Ok(Action::Help);
-    }
-    let mut hooks_path = None;
-    let mut state = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        match argument.to_str() {
-            Some("--hooks-path") => {
-                let value = option_value(arguments, index, argument)?;
-                set_once(&mut hooks_path, PathBuf::from(value), argument)?;
-                index += 2;
-            }
-            Some(value) if value.starts_with('-') => return Err(unknown_option(argument)),
-            _ => {
-                set_positional_once(
-                    &mut state,
-                    PathBuf::from(argument),
-                    argument,
-                    "codex rekey-hook-state",
-                )?;
-                index += 1;
-            }
-        }
-    }
-    Ok(Action::Run(Command::CodexRekeyHookState {
-        hooks_path: required(hooks_path, "--hooks-path")?,
-        state: required_path(state, "codex rekey-hook-state requires a state JSON path")?,
-    }))
+    parse_option_and_path(
+        arguments,
+        "codex rekey-hook-state",
+        "--hooks-path",
+        "state JSON",
+        |value| Ok(PathBuf::from(value)),
+        |hooks_path, state| Command::CodexRekeyHookState { hooks_path, state },
+    )
 }
 
 fn parse_codex_apply_hook_manifest(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(arguments, &["--manifest"]) {
-        return Ok(Action::Help);
-    }
-    let mut manifest = None;
-    let mut hooks = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        match argument.to_str() {
-            Some("--manifest") => {
-                let value = option_value(arguments, index, argument)?;
-                set_once(&mut manifest, PathBuf::from(value), argument)?;
-                index += 2;
-            }
-            Some(value) if value.starts_with('-') => return Err(unknown_option(argument)),
-            _ => {
-                set_positional_once(
-                    &mut hooks,
-                    PathBuf::from(argument),
-                    argument,
-                    "codex apply-hook-manifest",
-                )?;
-                index += 1;
-            }
-        }
-    }
-    Ok(Action::Run(Command::CodexApplyHookManifest {
-        manifest: required(manifest, "--manifest")?,
-        hooks: required_path(
-            hooks,
-            "codex apply-hook-manifest requires a hooks JSON path",
-        )?,
-    }))
+    parse_option_and_path(
+        arguments,
+        "codex apply-hook-manifest",
+        "--manifest",
+        "hooks JSON",
+        |value| Ok(PathBuf::from(value)),
+        |manifest, hooks| Command::CodexApplyHookManifest { manifest, hooks },
+    )
 }
 
 fn parse_codex_append_command_hook(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(
-        arguments,
-        &["--event", "--matcher", "--command", "--timeout"],
-    ) {
+    const OPTIONS: &[&str] = &["--event", "--matcher", "--command", "--timeout"];
+    if help_requested(arguments, OPTIONS) {
         return Ok(Action::Help);
     }
     let mut event = None;
@@ -323,39 +277,25 @@ fn parse_codex_append_command_hook(arguments: &[OsString]) -> Result<Action> {
     let mut command = None;
     let mut timeout = None;
     let mut hooks = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
+    let mut args = arguments.iter();
+    while let Some(argument) = args.next() {
+        let mut text = || {
+            option_value(&mut args, argument)?.to_str().ok_or_else(|| {
+                AppError::new("agent-config-helper: hook metadata must be valid UTF-8")
+            })
+        };
         match argument.to_str() {
-            Some("--event" | "--matcher" | "--command" | "--timeout") => {
-                let value = option_value(arguments, index, argument)?;
-                let text = value.to_str().ok_or_else(|| {
-                    AppError::new("agent-config-helper: hook metadata must be valid UTF-8")
+            Some("--event") => set_once(&mut event, text()?.to_owned(), argument)?,
+            Some("--matcher") => set_once(&mut matcher, text()?.to_owned(), argument)?,
+            Some("--command") => set_once(&mut command, text()?.to_owned(), argument)?,
+            Some("--timeout") => {
+                let seconds = text()?.parse::<u64>().map_err(|_| {
+                    AppError::new("agent-config-helper: --timeout must be an integer")
                 })?;
-                match argument.to_str() {
-                    Some("--event") => set_once(&mut event, text.to_owned(), argument)?,
-                    Some("--matcher") => set_once(&mut matcher, text.to_owned(), argument)?,
-                    Some("--command") => set_once(&mut command, text.to_owned(), argument)?,
-                    Some("--timeout") => {
-                        let seconds = text.parse::<u64>().map_err(|_| {
-                            AppError::new("agent-config-helper: --timeout must be an integer")
-                        })?;
-                        set_once(&mut timeout, seconds, argument)?;
-                    }
-                    _ => unreachable!(),
-                }
-                index += 2;
+                set_once(&mut timeout, seconds, argument)?;
             }
             Some(value) if value.starts_with('-') => return Err(unknown_option(argument)),
-            _ => {
-                set_positional_once(
-                    &mut hooks,
-                    PathBuf::from(argument),
-                    argument,
-                    "codex append-command-hook",
-                )?;
-                index += 1;
-            }
+            _ => set_path_once(&mut hooks, argument, "codex append-command-hook")?,
         }
     }
     Ok(Action::Run(Command::CodexAppendCommandHook {
@@ -392,70 +332,44 @@ fn exactly_one_path(arguments: &[OsString], message: &str) -> Result<PathBuf> {
     Ok(path.into())
 }
 
-fn parse_command_and_path(
+fn parse_option_and_path<T>(
     arguments: &[OsString],
-    path_name: &str,
     command_name: &str,
-) -> Result<(String, PathBuf)> {
-    let mut command = None;
+    option_name: &str,
+    path_name: &str,
+    parse_value: impl Fn(&OsStr) -> Result<T>,
+    command: impl FnOnce(T, PathBuf) -> Command,
+) -> Result<Action> {
+    if help_requested(arguments, &[option_name]) {
+        return Ok(Action::Help);
+    }
+    let mut option = None;
     let mut path = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        match argument.to_str() {
-            Some("--command") => {
-                let value = option_value(arguments, index, argument)?;
-                let value = value.to_str().ok_or_else(|| {
-                    AppError::new("agent-config-helper: command must be valid UTF-8")
-                })?;
-                set_once(&mut command, value.to_owned(), argument)?;
-                index += 2;
-            }
-            Some(value) if value.starts_with('-') => return Err(unknown_option(argument)),
-            _ => {
-                set_positional_once(&mut path, PathBuf::from(argument), argument, command_name)?;
-                index += 1;
-            }
+    let mut args = arguments.iter();
+    while let Some(argument) = args.next() {
+        if argument == option_name {
+            let value = parse_value(option_value(&mut args, argument)?)?;
+            set_once(&mut option, value, argument)?;
+        } else if argument
+            .to_str()
+            .is_some_and(|value| value.starts_with('-'))
+        {
+            return Err(unknown_option(argument));
+        } else {
+            set_path_once(&mut path, argument, command_name)?;
         }
     }
-
-    Ok((
-        required(command, "--command")?,
+    Ok(Action::Run(command(
+        required(option, option_name)?,
         required_path(path, &format!("{command_name} requires a {path_name} path"))?,
-    ))
-}
-
-fn parse_two_named_paths(arguments: &[OsString], command_name: &str) -> Result<(PathBuf, PathBuf)> {
-    let mut base = None;
-    let mut herdr = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let option = &arguments[index];
-        match option.to_str() {
-            Some("--base") => {
-                let value = option_value(arguments, index, option)?;
-                set_once(&mut base, PathBuf::from(value), option)?;
-            }
-            Some("--herdr") => {
-                let value = option_value(arguments, index, option)?;
-                set_once(&mut herdr, PathBuf::from(value), option)?;
-            }
-            _ => return Err(unknown_option(option)),
-        }
-        index += 2;
-    }
-    Ok((
-        required(base, &format!("{command_name}: --base"))?,
-        required(herdr, &format!("{command_name}: --herdr"))?,
-    ))
+    )))
 }
 
 fn option_value<'a>(
-    arguments: &'a [OsString],
-    index: usize,
+    arguments: &mut std::slice::Iter<'a, OsString>,
     option: &OsStr,
-) -> Result<&'a OsString> {
-    arguments.get(index + 1).ok_or_else(|| {
+) -> Result<&'a OsStr> {
+    arguments.next().map(OsString::as_os_str).ok_or_else(|| {
         AppError::new(format!(
             "agent-config-helper: {} requires a value",
             option.to_string_lossy()
@@ -463,13 +377,8 @@ fn option_value<'a>(
     })
 }
 
-fn set_positional_once<T>(
-    slot: &mut Option<T>,
-    value: T,
-    argument: &OsStr,
-    command_name: &str,
-) -> Result<()> {
-    if slot.replace(value).is_some() {
+fn set_path_once(slot: &mut Option<PathBuf>, argument: &OsStr, command_name: &str) -> Result<()> {
+    if slot.replace(PathBuf::from(argument)).is_some() {
         return Err(AppError::new(format!(
             "agent-config-helper: {command_name} received an unexpected argument: {}",
             argument.to_string_lossy()
@@ -494,19 +403,16 @@ fn is_help(argument: &OsStr) -> bool {
 }
 
 fn help_requested(arguments: &[OsString], value_options: &[&str]) -> bool {
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
+    let mut args = arguments.iter();
+    while let Some(argument) = args.next() {
         if is_help(argument) {
             return true;
         }
         if argument
             .to_str()
-            .is_some_and(|argument| value_options.contains(&argument))
+            .is_some_and(|name| value_options.contains(&name))
         {
-            index += 2;
-        } else {
-            index += 1;
+            args.next();
         }
     }
     false
@@ -830,6 +736,38 @@ mod tests {
             parse(&invalid_path).unwrap(),
             Action::Run(Command::ClaudeSelectIntegration {
                 settings: PathBuf::from(invalid),
+            })
+        );
+    }
+
+    #[test]
+    fn a_help_flag_used_as_an_option_value_is_literal() {
+        assert_eq!(
+            parse(&args(&[
+                "codex",
+                "apply-hook-manifest",
+                "hooks",
+                "--manifest",
+                "--help"
+            ]))
+            .unwrap(),
+            Action::Run(Command::CodexApplyHookManifest {
+                manifest: "--help".into(),
+                hooks: "hooks".into(),
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "claude",
+                "rewrite-session-command",
+                "--command",
+                "-h",
+                "settings"
+            ]))
+            .unwrap(),
+            Action::Run(Command::ClaudeRewriteSessionCommand {
+                command: "-h".into(),
+                settings: "settings".into(),
             })
         );
     }
