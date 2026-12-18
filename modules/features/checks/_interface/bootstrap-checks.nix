@@ -6,8 +6,7 @@
 }:
 let
   bootstrap = import ../_data/bootstrap-paths.nix;
-  paths = bootstrap.all;
-  positiveValues = harness.positiveValues paths;
+  positiveValues = harness.positiveValues bootstrap.all;
   discoveryCheckName = testDiscovery.checkName bootstrap.discovery;
   diagnosticContract = harness.isolatedFailureCheck {
     name = "test-discovery-diagnostics";
@@ -28,7 +27,5 @@ let
   evaluationCompleteChecks = removeAttrs positiveValues [ discoveryCheckName ];
 in
 {
-  inherit paths;
-  names = map testDiscovery.checkName paths;
   inherit buildEntries evaluationCompleteChecks;
 }
