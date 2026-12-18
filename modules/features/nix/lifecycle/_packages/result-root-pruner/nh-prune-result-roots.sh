@@ -39,7 +39,8 @@ eligible=(-maxdepth 0 -type l -uid "$owner" -mmin "+$keep_minutes")
 link_identity=("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' --)
 
 while IFS= read -r -d '' registration; do
-  target=$(readlink -- "$registration") || continue
+  # Command substitution could strip a trailing newline and select another link.
+  IFS= read -r -d '' target < <(readlink -z -- "$registration") || continue
 
   # Nix's auto roots normally use absolute destinations. Reject relative
   # paths so cleanup can never escape via the registry directory.
@@ -58,7 +59,7 @@ while IFS= read -r -d '' registration; do
   # next daemon GC. It must not abort processing of later registrations.
   [[ -L $target ]] || continue
 
-  store_target=$(readlink -- "$target") || continue
+  IFS= read -r -d '' store_target < <(readlink -z -- "$target") || continue
   case "$store_target" in
   /nix/store/*)
     store_suffix=${store_target#/nix/store/}
@@ -67,7 +68,7 @@ while IFS= read -r -d '' registration; do
   *) continue ;;
   esac
 
-  candidate=$(find "$target" "${eligible[@]}" -printf '%p') || continue
+  candidate=$(find "$target" "${eligible[@]}" -printf 1) || continue
   [[ -n $candidate ]] || continue
 
   identity=$("${link_identity[@]}" "$target") || continue
@@ -77,7 +78,7 @@ while IFS= read -r -d '' registration; do
   # Revalidate the symlink immediately before deletion. The final find also
   # checks the captured inode, owner, type and age to narrow replacement races.
   current_identity=$("${link_identity[@]}" "$target") || continue
-  current_store_target=$(readlink -- "$target") || continue
+  IFS= read -r -d '' current_store_target < <(readlink -z -- "$target") || continue
   if [[ $current_identity != "$identity" || $current_store_target != "$store_target" ]]; then
     echo "skipped changed result link: $target" >&2
     continue
@@ -86,12 +87,12 @@ while IFS= read -r -d '' registration; do
   if $dry_run; then
     printf 'would remove %s\n' "$target"
   else
-    if ! removed=$(find "$target" "${eligible[@]}" -inum "$inode" -delete -printf '%p'); then
+    if ! removed=$(find "$target" "${eligible[@]}" -inum "$inode" -delete -printf 1); then
       echo "skipped vanished result link: $target" >&2
       continue
     fi
     if [[ -n $removed ]]; then
-      printf 'removed %s\n' "$removed"
+      printf 'removed %s\n' "$target"
     fi
   fi
 done < <(find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0)

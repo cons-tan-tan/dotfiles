@@ -111,6 +111,30 @@ make_result_root() {
   [ "$status" -eq 0 ]
 }
 
+@test "a trailing newline in a registration cannot select a different link" {
+  make_result_root result "8 days ago"
+  local result="$BATS_TEST_TMPDIR/project/result"
+  ln -sfnT "$result"$'\n' "$NH_GCROOTS_DIR/result"
+
+  run "$PRUNER" --dry-run
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+
+  run "$PRUNER"
+  [ "$status" -eq 0 ]
+  [ -L "$result" ]
+}
+
+@test "reports the exact result-* path when it ends in a newline" {
+  local name=$'result-dev\n'
+  make_result_root "$name" "8 days ago"
+
+  "$PRUNER" >"$BATS_TEST_TMPDIR/report"
+
+  [ ! -L "$BATS_TEST_TMPDIR/project/$name" ]
+  printf 'removed %s\n' "$BATS_TEST_TMPDIR/project/$name" | cmp - "$BATS_TEST_TMPDIR/report"
+}
+
 @test "ignores relative registry destinations" {
   make_result_root result "8 days ago"
   rm "$NH_GCROOTS_DIR/result"
