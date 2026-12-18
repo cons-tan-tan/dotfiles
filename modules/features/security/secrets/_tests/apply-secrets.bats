@@ -57,7 +57,7 @@ MANIFEST='[{"src":"secrets/demo.conf","dst":".ssh/config.d/50-demo.conf","mode":
   grep -E '^export APPLY_SECRETS_ROOT=/nix/store/.+-source$' "$public_script"
   grep -E '^export APPLY_SECRETS_MANIFEST=/nix/store/.+-secrets-manifest.json$' "$public_script"
   grep -E '^export APPLY_SECRETS_SOPS_BIN=/nix/store/.+-sops-.+/bin/sops$' "$public_script"
-  grep -E '^exec /nix/store/.+-apply-secrets-0.1.0/bin/apply-secrets "\$@"$' "$public_script"
+  grep -Fx "exec $APPLY_SECRETS_TEST_BIN \"\$@\"" "$public_script"
 
   run "$APPLY_SECRETS_PUBLIC_BIN" --help
   [ "$status" -eq 0 ]
