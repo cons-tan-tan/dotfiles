@@ -12,10 +12,7 @@ let
     root = ./.;
   };
 in
-rustPlatform.buildRustPackage {
-  pname = crate.package.name;
-  inherit (crate.package) version;
-  inherit (crate) src cargoLock;
+crate.build rustPlatform {
   cargoTestFlags = [
     "--all-targets"
     "--all-features"

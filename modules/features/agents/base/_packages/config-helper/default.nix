@@ -9,10 +9,7 @@ let
     extraFiles = [ ./tests ];
   };
 in
-rustPlatform.buildRustPackage {
-  pname = crate.package.name;
-  inherit (crate.package) version;
-  inherit (crate) src cargoLock;
+crate.build rustPlatform {
   cargoTestFlags = [ "--all-features" ];
 
   meta = {

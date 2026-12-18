@@ -11,10 +11,8 @@ let
     root = ./.;
     extraFiles = [ ./tests ];
   };
-  core = rustPlatform.buildRustPackage {
+  core = crate.build rustPlatform {
     pname = "${crate.package.name}-core";
-    inherit (crate.package) version;
-    inherit (crate) src cargoLock;
     cargoTestFlags = [
       "--all-targets"
       "--all-features"

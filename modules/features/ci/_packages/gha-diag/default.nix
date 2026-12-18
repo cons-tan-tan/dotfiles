@@ -36,10 +36,7 @@ assert
   nodeLicenseInventory.reproduction.esbuildVersion
   == languageServer.bundleReproduction.esbuildVersion;
 assert nodeLicenseInventory.packages != [ ];
-rustPlatform.buildRustPackage {
-  pname = crate.package.name;
-  inherit (crate.package) version;
-  inherit (crate) src cargoLock;
+crate.build rustPlatform {
   nativeBuildInputs = [
     cargo-about
     makeWrapper
