@@ -40,11 +40,9 @@ pub fn classify(
         return Ok(Classification::NotApplicable);
     };
 
-    let mut canonical = vec![Some(executable.to_owned())];
     let mut path = Vec::new();
     let mut selector_indices = Vec::new();
     let mut word_index = 1;
-    let mut matched_any = false;
     while let Some(stage) = grammar.stages.iter().find(|stage| stage.at == path) {
         match scan_stage(&words[word_index..], grammar, stage)? {
             StageMatch::Matched {
@@ -52,11 +50,9 @@ pub fn classify(
                 next_index,
                 selector_index,
             } => {
-                path.push(token.clone());
-                canonical.push(Some(token));
+                path.push(token);
                 selector_indices.push(word_index + selector_index);
                 word_index += next_index;
-                matched_any = true;
             }
             StageMatch::Stop => break,
         }
@@ -67,16 +63,19 @@ pub fn classify(
         return Ok(Classification::Terminal);
     }
 
-    if matched_any && let TerminalScan::Ambiguous(reason) = terminal {
-        Err(GuardError::Policy(reason))
-    } else if matched_any {
-        Ok(Classification::Canonical {
-            words: canonical,
-            selector_indices,
-        })
-    } else {
-        Ok(Classification::NotApplicable)
+    if path.is_empty() {
+        return Ok(Classification::NotApplicable);
     }
+    if let TerminalScan::Ambiguous(reason) = terminal {
+        return Err(GuardError::Policy(reason));
+    }
+    Ok(Classification::Canonical {
+        words: std::iter::once(executable.to_owned())
+            .chain(path)
+            .map(Some)
+            .collect(),
+        selector_indices,
+    })
 }
 
 fn terminal_scan_words<'a>(
