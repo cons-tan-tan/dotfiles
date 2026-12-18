@@ -421,14 +421,16 @@ fn experimental_feature_policy_text(options: &Options) -> String {
     format!("{mode} ({overrides} CLI {suffix})")
 }
 
+fn feature_enabled(options: &Options, feature: &str) -> bool {
+    options.enable_all_experimental_features
+        && !options.disabled_experimental_features.contains(feature)
+}
+
 fn enabled_experimental_features(options: &Options) -> Vec<String> {
-    if !options.enable_all_experimental_features {
-        return Vec::new();
-    }
     language_server_metadata()
         .experimental_features
         .iter()
-        .filter(|feature| !options.disabled_experimental_features.contains(*feature))
+        .filter(|feature| feature_enabled(options, feature))
         .cloned()
         .collect()
 }
@@ -480,9 +482,12 @@ fn print_experimental_feature_evidence(options: &Options, prefix: &str) {
         "{prefix}Experimental features: {}",
         experimental_feature_policy_text(options)
     );
-    let enabled: BTreeSet<_> = enabled_experimental_features(options).into_iter().collect();
+    print_feature_statuses(options, prefix);
+}
+
+fn print_feature_statuses(options: &Options, prefix: &str) {
     for feature in &language_server_metadata().experimental_features {
-        let status = if enabled.contains(feature) {
+        let status = if feature_enabled(options, feature) {
             "enabled "
         } else {
             "disabled"
@@ -498,7 +503,6 @@ fn print_experimental_feature_evidence(options: &Options, prefix: &str) {
 
 fn print_features(options: &Options) -> Result<(), String> {
     let metadata = language_server_metadata();
-    let enabled: BTreeSet<_> = enabled_experimental_features(options).into_iter().collect();
     if options.format == Format::Json {
         let features: Vec<_> = metadata
             .experimental_features
@@ -506,7 +510,7 @@ fn print_features(options: &Options) -> Result<(), String> {
             .map(|feature| {
                 serde_json::json!({
                     "name": feature,
-                    "enabled": enabled.contains(feature),
+                    "enabled": feature_enabled(options, feature),
                     "overridden": options.disabled_experimental_features.contains(feature)
                 })
             })
@@ -529,19 +533,7 @@ fn print_features(options: &Options) -> Result<(), String> {
     } else {
         println!("Language server experimental features:");
         println!("  Policy: {}", experimental_feature_policy_text(options));
-        for feature in &metadata.experimental_features {
-            let status = if enabled.contains(feature) {
-                "enabled "
-            } else {
-                "disabled"
-            };
-            let override_note = if options.disabled_experimental_features.contains(feature) {
-                " (CLI override)"
-            } else {
-                ""
-            };
-            println!("  [{status}] {feature}{override_note}");
-        }
+        print_feature_statuses(options, "");
         println!();
         println!("Language server: {} {}", metadata.package, metadata.version);
     }
