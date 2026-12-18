@@ -180,18 +180,46 @@ fn non_utf8_arguments_reach_the_child_unchanged() {
 }
 
 #[test]
-fn missing_child_configuration_fails_before_exec() {
-    let curl = Command::new(curl_fetch())
-        .env_remove("SAFE_FETCH_CURL_BIN")
-        .output()
-        .unwrap();
-    assert_eq!(curl.status.code(), Some(1));
-    assert!(curl.stderr.starts_with(b"curl-fetch: SAFE_FETCH_CURL_BIN"));
+fn missing_or_empty_child_configuration_precedes_policy_validation() {
+    for (program, name, variable) in [
+        (curl_fetch(), "curl-fetch", "SAFE_FETCH_CURL_BIN"),
+        (gh_api_get(), "gh-api-get", "SAFE_FETCH_GH_BIN"),
+    ] {
+        for empty in [false, true] {
+            let mut wrapper = Command::new(program);
+            wrapper.env_remove(variable);
+            if empty {
+                wrapper.env(variable, "");
+            }
+            let output = wrapper.arg("--").output().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(
+                output.stderr,
+                format!("{name}: {variable} is not configured\n").as_bytes()
+            );
+        }
+    }
+}
 
-    let gh = Command::new(gh_api_get())
-        .env_remove("SAFE_FETCH_GH_BIN")
-        .output()
-        .unwrap();
-    assert_eq!(gh.status.code(), Some(1));
-    assert!(gh.stderr.starts_with(b"gh-api-get: SAFE_FETCH_GH_BIN"));
+#[test]
+fn execution_failure_names_the_child_without_echoing_arguments() {
+    let missing = Path::new(fixture()).join("missing-child");
+    for (program, variable, argument) in [
+        (
+            curl_fetch(),
+            "SAFE_FETCH_CURL_BIN",
+            "https://example.com/private",
+        ),
+        (gh_api_get(), "SAFE_FETCH_GH_BIN", "repos/o/private"),
+    ] {
+        let output = Command::new(program)
+            .env(variable, &missing)
+            .arg(argument)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(&format!("failed to execute {}:", missing.display())));
+        assert!(!error.contains(argument));
+    }
 }
