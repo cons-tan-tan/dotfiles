@@ -280,17 +280,16 @@ let
       missingRoutes = lib.subtractLists routeNames checkNames;
       unexpectedRoutes = lib.subtractLists checkNames routeNames;
       invalidRoutes = builtins.filter (name: !(isValidTargets routes.${name})) routeNames;
-      selectedNames = builtins.filter (
-        name: isValidTargets routes.${name} && routes.${name}.${system} != null
-      ) routeNames;
-      assignments = lib.imap0 (index: name: {
-        inherit name;
-        jobName =
-          let
-            jobCount = builtins.length selectedNames;
-          in
-          builtins.elemAt selectedNames (index - (builtins.div index jobCount) * jobCount);
-      }) routeNames;
+      selectedNames = builtins.filter (name: routes.${name}.${system} != null) routeNames;
+      # Distribute validation of all routes across the selected jobs, including
+      # routes excluded on this system, without forcing sibling jobs.
+      jobCount = builtins.length selectedNames;
+      assignments = lib.zipAttrs (
+        lib.imap0 (index: name: {
+          ${builtins.elemAt selectedNames (lib.mod index jobCount)} = name;
+        }) routeNames
+      );
+      checkTargets = lib.mapAttrs (_: getTargets) checks;
     in
     if missingRoutes != [ ] || unexpectedRoutes != [ ] || invalidRoutes != [ ] then
       throw "invalid Hestia CI checks for ${system}: ${
@@ -309,19 +308,13 @@ let
         name:
         let
           check = checks.${name};
-          assignedNames = map (assignment: assignment.name) (
-            builtins.filter (assignment: assignment.jobName == name) assignments
-          );
-          missing = builtins.filter (assignedName: getTargets checks.${assignedName} == null) assignedNames;
+          assignedNames = assignments.${name};
+          missing = builtins.filter (assigned: checkTargets.${assigned} == null) assignedNames;
           invalid = builtins.filter (
-            assignedName:
-            let
-              checkTargets = getTargets checks.${assignedName};
-            in
-            checkTargets != null && !(isValidTargets checkTargets)
+            assigned: checkTargets.${assigned} != null && !(isValidTargets checkTargets.${assigned})
           ) assignedNames;
           metadataMismatch = builtins.filter (
-            assignedName: getTargets checks.${assignedName} != routes.${assignedName}
+            assigned: checkTargets.${assigned} != routes.${assigned}
           ) assignedNames;
           wrongSystem = builtins.filter (
             assignedName:
@@ -411,7 +404,8 @@ let
               file = definition.file or null;
             }) (builtins.attrNames (definition.value or { }))
           ) checkDefinitionsBySystem.${system};
-          referencesFor = name: builtins.filter (reference: reference.name == name) references;
+          referencesByName = builtins.groupBy (reference: reference.name) references;
+          referencesFor = name: referencesByName.${name} or [ ];
           missing = builtins.filter (name: referencesFor name == [ ]) declaredNames;
           multiplyDefined = builtins.filter (name: builtins.length (referencesFor name) != 1) declaredNames;
           unexpectedOwners = lib.concatMap (
@@ -482,29 +476,23 @@ let
           }"
         else
           true;
-      routeRefs = lib.concatMap (
-        system:
-        map (name: {
-          inherit name system;
-          targets = buildRoutesBySystem.${system}.${name};
-        }) (builtins.attrNames buildRoutesBySystem.${system})
-      ) routeSystems;
-      routeNames = lib.unique (map (ref: ref.name) routeRefs);
-      refsFor = name: builtins.filter (ref: ref.name == name) routeRefs;
+      routes = builtins.attrValues buildRoutesBySystem;
+      routeNames = lib.unique (lib.concatMap builtins.attrNames routes);
+      targetsByName = lib.zipAttrs routes;
       inconsistent = builtins.filter (
         name:
         let
-          targetSets = map (ref: ref.targets) (refsFor name);
+          targetSets = targetsByName.${name};
         in
         !(builtins.all (targets: targets == builtins.head targetSets) targetSets)
       ) routeNames;
-      targetsByName = lib.genAttrs routeNames (name: (builtins.head (refsFor name)).targets);
       declaredButMissing = lib.concatMap (
         name:
         map (system: "${system}.${name}") (
           builtins.filter (
             system:
-            targetsByName.${name}.${system} != null && !(builtins.hasAttr name buildRoutesBySystem.${system})
+            (builtins.head targetsByName.${name}).${system} != null
+            && !(builtins.hasAttr name buildRoutesBySystem.${system})
           ) systemNames
         )
       ) routeNames;
