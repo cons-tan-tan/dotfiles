@@ -287,6 +287,7 @@ YAML
       (.run // "") | contains("nix flake check --no-build --option system")
     )][0] | (
       ."continue-on-error" == null
+      and .env.FLAKE_EVAL_SYSTEM == "${{ matrix.system }}"
       and (.run == "nix flake check --no-build --option system \"$FLAKE_EVAL_SYSTEM\"")
     ))
     and .jobs.linux.uses == "$/.github/workflows/hestia-system.yaml"
