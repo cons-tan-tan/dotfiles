@@ -11,9 +11,7 @@
     "modules/features/ci/_scripts/verify_binary_substituters.sh"
   ];
   nativeBuildInputs = [
-    pkgs.gitMinimal
     pkgs.jq
     pkgs.python3
-    pkgs.yq-go
   ];
 }
