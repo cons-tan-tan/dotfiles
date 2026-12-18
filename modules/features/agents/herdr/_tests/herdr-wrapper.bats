@@ -6,10 +6,9 @@ setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
   SCRIPT="$REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
   BASH_BIN="$(command -v bash)"
-  WORK="$(mktemp -d)"
-  TRACE_FILE="$WORK/trace"
-  ARGS_FILE="$WORK/args"
-  STUB_DIR="$WORK/stub"
+  TRACE_FILE="$BATS_TEST_TMPDIR/trace"
+  ARGS_FILE="$BATS_TEST_TMPDIR/args"
+  STUB_DIR="$BATS_TEST_TMPDIR/stub"
   HERDR_STUB="$STUB_DIR/herdr"
   SLEEP_STUB="$STUB_DIR/sleep"
 
@@ -27,10 +26,6 @@ EOS
 
   printf '#!%s\nexit 0\n' "$BASH_BIN" >"$SLEEP_STUB"
   chmod +x "$SLEEP_STUB"
-}
-
-teardown() {
-  rm -rf "$WORK"
 }
 
 run_wrapper() {
@@ -140,11 +135,11 @@ assert_stub_args() {
     skip "HERDR_WRAPPER_TEST_PACKAGE is only available in the Nix check"
   fi
 
-  run env TEST_TMPDIR="$WORK" \
+  run env TEST_TMPDIR="$BATS_TEST_TMPDIR" \
     "$HERDR_WRAPPER_TEST_PACKAGE/bin/herdr" package-arg
 
   [ "$status" -eq 0 ]
-  [ "$(cat "$WORK/package-args")" = "package-arg" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/package-args")" = "package-arg" ]
   grep -E 'HERDR_SLEEP_BIN=/nix/store/.+-herdr-sleep-fixture/bin/herdr-sleep-fixture' \
     "$(readlink -f "$HERDR_WRAPPER_TEST_PACKAGE/bin/herdr")"
 }

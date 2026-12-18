@@ -6,18 +6,13 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
   SCRIPT="$REPO_ROOT/modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
   unset COMMIT_PROFILE_SELECTOR COMMIT_PROFILE_ARTIFACTS
 
   write_bash_stub "$TEST_TMPDIR/claude" <<'SH'
 printf 'path:%s\n' "$PATH" >"$TEST_TMPDIR/result"
 printf 'arg:%s\n' "$@" >>"$TEST_TMPDIR/result"
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 run_wrapper() {
@@ -83,7 +78,7 @@ SH
     skip "CLAUDE_WRAPPER_TEST_PACKAGE is only available in the Nix check"
   fi
 
-  run env TEST_TMPDIR="$TEST_TMPDIR" HERDR_ENV=1 \
+  run env HERDR_ENV=1 \
     "$CLAUDE_WRAPPER_TEST_PACKAGE/bin/claude" package-arg
 
   [ "$status" -eq 0 ]

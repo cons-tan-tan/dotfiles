@@ -6,17 +6,12 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
   SCRIPT="$REPO_ROOT/modules/features/agents/pi/_packages/pi/package-manager.sh"
-  TEST_TMPDIR="$(mktemp -d)"
-  export TEST_TMPDIR
+  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 
   write_bash_stub "$TEST_TMPDIR/pnpm" <<'SH'
 env | sort >"$TEST_TMPDIR/env"
 printf 'arg:%s\n' "$@" >"$TEST_TMPDIR/args"
 SH
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
 }
 
 @test "isolates pnpm state and forwards arguments" {
