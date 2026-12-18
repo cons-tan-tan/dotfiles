@@ -77,15 +77,13 @@ git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
   done
 )
 
-clone_status=$(git -C "$work_dir/repo" status --short)
 if $check; then
-  if [[ -n $clone_status ]]; then
-    printf 'update-pins: managed pins are out of date\n' >&2
-    git -C "$work_dir/repo" status --short >&2
-    git -C "$work_dir/repo" diff -- >&2
-    exit 1
-  fi
-  exit 0
+  clone_status=$(git -C "$work_dir/repo" status --short)
+  [[ -n $clone_status ]] || exit 0
+
+  printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
+  git -C "$work_dir/repo" diff -- >&2
+  exit 1
 fi
 
 mapfile -t untracked < <(

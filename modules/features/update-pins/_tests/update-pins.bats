@@ -56,6 +56,7 @@ setup() {
   run "$UPDATE_PINS_TEST_BIN" --check alpha
   [ "$status" -eq 1 ]
   [[ "$output" == *"managed pins are out of date"* ]]
+  [[ "$output" == *" M managed-pin"* ]]
   [ "$(<"$DOTFILES_TEST_REPO_ROOT/managed-pin")" = baseline ]
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
 }
