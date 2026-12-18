@@ -246,7 +246,7 @@ let
     let
       asBuildProducer = producer: {
         inherit (producer) owner routes;
-        checks = lib.genAttrs (builtins.attrNames producer.routes) (_: null);
+        checks = producer.routes;
       };
     in
     (composeBuildProducers { producers = map asBuildProducer producers; }).routes;
