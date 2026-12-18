@@ -76,5 +76,6 @@ run_updater() {
   run_updater
   [ "$status" -ne 0 ]
   [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
-  ! rg '^tack' "$UPDATE_CALLS"
+  run rg '^tack' "$UPDATE_CALLS"
+  [ "$status" -eq 1 ]
 }
