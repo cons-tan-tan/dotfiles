@@ -87,10 +87,7 @@ setup() {
 }
 
 @test "times out a stuck query and releases the checker lock" {
-  local timeout_store=/tmp/nh-clean-growth-runner-timeout-store
   local fake_nix="$BATS_TEST_TMPDIR/nix"
-  mkdir -p "$timeout_store"
-  touch "$timeout_store"
   printf '%s\n' \
     '#!/bin/sh' \
     '[ -z "${FAKE_NIX_SLEEP:-}" ] || sleep "$FAKE_NIX_SLEEP"' \

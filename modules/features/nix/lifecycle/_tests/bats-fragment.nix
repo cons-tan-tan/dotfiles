@@ -59,7 +59,6 @@ let
     queryTimeout = "1s";
     maximumAgeSeconds = 789;
     retryIntervalSeconds = 456;
-    storePath = "/tmp/nh-clean-growth-runner-timeout-store";
     thresholdBytes = 123;
   };
 in
