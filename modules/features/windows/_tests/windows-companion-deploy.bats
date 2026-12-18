@@ -29,8 +29,8 @@ setup() {
 }
 
 teardown() {
-  chmod -R u+w "$WORK" "$WINDOWS_COMPANION_DEPLOY_TEST_ROOT" 2>/dev/null || true
-  rm -rf "$WINDOWS_COMPANION_DEPLOY_TEST_ROOT"
+  # Bats also runs teardown when setup skipped before assigning fixture paths.
+  chmod -R u+w -- "$BATS_TEST_TMPDIR"
 }
 
 write_manifest() {
