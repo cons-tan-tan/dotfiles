@@ -401,13 +401,7 @@ fn validate_options(rule: &SemanticRule) -> Result<()> {
 }
 
 fn validate_option(option: &str) -> Result<()> {
-    let valid_short = option.starts_with('-')
-        && !option.starts_with("--")
-        && option.chars().count() == 2
-        && option
-            .chars()
-            .nth(1)
-            .is_some_and(|value| value.is_ascii_alphanumeric());
+    let valid_short = matches!(option.as_bytes(), [b'-', c] if c.is_ascii_alphanumeric());
     let valid_long = option.strip_prefix("--").is_some_and(|name| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     });
