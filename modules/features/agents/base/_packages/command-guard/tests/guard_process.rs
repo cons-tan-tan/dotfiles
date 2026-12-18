@@ -897,7 +897,12 @@ fn unknown_or_malformed_execution_fails_closed() {
         "nix shell argument",
     );
     assert_denied(&fixture.run("nix run --two key"), "missing 1 value");
-    assert_denied(&fixture.run("xargs -I{} rm {} target"), "dynamic");
+    for option in ["-i", "-i{}", "-I {}", "-I{}", "--replace", "--replace={}"] {
+        assert_denied(
+            &fixture.run(&format!("xargs {option} rm {{}} target")),
+            "an option for rm is dynamic",
+        );
+    }
     assert_denied(
         &fixture.run("xargs -0I{} rm {} target"),
         "replacement options",

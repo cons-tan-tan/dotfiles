@@ -1800,30 +1800,26 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
         if matches!(value, "--help" | "--version") {
             return Ok(None);
         }
-        if value == "--replace" || value == "-i" {
-            replacement = Some("{}".to_owned());
+        if matches!(value, "--replace" | "-i") {
+            replacement = Some("{}");
             index += 1;
             continue;
         }
         if value == "-I" {
-            replacement = Some(
-                require_static_value(words, index + 1, "xargs replacement string")?.to_owned(),
-            );
+            replacement = Some(require_static_value(
+                words,
+                index + 1,
+                "xargs replacement string",
+            )?);
             index += 2;
             continue;
         }
-        if let Some(value) = value.strip_prefix("--replace=") {
-            replacement = Some(value.to_owned());
-            index += 1;
-            continue;
-        }
-        if let Some(value) = value.strip_prefix("-I").filter(|value| !value.is_empty()) {
-            replacement = Some(value.to_owned());
-            index += 1;
-            continue;
-        }
-        if let Some(value) = value.strip_prefix("-i").filter(|value| !value.is_empty()) {
-            replacement = Some(value.to_owned());
+        if let Some(value) = value
+            .strip_prefix("--replace=")
+            .or_else(|| value.strip_prefix("-I"))
+            .or_else(|| value.strip_prefix("-i"))
+        {
+            replacement = Some(value);
             index += 1;
             continue;
         }
@@ -1881,14 +1877,14 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
         return Ok(None);
     };
     if let Some(replacement) = replacement {
-        command.words = command
-            .words
-            .into_iter()
-            .map(|word| match word.static_value() {
-                Some(value) if value.contains(&replacement) => Word::dynamic_exactly_one(),
-                _ => word,
-            })
-            .collect();
+        for word in &mut command.words {
+            if word
+                .static_value()
+                .is_some_and(|value| value.contains(replacement))
+            {
+                *word = Word::dynamic_exactly_one();
+            }
+        }
     } else {
         command.words.push(Word::dynamic());
     }
