@@ -16,8 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from validate_hestia_matrix import (
+    RunnerKey,
     encode_matrix,
     require_env,
+    runner_key,
     validate_conservation,
     validated_rows,
 )
@@ -37,14 +39,8 @@ class Candidate:
         return tuple(str(row["name"]) for row in self.rows)
 
     @property
-    def os(self) -> tuple[str, ...]:
-        labels = self.rows[0]["os"]
-        assert isinstance(labels, list)
-        return tuple(sorted({str(label) for label in labels}))
-
-    @property
-    def system(self) -> str:
-        return str(self.rows[0]["system"])
+    def runner(self) -> RunnerKey:
+        return runner_key(self.rows[0])
 
 
 def parse_float(name: str, default: str, *, minimum: float, maximum: float) -> float:
@@ -130,7 +126,7 @@ def query_requisites(roots: Sequence[str], timeout_seconds: float) -> frozenset[
 def has_compatible_groups(rows: Sequence[dict[str, object]]) -> bool:
     seen = set()
     for row in rows:
-        key = (str(row["system"]), tuple(sorted(row["os"])))
+        key = runner_key(row)
         if key in seen:
             return True
         seen.add(key)
@@ -186,7 +182,7 @@ def pair_score(
     min_shared_derivations: int,
     min_shared_ratio: float,
 ) -> tuple[int, float, int] | None:
-    if left.system != right.system or left.os != right.os:
+    if left.runner != right.runner:
         return None
     shared = len(left.plan & right.plan)
     smaller_plan = min(len(left.plan), len(right.plan))
@@ -214,8 +210,7 @@ def optimize_candidates(
     optimized = sorted(
         candidates,
         key=lambda candidate: (
-            candidate.system,
-            candidate.os,
+            candidate.runner,
             candidate.names,
             tuple(sorted(root_drv_paths(candidate.rows[0]))),
         ),

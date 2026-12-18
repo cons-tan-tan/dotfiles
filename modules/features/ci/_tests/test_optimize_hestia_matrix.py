@@ -119,6 +119,16 @@ class OptimizeRowsTests(unittest.TestCase):
                     len(self.optimize([first, second], [frozenset({"shared"})] * 2)), 2
                 )
 
+    def test_runner_labels_ignore_order_but_preserve_multiplicity(self):
+        rows = [
+            row("first", 1) | {"os": ["linux", "arm"]},
+            row("second", 2) | {"os": ["arm", "linux"]},
+            row("third", 3) | {"os": ["linux", "linux", "arm"]},
+        ]
+        optimized = self.optimize(rows, [frozenset({"shared"})] * 3)
+        self.assertEqual([item["name"] for item in optimized], ["first+second", "third"])
+        self.assertEqual(optimized[0]["os"], rows[0]["os"])
+
     def test_grouping_is_deterministic_and_preserves_every_installable(self):
         rows = [
             row("first", 1, extra_roots=(drv(4, "alias"),)),
@@ -163,6 +173,7 @@ class PlanCollectionTests(unittest.TestCase):
             [],
             [row("only", 1)],
             [row("first", 1), row("second", 2, os="self-hosted")],
+            [row("first", 1), row("second", 2) | {"os": ["ubuntu-latest"] * 2}],
         ):
             with self.subTest(rows=rows):
                 plan, query = Mock(), Mock()

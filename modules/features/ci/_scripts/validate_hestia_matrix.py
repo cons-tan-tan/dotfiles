@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 
 UINT64_MAX = 18_446_744_073_709_551_615
+RunnerKey = tuple[str, tuple[str, ...]]
 
 
 def require_env(name: str) -> str:
@@ -82,12 +83,14 @@ def encode_matrix(rows: Sequence[dict[str, object]]) -> str:
     return json.dumps({"include": rows}, ensure_ascii=False, separators=(",", ":"))
 
 
-def matrix_assignments(
-    matrix: dict[str, object],
-) -> dict[str, tuple[str, tuple[str, ...]]]:
+def runner_key(row: dict[str, object]) -> RunnerKey:
+    return str(row["system"]), tuple(sorted(str(label) for label in row["os"]))
+
+
+def matrix_assignments(matrix: dict[str, object]) -> dict[str, RunnerKey]:
     rows = matrix["include"]
     assert isinstance(rows, list)
-    result: dict[str, tuple[str, tuple[str, ...]]] = {}
+    result: dict[str, RunnerKey] = {}
     for row in rows:
         assert isinstance(row, dict)
         values = shlex.split(str(row["installables"]))
@@ -95,10 +98,7 @@ def matrix_assignments(
             raise ValueError("matrix row contains duplicate installables")
         if f"{row['drvPath']}^*" not in values:
             raise ValueError("matrix row representative is not scheduled")
-        assignment = (
-            str(row["system"]),
-            tuple(sorted(str(label) for label in row["os"])),
-        )
+        assignment = runner_key(row)
         for value in values:
             if value in result:
                 raise ValueError("matrix schedules an installable more than once")
