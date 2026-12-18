@@ -35,12 +35,10 @@ run_mutation_test() {
   run_mutation_test --list --operator boolean
 
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | jq -s 'length')" -eq 1 ]
-  [ "$(printf '%s\n' "$output" | jq -r '.mutation')" = boolean-true ]
-  [ "$(printf '%s\n' "$output" | jq -r '.operator')" = boolean ]
-  [ "$(printf '%s\n' "$output" | jq -r '.replacement')" = false ]
-  [[ "$(printf '%s\n' "$output" | jq -r '.id')" =~ ^[0-9a-f]{16}$ ]]
-  [[ "$(printf '%s\n' "$output" | jq -r '.sourceHash')" =~ ^[0-9a-f]{64}$ ]]
+  jq -se 'length == 1 and (.[0] |
+    .mutation == "boolean-true" and .operator == "boolean" and .replacement == "false" and
+    (.id | test("^[0-9a-f]{16}$")) and (.sourceHash | test("^[0-9a-f]{64}$"))
+  )' <<<"$output"
 }
 
 @test "the mutant limit applies in file and source order" {
@@ -65,8 +63,7 @@ run_mutation_test() {
   run_mutation_test --list --operator boolean
 
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | jq -s 'length')" -eq 1 ]
-  [ "$(printf '%s\n' "$output" | jq -r '.mutation')" = boolean-false ]
+  jq -se 'map(.mutation) == ["boolean-false"]' <<<"$output"
 }
 
 @test "a behavioral assertion kills a boolean mutant without changing the source" {
@@ -111,13 +108,11 @@ run_mutation_test() {
 
   run_mutation_test --list --operator logical
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | jq -s 'length')" -eq 1 ]
-  [ "$(printf '%s\n' "$output" | jq -r '.mutation')" = logical-and ]
+  jq -se 'map(.mutation) == ["logical-and"]' <<<"$output"
 
   run_mutation_test --list --operator equality
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | jq -s 'length')" -eq 1 ]
-  [ "$(printf '%s\n' "$output" | jq -r '.mutation')" = equality-equal ]
+  jq -se 'map(.mutation) == ["equality-equal"]' <<<"$output"
 }
 
 @test "logical mutation replaces only the operator token" {
@@ -193,7 +188,7 @@ run_mutation_test() {
     ./target.nix
 
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | jq -s 'length')" -eq 1 ]
+  jq -se 'length == 1' <<<"$output"
 }
 
 @test "an unrepresentable timeout is rejected without panicking" {
