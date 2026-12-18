@@ -104,16 +104,15 @@ let
   wingetEntries = builtins.filter (entry: entry.winget != null) checked;
   duplicatePackageIds = duplicates (map (entry: entry.winget.packageId) wingetEntries);
   dependenciesFor = entry: entry.winget.dependsOn or [ ];
-  unresolvedDependencies = lib.concatMap (
-    entry:
-    builtins.filter (dependency: !(builtins.hasAttr dependency dependencyGraph)) (dependenciesFor entry)
-  ) wingetEntries;
-  selfDependencies = builtins.filter (
+  dependencyGraph = lib.genAttrs' wingetEntries (
+    entry: lib.nameValuePair entry.id (dependenciesFor entry)
+  );
+  unresolvedDependencies = builtins.filter (id: !(builtins.hasAttr id dependencyGraph)) (
+    lib.concatMap dependenciesFor wingetEntries
+  );
+  hasSelfDependency = builtins.any (
     entry: builtins.elem entry.id (dependenciesFor entry)
   ) wingetEntries;
-  dependencyGraph = lib.listToAttrs (
-    map (entry: lib.nameValuePair entry.id (dependenciesFor entry)) wingetEntries
-  );
   # Removing tools whose dependencies have been resolved leaves cycles
   # and every tool that depends on a cycle, as required by the diagnostic.
   removeResolved =
@@ -128,9 +127,7 @@ assert lib.assertMsg (duplicatePackageIds == [ ])
   "cli-tools contains duplicate WinGet package IDs: ${lib.concatStringsSep ", " duplicatePackageIds}";
 assert lib.assertMsg (unresolvedDependencies == [ ])
   "cli-tools contains unresolved WinGet dependencies: ${lib.concatStringsSep ", " unresolvedDependencies}";
-assert lib.assertMsg (
-  selfDependencies == [ ]
-) "cli-tools contains self-referencing WinGet dependencies";
+assert lib.assertMsg (!hasSelfDependency) "cli-tools contains self-referencing WinGet dependencies";
 assert lib.assertMsg (
   blockedIds == [ ]
 ) "cli-tools contains a WinGet dependency cycle: ${lib.concatStringsSep ", " blockedIds}";
