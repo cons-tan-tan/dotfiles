@@ -3,53 +3,43 @@
 let
   inherit (lib) mkOption types;
 
-  executableTokenPattern = "^[a-zA-Z0-9_][a-zA-Z0-9_+@%.-]*$";
-  commandOptionPattern = "^(--[a-zA-Z0-9][a-zA-Z0-9-]*|-[a-zA-Z0-9])$";
-
-  isCommandOption = value: builtins.match commandOptionPattern value != null;
-  isSelectorToken = value: value != "" && !lib.hasInfix ":" value;
-  isNonBlankString = value: builtins.isString value && builtins.match "^[[:space:]]*$" value == null;
-  hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
+  schema = import ../_lib/command-policy/validation.nix { inherit lib; };
 
   validOptionSyntax =
     value:
-    builtins.isAttrs value
-    && hasOnlyAttrs [
+    schema.hasOnlyAttrs [
       "optionalEquals"
       "valueTaking"
     ] value
     && builtins.isList (value.valueTaking or [ ])
     && builtins.isList (value.optionalEquals or [ ])
-    && lib.all isCommandOption ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]))
+    && lib.all schema.isCommandOption ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]))
     && lib.lists.allUnique ((value.valueTaking or [ ]) ++ (value.optionalEquals or [ ]));
 
   validDenyRule =
     rule:
-    builtins.isAttrs rule
-    && hasOnlyAttrs [
+    schema.hasOnlyAttrs [
       "alternatives"
       "reason"
       "when"
     ] rule
     && rule ? when
-    && builtins.isAttrs rule.when
-    && hasOnlyAttrs [ "options" ] rule.when
+    && schema.hasOnlyAttrs [ "options" ] rule.when
     && rule.when ? options
-    && builtins.isAttrs rule.when.options
-    && hasOnlyAttrs [ "all" ] rule.when.options
+    && schema.hasOnlyAttrs [ "all" ] rule.when.options
     && rule.when.options ? all
     && builtins.isList rule.when.options.all
     && rule.when.options.all != [ ]
     && lib.all (
-      group: builtins.isList group && group != [ ] && lib.all isCommandOption group
+      group: builtins.isList group && group != [ ] && lib.all schema.isCommandOption group
     ) rule.when.options.all
     && lib.lists.allUnique (lib.concatLists rule.when.options.all)
     && rule ? reason
-    && isNonBlankString rule.reason
+    && schema.isNonBlankString rule.reason
     && rule ? alternatives
     && builtins.isList rule.alternatives
     && rule.alternatives != [ ]
-    && lib.all isNonBlankString rule.alternatives
+    && lib.all schema.isNonBlankString rule.alternatives
     && lib.lists.allUnique rule.alternatives;
 
   validateCommandTree =
@@ -66,7 +56,7 @@ let
           if isTerminal then
             node ? deny
             && node ? optionSyntax
-            && hasOnlyAttrs [
+            && schema.hasOnlyAttrs [
               "decision"
               "deny"
               "guidance"
@@ -78,12 +68,9 @@ let
             && validOptionSyntax node.optionSyntax
             && node.deny != [ ]
             && lib.all validDenyRule node.deny
-            && (!(node ? guidance) || isNonBlankString node.guidance)
+            && (!(node ? guidance) || schema.isNonBlankString node.guidance)
           else
-            lib.all (
-              name:
-              builtins.match (if isRoot then executableTokenPattern else "^[a-zA-Z0-9_./:+@%=-]+$") name != null
-            ) (builtins.attrNames node)
+            lib.all (if isRoot then schema.isExecutable else schema.isCommandToken) (builtins.attrNames node)
             && lib.all (value: builtins.isBool value || (builtins.isAttrs value && validNode false value)) (
               builtins.attrValues node
             )
@@ -95,7 +82,7 @@ let
 
   validateSelectorMap =
     label: values:
-    assert lib.assertMsg (lib.all isSelectorToken (
+    assert lib.assertMsg (lib.all schema.isSelectorToken (
       builtins.attrNames values
     )) "agentCommandPolicy.shellfirm.${label} has an invalid selector token";
     values;
@@ -107,7 +94,7 @@ let
         depth: node:
         builtins.isAttrs node
         && (depth == 0 || builtins.attrNames node != [ ])
-        && lib.all isSelectorToken (builtins.attrNames node)
+        && lib.all schema.isSelectorToken (builtins.attrNames node)
         && lib.all (
           value:
           (builtins.isBool value && depth >= 1) || (builtins.isAttrs value && validNode (depth + 1) value)
@@ -155,13 +142,7 @@ in
           };
           minimumSeverity = mkOption {
             default = "High";
-            type = types.enum [
-              "Info"
-              "Low"
-              "Medium"
-              "High"
-              "Critical"
-            ];
+            type = types.enum schema.severities;
           };
           categories = mkOption {
             default = { };

@@ -1,8 +1,8 @@
 { lib }:
 entries:
 let
-  isNonBlankString =
-    value: builtins.isString value && value != "" && builtins.match "^[[:space:]]*$" value == null;
+  schema = import ./validation.nix { inherit lib; };
+
   allowedEntryAttrs = [
     "owner"
     "policy"
@@ -17,18 +17,16 @@ let
   validateEntry =
     entry:
     assert lib.assertMsg (builtins.isAttrs entry) "agent-command-policy entries must be attribute sets";
-    assert lib.assertMsg (lib.all (name: lib.elem name allowedEntryAttrs) (
-      builtins.attrNames entry
-    )) "agent-command-policy entries support only owner and policy";
+    assert lib.assertMsg (schema.hasOnlyAttrs allowedEntryAttrs entry)
+      "agent-command-policy entries support only owner and policy";
     assert lib.assertMsg (
-      entry ? owner && isNonBlankString entry.owner
+      entry ? owner && schema.isNonBlankString entry.owner
     ) "agent-command-policy entries require a non-blank owner";
     assert lib.assertMsg (
       entry ? policy && builtins.isAttrs entry.policy && entry.policy != { }
     ) "agent-command-policy.${entry.owner}.policy must be a non-empty attribute set";
-    assert lib.assertMsg (lib.all (name: lib.elem name allowedPolicyAttrs) (
-      builtins.attrNames entry.policy
-    )) "agent-command-policy.${entry.owner}.policy contains an unknown top-level field";
+    assert lib.assertMsg (schema.hasOnlyAttrs allowedPolicyAttrs entry.policy)
+      "agent-command-policy.${entry.owner}.policy contains an unknown top-level field";
     entry;
   # The same policy may be contributed through multiple feature imports.
   # Identical contributions are one owner; differing policies under one owner

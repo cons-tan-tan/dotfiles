@@ -13,20 +13,7 @@
   },
 }:
 let
-  executableTokenPattern = "^[a-zA-Z0-9_][a-zA-Z0-9_+@%.-]*$";
-  argvTokenPattern = "^[a-zA-Z0-9_./:+@%=-]+$";
-  commandOptionPattern = "^(--[a-zA-Z0-9][a-zA-Z0-9-]*|-[a-zA-Z0-9])$";
-  severities = [
-    "Info"
-    "Low"
-    "Medium"
-    "High"
-    "Critical"
-  ];
-
-  isNonBlankString = value: builtins.isString value && builtins.match "^[[:space:]]*$" value == null;
-  isSelectorToken = value: value != "" && !lib.hasInfix ":" value;
-  hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
+  schema = import ./validation.nix { inherit lib; };
 
   decisionFor = allowed: if allowed then "allow" else "forbidden";
   justificationFor =
@@ -59,9 +46,9 @@ let
             isSelf = prefix != [ ] && token == "_self";
             nextPrefix = if isSelf then prefix else prefix ++ [ token ];
             value = tree.${token};
-            tokenPattern = if prefix == [ ] then executableTokenPattern else argvTokenPattern;
+            validToken = if prefix == [ ] then schema.isExecutable else schema.isCommandToken;
           in
-          if builtins.match tokenPattern token == null then
+          if !validToken token then
             throw "agent command policy has an invalid command token: ${builtins.toJSON token}"
           else if isSelf && builtins.isBool value then
             throw "agent command policy _self must be a semantic terminal: ${builtins.toJSON nextPrefix}"
@@ -75,7 +62,7 @@ let
           else if builtins.isAttrs value && value ? decision then
             if
               !builtins.isBool value.decision
-              || !hasOnlyAttrs [
+              || !schema.hasOnlyAttrs [
                 "decision"
                 "deny"
                 "guidance"
@@ -88,7 +75,7 @@ let
               || !builtins.isAttrs value.optionSyntax
             then
               throw "agent command policy command terminal is invalid: ${builtins.toJSON nextPrefix}"
-            else if (value ? guidance) && !isNonBlankString value.guidance then
+            else if (value ? guidance) && !schema.isNonBlankString value.guidance then
               throw "agent command policy command guidance must be non-empty: ${builtins.toJSON nextPrefix}"
             else
               [
@@ -117,12 +104,7 @@ let
 
   normalizeOptionList =
     label: values:
-    if
-      !builtins.isList values
-      || !lib.all (
-        option: builtins.isString option && builtins.match commandOptionPattern option != null
-      ) values
-    then
+    if !builtins.isList values || !lib.all schema.isCommandOption values then
       throw "agent command policy ${label} must contain valid command options"
     else if !lib.lists.allUnique values then
       throw "agent command policy ${label} contains duplicate command options"
@@ -142,8 +124,7 @@ let
   normalizeOptionSyntax =
     commandPrefix: value:
     if
-      !builtins.isAttrs value
-      || !hasOnlyAttrs [
+      !schema.hasOnlyAttrs [
         "optionalEquals"
         "valueTaking"
       ] value
@@ -164,18 +145,15 @@ let
   normalizeDenyRule =
     commandPrefix: rule:
     if
-      !builtins.isAttrs rule
-      || !hasOnlyAttrs [
+      !schema.hasOnlyAttrs [
         "alternatives"
         "reason"
         "when"
       ] rule
       || !(rule ? when)
-      || !builtins.isAttrs rule.when
-      || !hasOnlyAttrs [ "options" ] rule.when
+      || !schema.hasOnlyAttrs [ "options" ] rule.when
       || !(rule.when ? options)
-      || !builtins.isAttrs rule.when.options
-      || !hasOnlyAttrs [ "all" ] rule.when.options
+      || !schema.hasOnlyAttrs [ "all" ] rule.when.options
       || !(rule.when.options ? all)
       || !builtins.isList rule.when.options.all
       || rule.when.options.all == [ ]
@@ -188,13 +166,13 @@ let
       in
       if !lib.lists.allUnique aliases then
         throw "agent command policy semantic deny option aliases must be unique: ${builtins.toJSON commandPrefix}"
-      else if !(rule ? reason) || !isNonBlankString rule.reason then
+      else if !(rule ? reason) || !schema.isNonBlankString rule.reason then
         throw "agent command policy semantic deny reason must be non-empty: ${builtins.toJSON commandPrefix}"
       else if
         !(rule ? alternatives)
         || !builtins.isList rule.alternatives
         || rule.alternatives == [ ]
-        || !lib.all isNonBlankString rule.alternatives
+        || !lib.all schema.isNonBlankString rule.alternatives
         || !lib.lists.allUnique rule.alternatives
       then
         throw "agent command policy semantic deny alternatives are invalid: ${builtins.toJSON commandPrefix}"
@@ -217,7 +195,7 @@ let
     else
       builtins.mapAttrs (
         name: decision:
-        if !isSelectorToken name then
+        if !schema.isSelectorToken name then
           throw "agent command policy Shellfirm ${label} has an invalid selector: ${builtins.toJSON name}"
         else if !builtins.isBool decision then
           throw "agent command policy Shellfirm ${label} leaves must be boolean"
@@ -242,7 +220,7 @@ let
             value = tree.${token};
             nextPrefix = prefix ++ [ token ];
           in
-          if !isSelectorToken token then
+          if !schema.isSelectorToken token then
             throw "agent command policy has an invalid Shellfirm rule token: ${builtins.toJSON token}"
           else if builtins.isBool value then
             if builtins.length nextPrefix < 2 then
@@ -262,8 +240,7 @@ let
 
   shellfirmPolicy =
     if
-      !builtins.isAttrs shellfirm
-      || !hasOnlyAttrs [
+      !schema.hasOnlyAttrs [
         "categories"
         "enabled"
         "minimumSeverity"
@@ -273,7 +250,7 @@ let
       || !(shellfirm ? enabled)
       || !builtins.isBool shellfirm.enabled
       || !(shellfirm ? minimumSeverity)
-      || !lib.elem shellfirm.minimumSeverity severities
+      || !lib.elem shellfirm.minimumSeverity schema.severities
       || !(shellfirm ? categories)
       || !(shellfirm ? ruleNamespaces)
       || !(shellfirm ? rules)

@@ -1,13 +1,12 @@
 { lib }:
 let
-  hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
+  schema = import ./validation.nix { inherit lib; };
 in
 {
   validate =
     tree:
     if
-      builtins.isAttrs tree
-      && hasOnlyAttrs [ "redirection" ] tree
+      schema.hasOnlyAttrs [ "redirection" ] tree
       && (
         !(tree ? redirection)
         || (

@@ -1,17 +1,12 @@
 # Data-driven command selector grammars consumed by the shared guard.
 { lib }:
 let
-  executableTokenPattern = "^[a-zA-Z0-9_][a-zA-Z0-9_+@%.-]*$";
-  commandTokenPattern = "^[a-zA-Z0-9_./:+@%=-]+$";
-  commandOptionPattern = "^(--[a-zA-Z0-9][a-zA-Z0-9-]*|-[a-zA-Z0-9])$";
+  schema = import ./validation.nix { inherit lib; };
+
   unknownBehaviors = [
     "deny"
     "ignore"
   ];
-
-  hasOnlyAttrs = allowed: value: lib.all (name: lib.elem name allowed) (builtins.attrNames value);
-  isCommandOption = value: builtins.match commandOptionPattern value != null;
-  isCommandToken = value: builtins.isString value && builtins.match commandTokenPattern value != null;
 
   validAliases =
     selector: aliases:
@@ -21,18 +16,17 @@ let
       alias:
       (
         if selector == "option" then
-          isCommandOption alias
+          schema.isCommandOption alias
         else
-          isCommandToken alias && !lib.hasPrefix "-" alias
+          schema.isCommandToken alias && !lib.hasPrefix "-" alias
       )
-      && isCommandToken aliases.${alias}
+      && schema.isCommandToken aliases.${alias}
       && !lib.hasPrefix "-" aliases.${alias}
     ) (builtins.attrNames aliases);
 
   validStage =
     stage:
-    builtins.isAttrs stage
-    && hasOnlyAttrs [
+    schema.hasOnlyAttrs [
       "aliases"
       "at"
       "selector"
@@ -40,7 +34,7 @@ let
       "unknownSelector"
     ] stage
     && builtins.isList (stage.at or null)
-    && lib.all isCommandToken stage.at
+    && lib.all schema.isCommandToken stage.at
     && lib.elem (stage.selector or null) [
       "option"
       "positional"
@@ -71,8 +65,7 @@ let
           parent != null && lib.elem (lib.last stage.at) (builtins.attrValues parent.aliases)
         );
     in
-    builtins.isAttrs grammar
-    && hasOnlyAttrs [
+    schema.hasOnlyAttrs [
       "executableAliases"
       "options"
       "stages"
@@ -81,19 +74,18 @@ let
     && builtins.isAttrs executableAliases
     && lib.all (
       alias:
-      builtins.match "^[^[:space:]]+$" alias != null
-      && builtins.match executableTokenPattern executableAliases.${alias} != null
+      builtins.match "^[^[:space:]]+$" alias != null && schema.isExecutable executableAliases.${alias}
     ) (builtins.attrNames executableAliases)
     && builtins.isAttrs options
     && lib.all (
       name:
-      isCommandOption name
+      schema.isCommandOption name
       && builtins.isInt options.${name}
       && options.${name} >= 0
       && options.${name} <= 8
     ) (builtins.attrNames options)
     && builtins.isList terminalOptions
-    && lib.all isCommandOption terminalOptions
+    && lib.all schema.isCommandOption terminalOptions
     && lib.lists.allUnique ((builtins.attrNames options) ++ terminalOptions)
     && builtins.isList stages
     && lib.all validStage stages
@@ -110,10 +102,7 @@ in
     assert lib.assertMsg (builtins.isAttrs grammars)
       "agentCommandPolicy.commandGrammars must be an attribute set";
     assert lib.assertMsg (lib.all
-      (
-        executable:
-        builtins.match executableTokenPattern executable != null && validGrammar grammars.${executable}
-      )
+      (executable: schema.isExecutable executable && validGrammar grammars.${executable})
       (builtins.attrNames grammars)
     ) "agentCommandPolicy.commandGrammars contains an invalid command grammar";
     grammars;
