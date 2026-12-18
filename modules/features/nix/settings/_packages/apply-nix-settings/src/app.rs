@@ -72,22 +72,18 @@ pub fn run(
     stderr: &mut dyn Write,
     runtime: &mut dyn Runtime,
 ) -> Result<u8> {
-    let action = match cli::parse(arguments) {
-        Ok(action) => action,
+    match cli::parse(arguments) {
+        Ok(Action::Run(options)) => execute(config, options, arguments, stdout, stderr, runtime),
+        Ok(Action::Help) => {
+            write_bytes(stdout, cli::USAGE.as_bytes(), "write usage")?;
+            Ok(0)
+        }
         Err(error) => {
             write_line(stderr, &error.to_string(), "write argument error")?;
             write_bytes(stderr, cli::USAGE.as_bytes(), "write usage")?;
-            return Ok(2);
+            Ok(2)
         }
-    };
-    if action == Action::Help {
-        write_bytes(stdout, cli::USAGE.as_bytes(), "write usage")?;
-        return Ok(0);
     }
-    let Action::Run(options) = action else {
-        unreachable!();
-    };
-    execute(config, options, arguments, stdout, stderr, runtime)
 }
 
 pub fn execute(
