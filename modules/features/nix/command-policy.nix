@@ -1,5 +1,9 @@
 { lib, ... }:
 let
+  terminalOptions = [
+    "--help"
+    "--version"
+  ];
   identityAliases = values: builtins.listToAttrs (map (value: lib.nameValuePair value value) values);
   aliasesTo =
     canonical: values: builtins.listToAttrs (map (value: lib.nameValuePair value canonical) values);
@@ -226,10 +230,7 @@ in
                 "nixpkgs#rm" = "rm";
               };
               options = nixKnownOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "positional";
@@ -304,10 +305,7 @@ in
 
             "nix-env" = {
               options = nixEnvOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
@@ -349,10 +347,7 @@ in
                 "--dry-run" = 0;
                 "--no-out-link" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
@@ -367,10 +362,7 @@ in
                 "--strict" = 0;
                 "--xml" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
@@ -384,19 +376,13 @@ in
                 "-i" = 1;
                 "-p" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [ ];
             };
 
             "nix-channel" = {
               options = commonLegacyOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
@@ -417,10 +403,7 @@ in
                 "--dry-run" = 0;
                 "--max-freed" = 1;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
@@ -438,10 +421,7 @@ in
 
             "nix-store" = {
               options = nixStoreOptions;
-              terminalOptions = [
-                "--help"
-                "--version"
-              ];
+              inherit terminalOptions;
               stages = [
                 (stage {
                   selector = "option";
@@ -486,9 +466,7 @@ in
                 "-q" = 0;
                 "-v" = 0;
               };
-              terminalOptions = [
-                "--help"
-                "--version"
+              terminalOptions = terminalOptions ++ [
                 "-h"
                 "-V"
               ];
