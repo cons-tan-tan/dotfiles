@@ -27,13 +27,13 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$output" = $'alpha\tUpdate alpha fixture\nbeta\tUpdate beta fixture' ]
 
-  run "$UPDATE_PINS_TEST_BIN" --help
+  run env PATH= "$UPDATE_PINS_TEST_BIN" --help
   [ "$status" -eq 0 ]
   [[ "$output" == "Usage: update-pins"* ]]
 }
 
 @test "runner dispatches one target with its declared argv" {
-  run "$UPDATE_PINS_TEST_BIN" alpha
+  run env PATH= "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
 }

@@ -8,6 +8,7 @@ let
   script = pkgs.writeShellApplication {
     name = "update-pins";
     runtimeInputs = [
+      pkgs.coreutils
       pkgs.gitMinimal
       pkgs.jq
     ];
