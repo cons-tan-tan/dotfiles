@@ -56,9 +56,7 @@ SH
 
 @test "packaged Claude wrapper chooses a single directory with an unqualified commit skill" {
   require_nix_fixture CLAUDE_PROFILED_TEST_PACKAGE "profile-aware Claude wrapper"
-  export GIT_CONFIG_GLOBAL="$TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
-  unset GHQ_ROOT
-  git config --global ghq.root "$TEST_TMPDIR/root"
+  init_test_ghq "$TEST_TMPDIR/root"
   mkdir -p "$TEST_TMPDIR/root/github.com/team/repo" "$TEST_TMPDIR/other"
   cd "$TEST_TMPDIR/root/github.com/team/repo"
   run "$CLAUDE_PROFILED_TEST_PACKAGE/bin/claude" prompt

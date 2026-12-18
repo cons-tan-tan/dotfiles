@@ -34,11 +34,21 @@ validate_nix_binary() {
   fi
 }
 
-init_test_repo() {
+isolate_test_git() {
   # A hook or a linked worktree may have exported the caller's index and Git directory.
   unset "${!GIT_@}"
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_CONFIG_GLOBAL="$1" GIT_CONFIG_NOSYSTEM=1
+}
+
+init_test_repo() {
+  isolate_test_git /dev/null
   git init --quiet "$1"
+}
+
+init_test_ghq() {
+  isolate_test_git "$BATS_TEST_TMPDIR/gitconfig"
+  unset GHQ_ROOT
+  git config --global ghq.root "$1"
 }
 
 file_mode() {

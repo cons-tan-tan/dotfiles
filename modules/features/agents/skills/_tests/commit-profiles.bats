@@ -5,10 +5,8 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 
 setup() {
   check_nix_fixture COMMIT_PROFILE_TEST_SELECTOR
-  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
-  unset GHQ_ROOT GIT_DIR GIT_WORK_TREE
   GHQ_TEST_ROOT="$BATS_TEST_TMPDIR/ghq root"
-  git config --global ghq.root "$GHQ_TEST_ROOT"
+  init_test_ghq "$GHQ_TEST_ROOT"
   TARGET="$GHQ_TEST_ROOT/github.com/team/project"
   OTHER="$GHQ_TEST_ROOT/github.com/another/project"
   mkdir -p "$TARGET/src" "$OTHER"
