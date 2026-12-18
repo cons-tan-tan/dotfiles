@@ -3,7 +3,7 @@ use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect
 use crate::report::{
     CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence, Hardening,
     LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, Report, Runtime, Severity, Tool,
-    format_text, language_server_metadata, sanitize_log_text, sha256,
+    format_text, language_server_metadata, report_path, sanitize_log_text, sha256,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -175,11 +175,7 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| format!("GitHub Actions file is not valid UTF-8: {}", file.display()))?;
         evidence.push(CheckedFileEvidence {
-            path: file
-                .strip_prefix(&root)
-                .unwrap_or(file)
-                .to_string_lossy()
-                .replace('\\', "/"),
+            path: report_path(&root, file),
             sha256: sha256(&bytes),
             kind: input.kind,
         });

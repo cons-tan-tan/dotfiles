@@ -1,6 +1,7 @@
 use crate::discovery::DocumentKind;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::sync::OnceLock;
 
 pub const LANGUAGE_SERVER_BUNDLE: &[u8] = include_bytes!("../vendor/cli.bundle.cjs");
@@ -177,6 +178,13 @@ pub struct CheckedFileEvidence {
     pub path: String,
     pub sha256: String,
     pub kind: DocumentKind,
+}
+
+pub fn report_path(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 pub fn sha256(bytes: &[u8]) -> String {

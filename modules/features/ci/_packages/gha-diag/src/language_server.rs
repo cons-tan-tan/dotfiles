@@ -1,4 +1,4 @@
-use crate::report::{Diagnostic, FileEvidence, Severity, sanitize_log_text, sha256};
+use crate::report::{Diagnostic, FileEvidence, Severity, report_path, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -544,11 +544,7 @@ impl Client {
         let hash = sha256(&bytes);
         let text = String::from_utf8(bytes)
             .map_err(|_| "requested YAML file is not valid UTF-8".to_owned())?;
-        let display = canonical
-            .strip_prefix(&self.root)
-            .unwrap_or(&canonical)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let display = report_path(&self.root, &canonical);
         if let Some(previous) = self.read_dependencies.get(&display) {
             if previous != &hash {
                 let error =
@@ -621,11 +617,7 @@ impl Drop for Client {
 }
 
 fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
-    let display = file
-        .strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let display = report_path(root, file);
     let values = params
         .get("diagnostics")
         .and_then(Value::as_array)
