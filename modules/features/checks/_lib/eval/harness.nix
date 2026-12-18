@@ -157,7 +157,6 @@ let
           diagnostic_file="$TMPDIR/${caseName}.diagnostic"
           parse_error_file="$TMPDIR/${caseName}.parse-error"
 
-          status=0
           if ${pkgs.nix}/bin/nix-instantiate \
             --log-format internal-json \
             --eval \
@@ -167,39 +166,11 @@ let
             --arg nixpkgsPath ${lib.escapeShellArg nixpkgsArgument} \
             --arg repoRoot ${lib.escapeShellArg repoRootArgument} \
             >"$stdout_file" 2>"$stderr_file"; then
-            status=0
-          else
-            status="$?"
-          fi
-
-          if [[ "$status" -eq 0 ]]; then
             printf 'expected evaluation failure but succeeded: %s\n' "$case_label" >&2
             exit 1
           fi
 
-          if ! ${pkgs.jq}/bin/jq --raw-input --raw-output --slurp '
-            split("\n")
-            | map(select(length > 0)) as $lines
-            | if ($lines | length) == 0 then
-                error("Nix did not emit a structured diagnostic")
-              elif all($lines[]; startswith("@nix ")) then
-                $lines
-              else
-                error("Nix emitted a non-structured diagnostic line")
-              end
-            | map(ltrimstr("@nix ") | fromjson)
-            | map(select(
-                .action == "msg"
-                and .level == 0
-                and (.raw_msg | type) == "string"
-              ))
-            | if length == 1 then
-                .[0].raw_msg
-              else
-                error("expected exactly one root Nix diagnostic")
-              end
-            | gsub("\u001b\\[[0-9;]*m"; "")
-          ' "$stderr_file" >"$diagnostic_file" 2>"$parse_error_file"; then
+          if ! ${pkgs.jq}/bin/jq --raw-input --raw-output --slurp -f ${./root-diagnostic.jq} "$stderr_file" >"$diagnostic_file" 2>"$parse_error_file"; then
             printf 'could not extract root evaluation diagnostic: %s\n' "$case_label" >&2
             ${pkgs.coreutils}/bin/head -c 1024 "$parse_error_file" >&2
             printf '\nbounded stderr follows:\n' >&2

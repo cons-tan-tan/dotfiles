@@ -194,29 +194,7 @@ let
             exit 1
           fi
 
-          if ! jq --raw-input --raw-output --slurp '
-            split("\n")
-            | map(select(length > 0)) as $lines
-            | if ($lines | length) == 0 then
-                error("Nix did not emit a structured diagnostic")
-              elif all($lines[]; startswith("@nix ")) then
-                $lines
-              else
-                error("Nix emitted a non-structured diagnostic line")
-              end
-            | map(ltrimstr("@nix ") | fromjson)
-            | map(select(
-                .action == "msg"
-                and .level == 0
-                and (.raw_msg | type) == "string"
-              ))
-            | if length == 1 then
-                .[0].raw_msg
-              else
-                error("expected exactly one root Nix diagnostic")
-              end
-            | gsub("\u001b\\[[0-9;]*m"; "")
-          ' "$TMPDIR/${name}.stderr" >"$TMPDIR/${name}.diagnostic"; then
+          if ! jq --raw-input --raw-output --slurp -f ${./root-diagnostic.jq} "$TMPDIR/${name}.stderr" >"$TMPDIR/${name}.diagnostic"; then
             printf 'could not extract root Module suite diagnostic: %s\n' ${lib.escapeShellArg name} >&2
             head -c 4096 "$TMPDIR/${name}.stderr" >&2
             printf '\n' >&2
