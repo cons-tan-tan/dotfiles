@@ -1,25 +1,12 @@
 {
   ciCheck,
-  lib,
+  harness,
   pkgs,
-  repoRoot,
-  testContext,
   testDiscovery,
 }:
 let
   bootstrap = import ../_data/bootstrap-paths.nix;
   paths = bootstrap.all;
-
-  harness = import ../_lib/eval/harness.nix {
-    inherit
-      ciCheck
-      lib
-      pkgs
-      repoRoot
-      testContext
-      testDiscovery
-      ;
-  };
   positiveValues = harness.positiveValues paths;
   discoveryCheckName = testDiscovery.checkName bootstrap.discovery;
   diagnosticContract = harness.isolatedFailureCheck {

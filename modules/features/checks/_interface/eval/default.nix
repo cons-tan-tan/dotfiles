@@ -1,23 +1,18 @@
 {
   ciCheck,
   lib,
-  modulesRoot,
+  inventory,
   pkgs,
   repoRoot,
   testContext,
   testDiscovery,
 }:
 let
-  inventory = import ./inventory.nix {
-    inherit modulesRoot testDiscovery;
-  };
   bootstrap = import ../bootstrap-checks.nix {
     inherit
       ciCheck
-      lib
+      harness
       pkgs
-      repoRoot
-      testContext
       testDiscovery
       ;
   };

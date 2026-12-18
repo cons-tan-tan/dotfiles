@@ -7,8 +7,7 @@
   testDiscovery,
 }:
 let
-  inherit (testDiscovery) checkName failureCheckName;
-  failureStem = path: lib.removeSuffix ".failure.test.nix" (baseNameOf path);
+  inherit (testDiscovery) checkName failureCheckName failureStem;
 
   validateUniqueCheckNames =
     owner: names:
@@ -72,7 +71,7 @@ let
     };
 
   validateFailureSuite =
-    path: suite: suiteArgs: cases:
+    path: suite: suiteArgsValid: cases:
     let
       names = if builtins.isAttrs cases then builtins.attrNames cases else [ ];
       invalidNames = builtins.filter (name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null) names;
@@ -98,13 +97,7 @@ let
     in
     if !builtins.isFunction suite then
       throw "${toString path} must return a function"
-    else if
-      builtins.attrNames suiteArgs != [
-        "caseName"
-        "nixpkgsPath"
-        "repoRoot"
-      ]
-    then
+    else if !suiteArgsValid then
       throw "${toString path} must accept exactly caseName, nixpkgsPath, and repoRoot"
     else if !builtins.isAttrs cases then
       throw "${toString path} must return its failure cases when caseName is null"
@@ -145,7 +138,7 @@ let
           }
         else
           null;
-      validation = validateFailureSuite path suite suiteArgs cases;
+      validation = validateFailureSuite path suite suiteArgsValid cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
       nixpkgsArgument = "${pkgs.path}";
       repoRootArgument = "${repoRoot}";

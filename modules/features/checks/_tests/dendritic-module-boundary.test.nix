@@ -23,12 +23,7 @@ let
       value = import path;
     in
     builtins.isFunction value || (builtins.isAttrs value && builtins.attrNames value != [ ]);
-  architectureSourceFiles = [
-    (repoRoot + "/flake.nix")
-  ]
-  ++ builtins.filter (path: lib.hasSuffix ".nix" (toString path)) (
-    lib.filesystem.listFilesRecursive modulesRoot
-  );
+  architectureSourceFiles = [ (repoRoot + "/flake.nix") ] ++ allNixFiles;
   matchingFilesBy =
     files: predicate:
     builtins.concatMap (

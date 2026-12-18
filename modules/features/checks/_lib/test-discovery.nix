@@ -15,15 +15,20 @@ let
         include = path: lib.hasInfix "/_tests/" (toString path);
       }
     ];
-in
-{
-  inherit repositorySourceRoots selectSourceRootFiles;
-
   discover =
     sourceRoots:
     lib.concatMap (
       sourceRoot: selectSourceRootFiles sourceRoot (lib.filesystem.listFilesRecursive sourceRoot.path)
     ) sourceRoots;
+
+in
+{
+  inherit
+    discover
+    repositorySourceRoots
+    selectSourceRootFiles
+    failureStem
+    ;
 
   discoverRepository =
     roots:
@@ -32,9 +37,7 @@ in
     in
     {
       inherit sourceRoots;
-      files = lib.concatMap (
-        sourceRoot: selectSourceRootFiles sourceRoot (lib.filesystem.listFilesRecursive sourceRoot.path)
-      ) sourceRoots;
+      files = discover sourceRoots;
     };
 
   excludePaths =

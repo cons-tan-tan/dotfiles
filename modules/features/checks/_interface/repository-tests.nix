@@ -3,6 +3,7 @@
   advisoryDbLastModified,
   ciCheck,
   configurationTargets,
+  evalInventory,
   flake,
   homeManager,
   inputs,
@@ -11,12 +12,12 @@
   pkgs,
   publicApps,
   repoRoot,
+  testDiscovery,
   username,
   reservedCheckNames ? [ ],
 }:
 let
   modulesRoot = repoRoot + "/modules";
-  testDiscovery = import ../_lib/test-discovery.nix { inherit lib; };
   currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
   testContext = {
     inherit
@@ -33,10 +34,10 @@ let
       ;
   };
   eval = import ./eval {
+    inventory = evalInventory;
     inherit
       ciCheck
       lib
-      modulesRoot
       pkgs
       repoRoot
       testContext

@@ -114,6 +114,7 @@ let
         ++ builtins.attrNames moduleSuiteProducer.evaluationCompleteChecks;
       testCheckSet = import ./_interface/repository-tests.nix {
         configurationTargets = config.dotfiles.targets;
+        inherit evalInventory testDiscovery;
         inherit
           ciCheck
           inputs
