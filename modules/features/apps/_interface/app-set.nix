@@ -47,10 +47,6 @@ let
 
   duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
   validateNames = import ./validation-names.nix;
-  result = apps: validationsByName: {
-    inherit apps validationsByName;
-    validations = builtins.attrValues validationsByName;
-  };
 
   namesForMerge =
     appSet:
@@ -73,12 +69,13 @@ in
     else
       let
         normalizedEntries = lib.mapAttrs normalizeEntry args.entries;
-        apps = lib.mapAttrs (_: entry: entry.app) normalizedEntries;
-        validationsByName = lib.mapAttrs (_: entry: entry.validation) normalizedEntries;
       in
       # Validate every entry without forcing its derivation's contents.
       assert builtins.all builtins.isAttrs (builtins.attrValues normalizedEntries);
-      result apps validationsByName;
+      {
+        apps = lib.mapAttrs (_: entry: entry.app) normalizedEntries;
+        validationsByName = lib.mapAttrs (_: entry: entry.validation) normalizedEntries;
+      };
 
   mergeAppSets =
     appSets:
@@ -89,7 +86,8 @@ in
     if duplicates != [ ] then
       throw "app and validation names must be unique across app sets: apps=${builtins.toJSON duplicates}, validations=${builtins.toJSON duplicates}"
     else
-      result (lib.mergeAttrsList (map (appSet: appSet.apps) appSets)) (
-        lib.mergeAttrsList (map (appSet: appSet.validationsByName) appSets)
-      );
+      {
+        apps = lib.mergeAttrsList (map (appSet: appSet.apps) appSets);
+        validationsByName = lib.mergeAttrsList (map (appSet: appSet.validationsByName) appSets);
+      };
 }
