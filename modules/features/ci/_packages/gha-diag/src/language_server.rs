@@ -393,10 +393,7 @@ impl Client {
 
         let deadline = self.deadline()?;
         let diagnostics = loop {
-            let message = self.receive_until(deadline)?;
-            if self.handle_request(&message)? {
-                continue;
-            }
+            let message = self.next_message(deadline)?;
             if message.get("method").and_then(Value::as_str)
                 != Some("textDocument/publishDiagnostics")
             {
@@ -445,46 +442,46 @@ impl Client {
         }
     }
 
-    fn wait_for_response(&mut self, id: i64) -> Result<Value, String> {
+    fn wait_for_response(&mut self, id: i64) -> Result<(), String> {
         let deadline = self.deadline()?;
         loop {
-            let message = self.receive_until(deadline)?;
-            if self.handle_request(&message)? {
-                continue;
-            }
+            let message = self.next_message(deadline)?;
             if message.get("id").and_then(Value::as_i64) == Some(id) {
                 if let Some(error) = message.get("error") {
                     return Err(format!("language server request failed: {error}"));
                 }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                return Ok(());
             }
         }
     }
 
-    fn receive_until(&mut self, deadline: Instant) -> Result<Value, String> {
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
-            let _ = self.child.kill();
-            return Err(self.with_stderr("language server timed out".to_owned()));
-        }
-        match self.receiver.recv_timeout(timeout) {
-            Ok(Ok(message)) => Ok(message),
-            Ok(Err(error)) => Err(self.with_stderr(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = self.child.kill();
-                Err(self.with_stderr("language server timed out".to_owned()))
+    fn next_message(&mut self, deadline: Instant) -> Result<Value, String> {
+        loop {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            if timeout.is_zero() {
+                break;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(self.with_stderr("language server reader stopped".to_owned()))
+            let message = match self.receiver.recv_timeout(timeout) {
+                Ok(Ok(message)) => message,
+                Ok(Err(error)) => return Err(self.with_stderr(error)),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(self.with_stderr("language server reader stopped".to_owned()));
+                }
+            };
+            if !self.handle_request(&message)? {
+                return Ok(message);
             }
         }
+        let _ = self.child.kill();
+        Err(self.with_stderr("language server timed out".to_owned()))
     }
 
     fn handle_request(&mut self, message: &Value) -> Result<bool, String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
-        let Some(id) = message.get("id").cloned() else {
+        let Some(id) = message.get("id") else {
             return Ok(false);
         };
         if method == "actions/readFile" {
