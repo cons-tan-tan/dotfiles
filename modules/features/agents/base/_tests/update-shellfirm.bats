@@ -40,6 +40,7 @@ SH
 jq -n --arg storePath "$UPDATE_SOURCE" '{storePath: $storePath}'
 SH
   write_bash_stub "$stubs/cargo" <<'SH'
+set -euo pipefail
 printf 'cargo' >>"$UPDATE_CALLS"
 printf ' <%s>' "$@" >>"$UPDATE_CALLS"
 printf '\n' >>"$UPDATE_CALLS"
@@ -60,6 +61,8 @@ else
 fi
 SH
   write_bash_stub "$stubs/nix-update" <<'SH'
+set -euo pipefail
+[[ $(<"$UPDATE_PACKAGE_LOCK") == 'candidate package lock' ]]
 printf 'nix-update' >>"$UPDATE_CALLS"
 printf ' <%s>' "$@" >>"$UPDATE_CALLS"
 printf '\n' >>"$UPDATE_CALLS"
@@ -68,6 +71,7 @@ SH
   run env \
     PATH="$stubs:$PATH" \
     UPDATE_CALLS="$calls" \
+    UPDATE_PACKAGE_LOCK="$repo/$package_dir/Cargo.lock" \
     UPDATE_SOURCE="$source" \
     bash -c 'cd "$1" && exec bash "$2"' _ "$repo" \
     "$DOTFILES_TEST_REPO_ROOT/modules/features/agents/base/_scripts/update-shellfirm.sh"
@@ -76,8 +80,10 @@ SH
   rg -F 'shellfirm = { version = "=2.0.0", default-features = false }' \
     "$repo/$guard_dir/Cargo.toml"
   [ "$(<"$repo/$guard_dir/Cargo.lock")" = 'updated guard lock' ]
-  [[ "$(sed -n '1p' "$calls")" == cargo* ]]
-  [[ "$(sed -n '2p' "$calls")" == *'<--version> <2.0.0>'* ]]
-  [[ "$(sed -n '2p' "$calls")" == nix-update* ]]
-  [[ "$(sed -n '3p' "$calls")" == cargo* ]]
+  local commands
+  mapfile -t commands <"$calls"
+  [ "${#commands[@]}" -eq 3 ]
+  [[ ${commands[0]} == cargo* ]]
+  [[ ${commands[1]} == nix-update*'<--version> <2.0.0>'* ]]
+  [[ ${commands[2]} == cargo* ]]
 }
