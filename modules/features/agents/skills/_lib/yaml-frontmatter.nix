@@ -10,10 +10,9 @@ rec {
 
   utf8CodePointLength =
     text:
-    let
-      bytes = lib.genList (index: builtins.substring index 1 text) (builtins.stringLength text);
-    in
-    builtins.length (lib.filter (byte: !builtins.elem byte utf8ContinuationBytes) bytes);
+    builtins.stringLength (
+      builtins.replaceStrings utf8ContinuationBytes (map (_: "") utf8ContinuationBytes) text
+    );
 
   trimLeft =
     text:
