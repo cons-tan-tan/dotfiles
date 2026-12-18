@@ -27,7 +27,6 @@ let
       name,
       root,
       package ? pkgs.callPackage root { },
-      subject ? null,
       ciTargets ? ciCheck.targets.both "rust-and-bats",
       platformPredicate ? _platform: true,
       clippyFlags ? [
@@ -41,7 +40,6 @@ let
     {
       inherit name ciTargets platformPredicate;
       manifest = "${directory}/Cargo.toml";
-      subjects = lib.optionalAttrs (subject != null) { ${subject} = package; };
       advisoryOnly = false;
       lock = {
         owner = name;
@@ -79,15 +77,10 @@ let
       };
       projectsForOwner = lib.toList declaration;
     in
-    if
-      projectsForOwner != [ ]
-      && builtins.all (
-        project: builtins.isAttrs project && builtins.isAttrs (project.subjects or { })
-      ) projectsForOwner
-    then
+    if projectsForOwner != [ ] && builtins.all builtins.isAttrs projectsForOwner then
       projectsForOwner
     else
-      throw "${toString path} must declare a Rust project, or a non-empty list of Rust projects, with an optional subjects attrset";
+      throw "${toString path} must declare a Rust project or a non-empty list of Rust projects";
   projects = lib.concatMap loadProjects projectFiles;
 in
 {

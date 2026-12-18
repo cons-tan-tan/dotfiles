@@ -30,7 +30,6 @@ in
       ignoredAdvisories = [ ];
     };
     packages = { };
-    subjects = { };
     buildVariants = [ ];
     clippyVariants = [ ];
   }

@@ -21,7 +21,6 @@ in
     ignoredAdvisories = [ ];
   };
   inherit packages;
-  subjects.safeFetch = packages;
   buildVariants = [
     {
       name = "default";

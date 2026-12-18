@@ -61,7 +61,7 @@ let
       username
       ;
     publicApps = flake.apps.${system};
-    inherit (rust) subjects;
+    rustChecks = rust.producer.checks;
   };
   manual = import ./manual.nix {
     inherit

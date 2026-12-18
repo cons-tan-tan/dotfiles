@@ -18,15 +18,6 @@ let
       ;
   };
   rustProjects = rustCatalog.projects;
-  rustSubjectSets = map (project: project.subjects or { }) rustProjects;
-  rustSubjectNames = lib.concatMap builtins.attrNames rustSubjectSets;
-  duplicateRustSubjectNames = rustCatalog.duplicates rustSubjectNames;
-  rustSubjectValidation =
-    if duplicateRustSubjectNames == [ ] then
-      null
-    else
-      throw "Rust subjects have multiple owners: ${builtins.toJSON duplicateRustSubjectNames}";
-  subjects = builtins.seq rustSubjectValidation (lib.mergeAttrsList rustSubjectSets);
   applicableRustProjects = builtins.filter (
     project: project.platformPredicate pkgs.stdenv.hostPlatform
   ) rustProjects;
@@ -187,11 +178,10 @@ let
       throw "Rust check names collide with reserved aggregates: ${builtins.toJSON duplicateCheckNames}";
 in
 {
-  inherit subjects;
   producer = ciCheck.mkBuildProducer {
     owner = "Rust checks";
     entries = builtins.seq rustInventoryValidation (
-      builtins.seq rustSubjectValidation (builtins.seq checkNameValidation (lib.listToAttrs checkEntries))
+      builtins.seq checkNameValidation (lib.listToAttrs checkEntries)
     );
   };
 }

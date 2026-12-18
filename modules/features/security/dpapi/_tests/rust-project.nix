@@ -15,7 +15,6 @@ in
     ignoredAdvisories = [ ];
   };
   packages.default = package;
-  subjects.wslDpapi = package;
   buildVariants = [
     {
       name = "windows";

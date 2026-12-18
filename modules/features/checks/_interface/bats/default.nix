@@ -5,7 +5,7 @@
   pkgs,
   publicApps,
   repoRoot,
-  subjects,
+  rustChecks,
   username,
 }:
 let
@@ -16,7 +16,7 @@ let
       pkgs
       publicApps
       repoRoot
-      subjects
+      rustChecks
       username
       ;
   };

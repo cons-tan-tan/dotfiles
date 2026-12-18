@@ -44,7 +44,6 @@ let
   clippyCheckNames = lib.concatMap (
     project: map (variant: variant.checkName) project.clippyVariants
   ) projects;
-  subjectNames = lib.concatMap (project: builtins.attrNames (project.subjects or { })) projects;
   invalidAdvisories = lib.concatMap (
     project:
     map
@@ -141,11 +140,6 @@ in
 
   testClippyCheckNamesAreUnique = {
     expr = catalog.duplicates clippyCheckNames;
-    expected = [ ];
-  };
-
-  testRustSubjectNamesAreUnique = {
-    expr = catalog.duplicates subjectNames;
     expected = [ ];
   };
 

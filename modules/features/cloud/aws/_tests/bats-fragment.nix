@@ -1,4 +1,4 @@
-{ pkgs, subjects }:
+{ pkgs, rustChecks }:
 let
   awsConfigReconcileTestBaseline = pkgs.writeText "aws-config-reconcile-test-baseline" ''
     [profile test]
@@ -7,7 +7,7 @@ let
   '';
   awsConfigReconcileTestPackage = pkgs.callPackage ../_packages/reconcile-package.nix {
     baselineFile = awsConfigReconcileTestBaseline;
-    configHelper = subjects.awsConfigHelper;
+    configHelper = rustChecks.aws-config-helper-rust;
     managedSections = [ "profile test" ];
   };
 in
