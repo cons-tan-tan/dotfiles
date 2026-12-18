@@ -1685,51 +1685,44 @@ fn fd_command(
     attached: Option<&str>,
     mode: FdExecutionMode,
 ) -> Result<(SimpleCommand, usize)> {
-    let mut command_words = attached
-        .map(Word::synthetic)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let placeholder = || match mode {
+        FdExecutionMode::Each => Word::dynamic_exactly_one(),
+        FdExecutionMode::Batch => Word::dynamic(),
+    };
+    let mut has_placeholder = false;
+    let mut decode = |value: &str| match decode_static_fd_template(value) {
+        Some(value) => Word::synthetic(value),
+        None => {
+            has_placeholder = true;
+            placeholder()
+        }
+    };
+
+    let mut command_words = Vec::new();
+    if let Some(value) = attached {
+        command_words.push(decode(value));
+    }
     let mut index = argument_start;
     while let Some(word) = words.get(index) {
-        if word.static_value() == Some(";") {
-            index += 1;
-            break;
-        }
-        if word.static_value().is_none() && (word.may_split() || words.get(index + 1).is_some()) {
-            return Err(GuardError::Policy(
-                "a dynamic fd execution argument can change the ; command boundary".to_owned(),
-            ));
-        }
-        command_words.push(word.clone());
         index += 1;
+        match word.static_value() {
+            Some(";") => break,
+            Some(value) => command_words.push(decode(value)),
+            None if word.may_split() || index < words.len() => {
+                return Err(GuardError::Policy(
+                    "a dynamic fd execution argument can change the ; command boundary".to_owned(),
+                ));
+            }
+            None => command_words.push(word.clone()),
+        }
     }
     if command_words.is_empty() {
         return Err(GuardError::Policy(
             "fd execution option has no command".to_owned(),
         ));
     }
-    let mut has_placeholder = false;
-    command_words = command_words
-        .into_iter()
-        .map(|word| match word.static_value() {
-            Some(value) => match decode_static_fd_template(value) {
-                Some(value) => Word::synthetic(&value),
-                None => {
-                    has_placeholder = true;
-                    match mode {
-                        FdExecutionMode::Each => Word::dynamic_exactly_one(),
-                        FdExecutionMode::Batch => Word::dynamic(),
-                    }
-                }
-            },
-            _ => word,
-        })
-        .collect();
     if !has_placeholder {
-        command_words.push(match mode {
-            FdExecutionMode::Each => Word::dynamic_exactly_one(),
-            FdExecutionMode::Batch => Word::dynamic(),
-        });
+        command_words.push(placeholder());
     }
     Ok((SimpleCommand::from_words(command_words), index))
 }
