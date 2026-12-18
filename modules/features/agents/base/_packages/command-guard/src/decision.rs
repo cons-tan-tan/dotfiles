@@ -767,90 +767,46 @@ fn normalize_pipeline_command(
     {
         return Ok(Some(command.clone()));
     }
-    match basename {
-        "command" if context.has_shell_builtins() => unwrap_command_builtin(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::ShellNoFunctions,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "exec" if context.has_shell_builtins() => unwrap_exec(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::External,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "builtin" if context.has_shell_builtins() => unwrap_builtin(&command.words[1..])?
-            .map(|inner| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::ShellNoFunctions,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "env" => unwrap_env(&command.words[1..])?
-            .map(|(inner, _)| {
-                normalize_pipeline_command(
-                    &inner,
-                    depth + 1,
-                    max_depth,
-                    ExecutionContext::External,
-                    grammars,
-                    functions,
-                )
-            })
-            .transpose()
-            .map(Option::flatten),
-        "sudo" => match unwrap_sudo(&command.words[1..])? {
-            SudoInvocation::None => Ok(None),
-            SudoInvocation::Command(inner) => normalize_pipeline_command(
-                &inner,
-                depth + 1,
-                max_depth,
-                ExecutionContext::External,
-                grammars,
-                functions,
-            ),
-            SudoInvocation::ShellSource(_) => Ok(Some(command.clone())),
+    let args = &command.words[1..];
+    let (inner, next_context) = match basename {
+        "command" if context.has_shell_builtins() => (
+            unwrap_command_builtin(args)?,
+            ExecutionContext::ShellNoFunctions,
+        ),
+        "exec" if context.has_shell_builtins() => (unwrap_exec(args)?, ExecutionContext::External),
+        "builtin" if context.has_shell_builtins() => {
+            (unwrap_builtin(args)?, ExecutionContext::ShellNoFunctions)
+        }
+        "env" => (
+            unwrap_env(args)?.map(|(inner, _)| inner),
+            ExecutionContext::External,
+        ),
+        "sudo" => match unwrap_sudo(args)? {
+            SudoInvocation::None => return Ok(None),
+            SudoInvocation::Command(inner) => (Some(inner), ExecutionContext::External),
+            SudoInvocation::ShellSource(_) => return Ok(Some(command.clone())),
         },
-        "nix" => unwrap_nix(
-            &command.words,
-            &command_grammar::classify("nix", &command.words, grammars)?,
-            grammars.get("nix"),
-        )?
-        .map(|inner| {
-            normalize_pipeline_command(
-                &inner,
-                depth + 1,
-                max_depth,
-                ExecutionContext::External,
-                grammars,
-                functions,
-            )
-        })
-        .transpose()
-        .map(Option::flatten),
-        _ => Ok(Some(command.clone())),
-    }
+        "nix" => (
+            unwrap_nix(
+                &command.words,
+                &command_grammar::classify("nix", &command.words, grammars)?,
+                grammars.get("nix"),
+            )?,
+            ExecutionContext::External,
+        ),
+        _ => return Ok(Some(command.clone())),
+    };
+    let Some(inner) = inner else {
+        return Ok(None);
+    };
+    normalize_pipeline_command(
+        &inner,
+        depth + 1,
+        max_depth,
+        next_context,
+        grammars,
+        functions,
+    )
 }
 
 fn resolve_shell_function<'a>(
