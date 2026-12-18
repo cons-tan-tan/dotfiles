@@ -272,7 +272,8 @@ fn restart_guidance_is_selected_by_the_runtime() {
 
 #[test]
 fn transaction_rereads_after_blocking_and_avoids_a_second_publish() {
-    let (_work, config) = fixture();
+    let (work, mut config) = fixture();
+    config.target = work.path().join("./nix.custom.conf");
     fs::write(&config.target, b"before = keep\n").unwrap();
     let lock_path = config
         .target
@@ -323,10 +324,13 @@ fn transaction_rereads_after_blocking_and_avoids_a_second_publish() {
     let (result, stdout, stderr) = writer.join().unwrap();
     assert_eq!(result.unwrap(), 0);
     assert!(stderr.is_empty());
-    assert!(
-        stdout
-            .windows(b"already up to date".len())
-            .any(|window| { window == b"already up to date" })
+    assert_eq!(
+        stdout,
+        format!(
+            "apply-nix-settings: {} is already up to date\n",
+            target.display()
+        )
+        .as_bytes()
     );
     assert_eq!(fs::metadata(&target).unwrap().ino(), published_inode);
     assert_eq!(fs::read(&target).unwrap(), desired);

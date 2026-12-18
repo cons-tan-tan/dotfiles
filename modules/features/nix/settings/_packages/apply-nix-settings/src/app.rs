@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::error::{AppError, Result};
 use crate::{diff, filesystem, include, managed_block, privilege};
 
-struct Evaluation {
+struct Change {
     current: Vec<u8>,
     desired: Vec<u8>,
 }
@@ -94,18 +94,9 @@ pub fn execute(
     stderr: &mut dyn Write,
     runtime: &mut dyn Runtime,
 ) -> Result<u8> {
-    let evaluation = evaluate(config, &config.target)?;
-    if evaluation.current == evaluation.desired {
-        write_line(
-            stdout,
-            &format!(
-                "apply-nix-settings: {} is already up to date",
-                config.target.display()
-            ),
-            "write status",
-        )?;
-        return Ok(0);
-    }
+    let Some(change) = pending_change(config, &config.target)? else {
+        return report_up_to_date(&config.target, stdout);
+    };
     if options.check {
         write_line(
             stderr,
@@ -115,11 +106,11 @@ pub fn execute(
             ),
             "write check status",
         )?;
-        print_diff(&evaluation, &config.target, stdout)?;
+        print_diff(&change, &config.target, stdout)?;
         return Ok(1);
     }
     if options.dry_run {
-        print_diff(&evaluation, &config.target, stdout)?;
+        print_diff(&change, &config.target, stdout)?;
         return Ok(0);
     }
 
@@ -130,19 +121,10 @@ pub fn execute(
 
     runtime.before_lock();
     let lock = filesystem::TargetLock::acquire(&config.target)?;
-    let evaluation = evaluate(config, lock.target())?;
-    if evaluation.current == evaluation.desired {
-        write_line(
-            stdout,
-            &format!(
-                "apply-nix-settings: {} is already up to date",
-                config.target.display()
-            ),
-            "write status",
-        )?;
-        return Ok(0);
-    }
-    lock.replace(&evaluation.desired)?;
+    let Some(change) = pending_change(config, lock.target())? else {
+        return report_up_to_date(&config.target, stdout);
+    };
+    lock.replace(&change.desired)?;
     write_line(
         stdout,
         &format!("apply-nix-settings: wrote {}", config.target.display()),
@@ -152,7 +134,7 @@ pub fn execute(
     Ok(0)
 }
 
-fn evaluate(config: &Config, target: &Path) -> Result<Evaluation> {
+fn pending_change(config: &Config, target: &Path) -> Result<Option<Change>> {
     let snippet = filesystem::read_snippet(&config.snippet)?;
     if config.include_required() {
         include::validate(&config.nix_conf, target)?;
@@ -164,11 +146,23 @@ fn evaluate(config: &Config, target: &Path) -> Result<Evaluation> {
             target.display()
         ))
     })?;
-    Ok(Evaluation { current, desired })
+    Ok((current != desired).then_some(Change { current, desired }))
 }
 
-fn print_diff(evaluation: &Evaluation, target: &Path, stdout: &mut dyn Write) -> Result<()> {
-    let output = diff::unified(&evaluation.current, &evaluation.desired, target);
+fn report_up_to_date(target: &Path, stdout: &mut dyn Write) -> Result<u8> {
+    write_line(
+        stdout,
+        &format!(
+            "apply-nix-settings: {} is already up to date",
+            target.display()
+        ),
+        "write status",
+    )?;
+    Ok(0)
+}
+
+fn print_diff(change: &Change, target: &Path, stdout: &mut dyn Write) -> Result<()> {
+    let output = diff::unified(&change.current, &change.desired, target);
     write_bytes(stdout, output.as_bytes(), "write diff")
 }
 
