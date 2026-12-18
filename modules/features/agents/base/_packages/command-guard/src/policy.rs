@@ -174,7 +174,7 @@ impl Policy {
                     "exact rules must have decision=deny and a non-empty reason".to_owned(),
                 ));
             }
-            if !prefixes.insert(rule.argv_prefix.clone()) {
+            if !prefixes.insert(rule.argv_prefix.as_slice()) {
                 return Err(GuardError::Policy("duplicate exact argvPrefix".to_owned()));
             }
         }
@@ -182,7 +182,7 @@ impl Policy {
         let mut semantic_prefixes = BTreeSet::new();
         for rule in &self.semantic {
             validate_prefix("semantic commandPrefix", &rule.command_prefix)?;
-            if !semantic_prefixes.insert(rule.command_prefix.clone()) {
+            if !semantic_prefixes.insert(rule.command_prefix.as_slice()) {
                 return Err(GuardError::Policy(
                     "duplicate semantic commandPrefix".to_owned(),
                 ));
