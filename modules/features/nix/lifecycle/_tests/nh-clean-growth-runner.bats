@@ -86,15 +86,41 @@ setup() {
   [ ! -e "$GROWTH_CLEANUP_ARGS" ]
 }
 
+@test "does not treat a state directory failure as a no-cleanup decision" {
+  local file="$BATS_TEST_TMPDIR/not-a-directory"
+  touch "$file"
+
+  run "$NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN" check "$file"
+
+  [ "$status" -eq 2 ]
+  [ ! -e "$GROWTH_CLEANUP_ARGS" ]
+}
+
+stub_nix_query() {
+  export NIX_STORE_GROWTH_NIX="$BATS_TEST_TMPDIR/nix"
+  write_bash_stub "$NIX_STORE_GROWTH_NIX" <<'SH'
+[[ -z ${FAKE_NIX_SLEEP:-} ]] || sleep "$FAKE_NIX_SLEEP"
+printf '%s\n' '{"/nix/store/test":{"narSize":100}}'
+exit "${FAKE_NIX_STATUS:-0}"
+SH
+}
+
+assert_query_failure() {
+  run env FAKE_NIX_STATUS="$1" "$NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN" check "$STATE_DIRECTORY"
+
+  [ "$status" -eq "$2" ]
+  [ ! -e "$STATE_DIRECTORY/state" ]
+  [ ! -e "$GROWTH_CLEANUP_ARGS" ]
+}
+
+@test "propagates a failed query even when it produced valid JSON" {
+  stub_nix_query
+  assert_query_failure 1 2
+  assert_query_failure 42 42
+}
+
 @test "times out a stuck query and releases the checker lock" {
-  local fake_nix="$BATS_TEST_TMPDIR/nix"
-  printf '%s\n' \
-    '#!/bin/sh' \
-    '[ -z "${FAKE_NIX_SLEEP:-}" ] || sleep "$FAKE_NIX_SLEEP"' \
-    'printf '\''%s\n'\'' '\''{"/nix/store/test":{"narSize":100}}'\''' \
-    >"$fake_nix"
-  chmod +x "$fake_nix"
-  export NIX_STORE_GROWTH_NIX="$fake_nix"
+  stub_nix_query
   export FAKE_NIX_SLEEP=5
 
   run "$NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN" record "$STATE_DIRECTORY"

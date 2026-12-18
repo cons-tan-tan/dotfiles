@@ -75,6 +75,10 @@ if [[ $store_path != /* || ! -d $store_path ]]; then
   exit 2
 fi
 if [[ $command == check ]]; then
+  # The runner reserves status 1 for the explicit "no cleanup" exits below.
+  # A failed command, including one inside a function, must fail the service.
+  set -E
+  trap 'if (( $? == 1 )); then exit 2; fi' ERR
   require_positive --growth-threshold-bytes "$growth_threshold_bytes"
   require_positive --maximum-age-seconds "$maximum_age_seconds"
   require_positive --retry-interval-seconds "$retry_interval_seconds"
