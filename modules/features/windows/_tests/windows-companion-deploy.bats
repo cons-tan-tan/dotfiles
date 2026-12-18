@@ -158,6 +158,22 @@ assert_no_stages() {
   assert_no_stages
 }
 
+@test "a later failed publication removes only its own new tree" {
+  mkdir -p "$ROOT/first" "$SOURCE/tree"
+  printf 'new\n' >"$SOURCE/tree/keep"
+  trees=$(jq -nc --arg source "$SOURCE/tree" \
+    '[{source: $source, destination: "first"}, {source: $source, destination: "second"}]')
+  write_manifest '[]' "$trees"
+
+  # The first tree is staged, backed up and published. The new one needs no backup.
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_FAIL_AT=5
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$ROOT/first/keep")" = new ]
+  [ ! -e "$ROOT/second" ]
+  assert_no_stages
+}
+
 @test "restores the existing tree when interrupted immediately after publication" {
   mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
   printf 'existing\n' >"$ROOT/.local/share/tool/keep"

@@ -25,12 +25,6 @@ validate_relative() {
   fi
 }
 
-active_stage=
-active_backup=
-rollback_source=
-rollback_target=
-rollback_remove_target=0
-
 remove_tree() {
   local path=$1
   if [[ -e $path ]]; then
@@ -77,11 +71,6 @@ arm_stage_cleanup() {
 }
 
 disarm_stage_cleanup() {
-  active_stage=
-  active_backup=
-  rollback_source=
-  rollback_target=
-  rollback_remove_target=0
   trap - EXIT HUP INT TERM
 }
 
