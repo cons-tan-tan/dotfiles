@@ -23,67 +23,56 @@ fn main() -> ExitCode {
 
 fn run_main() -> Result<u8> {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
-    let action = match cli::parse(&arguments) {
-        Ok(action) => action,
+    let command = match cli::parse(&arguments) {
+        Ok(Action::Run(command)) => command,
+        Ok(Action::Help) => {
+            print!("{}", cli::USAGE);
+            return Ok(0);
+        }
         Err(error) => {
             eprintln!("{error}");
             eprint!("{}", cli::USAGE);
             return Ok(2);
         }
     };
-    match action {
-        Action::Help => {
-            print!("{}", cli::USAGE);
-            Ok(0)
-        }
-        Action::Run(Command::Merge {
+    let output = match command {
+        Command::Merge {
             source,
             payload,
             output,
-        }) => {
+        } => {
             merge::merge(&source, &payload, &output)?;
-            Ok(0)
+            return Ok(0);
         }
-        Action::Run(Command::GenerateManagedHookState {
+        Command::GenerateManagedHookState {
             codex_bin,
             manifest,
             hooks_json_path,
             cwd,
-        }) => {
+        } => {
             let specs = read_hook_manifest(&manifest)?;
             let response = app_server::fetch_hooks_list(&codex_bin, &cwd)?;
-            write_json(&hook_state::build_payload_for_specs(
-                &response,
-                &specs,
-                &hooks_json_path,
-            )?)?;
-            Ok(0)
+            hook_state::build_payload_for_specs(&response, &specs, &hooks_json_path)
         }
-        Action::Run(Command::ClaudeSelectIntegration { settings }) => {
+        Command::ClaudeSelectIntegration { settings } => {
             let settings = read_json(&settings, "Claude settings")?;
-            write_json(&transforms::claude_select_integration(&settings)?)?;
-            Ok(0)
+            transforms::claude_select_integration(&settings)
         }
-        Action::Run(Command::ClaudeRewriteSessionCommand { command, settings }) => {
+        Command::ClaudeRewriteSessionCommand { command, settings } => {
             let settings = read_json(&settings, "Claude settings")?;
-            write_json(&transforms::claude_rewrite_session_command(
-                &settings, &command,
-            )?)?;
-            Ok(0)
+            transforms::claude_rewrite_session_command(&settings, &command)
         }
-        Action::Run(Command::ClaudeMergeSettings { base, herdr }) => {
+        Command::ClaudeMergeSettings { base, herdr } => {
             let base = read_json(&base, "Claude base settings")?;
             let herdr = read_json(&herdr, "Claude Herdr settings")?;
-            write_json(&transforms::claude_merge_settings(&base, &herdr)?)?;
-            Ok(0)
+            transforms::claude_merge_settings(&base, &herdr)
         }
-        Action::Run(Command::CodexExtractHookState { config }) => {
+        Command::CodexExtractHookState { config } => {
             let config = fs::read_to_string(&config)
                 .map_err(|error| AppError::io("read Codex config TOML", &config, error))?;
-            write_json(&transforms::codex_extract_hook_state_from_toml(&config)?)?;
-            Ok(0)
+            transforms::codex_extract_hook_state_from_toml(&config)
         }
-        Action::Run(Command::CodexRekeyHookState { hooks_path, state }) => {
+        Command::CodexRekeyHookState { hooks_path, state } => {
             let state = read_json(&state, "Codex hook state")?;
             let hooks_path = hooks_path.to_str().ok_or_else(|| {
                 AppError::new(format!(
@@ -91,39 +80,37 @@ fn run_main() -> Result<u8> {
                     hooks_path.display()
                 ))
             })?;
-            write_json(&transforms::codex_rekey_hook_state(&state, hooks_path)?)?;
-            Ok(0)
+            transforms::codex_rekey_hook_state(&state, hooks_path)
         }
-        Action::Run(Command::CodexApplyHookManifest { manifest, hooks }) => {
+        Command::CodexApplyHookManifest { manifest, hooks } => {
             let specs = read_hook_manifest(&manifest)?;
             let hooks = read_json(&hooks, "Codex hooks")?;
-            write_json(&transforms::codex_apply_hook_manifest(&hooks, &specs)?)?;
-            Ok(0)
+            transforms::codex_apply_hook_manifest(&hooks, &specs)
         }
-        Action::Run(Command::CodexAppendCommandHook {
+        Command::CodexAppendCommandHook {
             event,
             matcher,
             command,
             timeout,
             hooks,
-        }) => {
+        } => {
             let hooks = read_json(&hooks, "Codex hooks")?;
-            write_json(&transforms::codex_append_command_hook(
+            transforms::codex_append_command_hook(
                 &hooks,
                 &event,
                 matcher.as_deref(),
                 &command,
                 timeout,
-            )?)?;
-            Ok(0)
+            )
         }
-        Action::Run(Command::CodexMergePayloads { base, herdr }) => {
+        Command::CodexMergePayloads { base, herdr } => {
             let base = read_json(&base, "Codex base payload")?;
             let herdr = read_json(&herdr, "Codex Herdr payload")?;
-            write_json(&transforms::codex_merge_payloads(&base, &herdr)?)?;
-            Ok(0)
+            transforms::codex_merge_payloads(&base, &herdr)
         }
-    }
+    }?;
+    write_json(&output)?;
+    Ok(0)
 }
 
 fn read_hook_manifest(path: &Path) -> Result<Vec<hook_state::HookSpec>> {
