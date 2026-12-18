@@ -2,12 +2,7 @@
 let
   duplicateValues = import ../../../../_lib/duplicate-names.nix { inherit lib; };
 
-  validFragment =
-    fragment:
-    builtins.isString fragment
-    && builtins.match "[[:space:]]*" fragment == null
-    && !lib.hasInfix "\n" fragment
-    && builtins.stringLength fragment <= 256;
+  failureCase = import ./failure-case.nix { inherit lib; };
 
   validateFixture =
     path: fixture:
@@ -36,9 +31,7 @@ let
               ]
           )
         ) testNames;
-        invalidFailureNames = builtins.filter (
-          name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null
-        ) failureCaseNames;
+        invalidFailureNames = failureCase.invalidNames failureCaseNames;
         invalidFailureCases = builtins.filter (
           name:
           let
@@ -53,7 +46,7 @@ let
               ]
             && builtins.isList testCase.expectedFragments
             && testCase.expectedFragments != [ ]
-            && builtins.all validFragment testCase.expectedFragments
+            && builtins.all failureCase.validFragment testCase.expectedFragments
           )
         ) failureCaseNames;
       in

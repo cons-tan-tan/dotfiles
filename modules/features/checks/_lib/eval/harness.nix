@@ -8,6 +8,7 @@
 }:
 let
   inherit (testDiscovery) checkName failureCheckName failureStem;
+  failureCase = import ./failure-case.nix { inherit lib; };
 
   validateUniqueCheckNames =
     owner: names:
@@ -93,7 +94,7 @@ let
     path: cases:
     let
       names = builtins.attrNames cases;
-      invalidNames = builtins.filter (name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null) names;
+      invalidNames = failureCase.invalidNames names;
       invalidCases = builtins.filter (
         name:
         let
@@ -102,16 +103,7 @@ let
         !(builtins.isAttrs testCase && testCase ? expression && testCase ? expectedFragment)
       ) names;
       invalidFragments = builtins.filter (
-        name:
-        let
-          fragment = cases.${name}.expectedFragment;
-        in
-        !(
-          builtins.isString fragment
-          && builtins.match "[[:space:]]*" fragment == null
-          && !lib.hasInfix "\n" fragment
-          && builtins.stringLength fragment <= 256
-        )
+        name: !failureCase.validFragment cases.${name}.expectedFragment
       ) names;
     in
     if !builtins.isAttrs cases then
