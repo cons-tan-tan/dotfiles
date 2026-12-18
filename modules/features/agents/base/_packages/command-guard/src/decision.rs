@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -246,7 +247,7 @@ fn may_change_directory(
     functions: &[FunctionDefinition],
     max_depth: usize,
 ) -> Result<bool> {
-    let mut command = command.clone();
+    let mut command = Cow::Borrowed(command);
     for _ in 0..=max_depth {
         let Some(executable) = command.words.first().and_then(Word::static_value) else {
             return Ok(false);
@@ -260,7 +261,7 @@ fn may_change_directory(
         let Some(inner) = inner else {
             return Ok(false);
         };
-        command = inner;
+        command = Cow::Owned(inner);
     }
     Err(GuardError::Policy(
         "directory-state launcher decoding exceeded maxDecodeDepth".to_owned(),
@@ -559,34 +560,35 @@ fn normalize_pipeline(
     grammars: &BTreeMap<String, CommandGrammar>,
     scopes: FunctionScopes<'_>,
 ) -> Result<Option<Pipeline>> {
-    let commands = pipeline
-        .commands
-        .iter()
-        .map(|command| {
-            normalize_pipeline_command(
-                command,
-                0,
-                max_depth,
-                ExecutionContext::Shell,
-                grammars,
-                scopes.at(command),
-            )
-        })
-        .collect::<Result<Option<Vec<_>>>>()?;
-    Ok(commands.map(|commands| Pipeline {
-        commands,
-        operators: pipeline.operators.clone(),
-    }))
+    let mut normalized = None;
+    for (index, command) in pipeline.commands.iter().enumerate() {
+        let Some(inner) = normalize_pipeline_command(
+            Cow::Borrowed(command),
+            0,
+            max_depth,
+            ExecutionContext::Shell,
+            grammars,
+            scopes.at(command),
+        )?
+        else {
+            return Ok(None);
+        };
+        // The original pipeline was already checked. Only launchers can change it.
+        if let Cow::Owned(inner) = inner {
+            normalized.get_or_insert_with(|| pipeline.clone()).commands[index] = inner;
+        }
+    }
+    Ok(normalized)
 }
 
-fn normalize_pipeline_command(
-    command: &SimpleCommand,
+fn normalize_pipeline_command<'a>(
+    command: Cow<'a, SimpleCommand>,
     depth: usize,
     max_depth: usize,
     context: ExecutionContext,
     grammars: &BTreeMap<String, CommandGrammar>,
     scopes: FunctionScopes<'_>,
-) -> Result<Option<SimpleCommand>> {
+) -> Result<Option<Cow<'a, SimpleCommand>>> {
     if depth > max_depth {
         return Err(GuardError::Policy(
             "pipeline launcher decoding exceeded maxDecodeDepth".to_owned(),
@@ -598,7 +600,7 @@ fn normalize_pipeline_command(
     let executable = static_word(first, "pipeline executable")?;
     let basename = shell::executable_basename(executable);
     if context == ExecutionContext::Shell && scopes.resolve(executable).is_some() {
-        return Ok(Some(command.clone()));
+        return Ok(Some(command));
     }
     let args = &command.words[1..];
     let (inner, next_context) = match basename {
@@ -617,7 +619,7 @@ fn normalize_pipeline_command(
         "sudo" => match unwrap_sudo(args)? {
             SudoInvocation::None => return Ok(None),
             SudoInvocation::Command(inner) => (Some(inner), ExecutionContext::External),
-            SudoInvocation::ShellSource(_) => return Ok(Some(command.clone())),
+            SudoInvocation::ShellSource(_) => return Ok(Some(command)),
         },
         "nix" => {
             let grammar = grammars.get("nix");
@@ -628,12 +630,19 @@ fn normalize_pipeline_command(
                 ExecutionContext::External,
             )
         }
-        _ => return Ok(Some(command.clone())),
+        _ => return Ok(Some(command)),
     };
     let Some(inner) = inner else {
         return Ok(None);
     };
-    normalize_pipeline_command(&inner, depth + 1, max_depth, next_context, grammars, scopes)
+    normalize_pipeline_command(
+        Cow::Owned(inner),
+        depth + 1,
+        max_depth,
+        next_context,
+        grammars,
+        scopes,
+    )
 }
 
 fn eval_source(words: &[Word]) -> Result<String> {
