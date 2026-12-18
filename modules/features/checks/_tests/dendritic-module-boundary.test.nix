@@ -2,15 +2,13 @@
   inputs,
   lib,
   repoRoot,
+  repositoryFiles,
 }:
 let
   modulesRoot = repoRoot + "/modules";
-  allNixFiles = builtins.filter (path: lib.hasSuffix ".nix" (toString path)) (
-    lib.filesystem.listFilesRecursive modulesRoot
-  );
-  allBatsFiles = builtins.filter (path: lib.hasSuffix ".bats" (toString path)) (
-    lib.filesystem.listFilesRecursive repoRoot
-  );
+  allNixFiles = builtins.filter (
+    path: lib.hasSuffix ".nix" (toString path)
+  ) repositoryFiles.moduleFiles;
   expectedModuleFiles = builtins.filter (path: !lib.hasInfix "/_" (toString path)) allNixFiles;
   actualModuleFiles = inputs.import-tree.leaves modulesRoot;
   isSupportPath =
@@ -138,13 +136,9 @@ let
 in
 {
   testBatsSourcesStayWithFeatureOwner = {
-    expr = map relativePath (
-      builtins.filter (
-        path:
-        !(lib.hasPrefix "${toString modulesRoot}/features/" (toString path))
-        || !(lib.hasInfix "/_tests/" (toString path))
-      ) allBatsFiles
-    );
+    expr = builtins.filter (
+      path: !(lib.hasPrefix "modules/features/" path && lib.hasInfix "/_tests/" path)
+    ) repositoryFiles.batsFiles;
     expected = [ ];
   };
 
