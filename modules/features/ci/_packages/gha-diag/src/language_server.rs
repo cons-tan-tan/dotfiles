@@ -1,6 +1,6 @@
 use crate::report::{Diagnostic, FileEvidence, Severity, sanitize_log_text, sha256};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -324,7 +324,7 @@ impl Client {
     pub fn initialize(
         &mut self,
         enable_all_experimental_features: bool,
-        disabled_experimental_features: &[String],
+        disabled_experimental_features: &BTreeSet<String>,
     ) -> Result<(), String> {
         let root_uri = Url::from_directory_path(&self.root)
             .map_err(|_| {

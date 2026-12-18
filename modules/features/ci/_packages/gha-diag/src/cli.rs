@@ -157,14 +157,9 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
         Duration::from_secs(options.timeout_seconds),
         options.max_memory_mib,
     )?;
-    let disabled_experimental_features: Vec<_> = options
-        .disabled_experimental_features
-        .iter()
-        .cloned()
-        .collect();
     client.initialize(
         options.enable_all_experimental_features,
-        &disabled_experimental_features,
+        &options.disabled_experimental_features,
     )?;
 
     let mut diagnostics = Vec::new();
