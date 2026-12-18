@@ -125,7 +125,7 @@ function bundledCommentPackages(bundle) {
   return packages;
 }
 
-function internalOwner(sourceRoot, input) {
+function internalPackageName(sourceRoot, input) {
   for (const [workspace, name] of INTERNAL_WORKSPACES) {
     const directory = path.join(
       sourceRoot,
@@ -133,7 +133,7 @@ function internalOwner(sourceRoot, input) {
       workspace === "languageserver" ? "src" : "dist",
     );
     if (isInside(directory, input)) {
-      return { name, workspace };
+      return name;
     }
   }
   return null;
@@ -141,9 +141,6 @@ function internalOwner(sourceRoot, input) {
 
 async function externalOwner(sourceRoot, input) {
   const relative = path.relative(sourceRoot, input);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`bundle input resolves outside source tree: ${input}`);
-  }
   const { name, packagePath } = packagePathFromSourcePath(
     relative.split(path.sep).join("/"),
   );
@@ -216,9 +213,9 @@ async function collect(sourceRoot, bundle, metafile) {
     if (!isInside(sourceRoot, input)) {
       throw new Error(`bundle input resolves outside source tree: ${inputPath}`);
     }
-    const internal = internalOwner(sourceRoot, input);
+    const internal = internalPackageName(sourceRoot, input);
     if (internal) {
-      internalInputs.add(internal.name);
+      internalInputs.add(internal);
       continue;
     }
 
