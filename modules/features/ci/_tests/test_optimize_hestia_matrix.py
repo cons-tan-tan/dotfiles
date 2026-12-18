@@ -93,12 +93,26 @@ class OptimizeRowsTests(unittest.TestCase):
 
     def test_keeps_groups_when_merge_exceeds_the_count_limit(self):
         rows = [row("first", 1), row("second", 2)]
+        # Overlap is sufficient, but 106 derivations exceed the 105 allowed.
         shared = frozenset(f"shared-{i}" for i in range(20))
         plans = [
             shared | frozenset(f"first-{i}" for i in range(80)),
-            shared | frozenset(f"second-{i}" for i in range(80)),
+            shared | frozenset(f"second-{i}" for i in range(6)),
         ]
         self.assertEqual(self.optimize(rows, plans), rows)
+
+    def test_successive_merges_share_one_slack_budget(self):
+        rows = [row("first", 1), row("second", 2), row("third", 3)]
+        shared = [f"shared-{i}" for i in range(100)]
+        plans = [
+            frozenset(shared),
+            frozenset(shared[:20]) | frozenset(f"second-{i}" for i in range(5)),
+            frozenset(shared[20:40]) | frozenset(f"third-{i}" for i in range(5)),
+        ]
+        self.assertEqual(
+            [item["name"] for item in self.optimize(rows, plans)],
+            ["first+second", "third"],
+        )
 
     def test_keeps_groups_with_a_small_shared_ratio(self):
         rows = [row("first", 1), row("second", 2), row("large", 3)]
