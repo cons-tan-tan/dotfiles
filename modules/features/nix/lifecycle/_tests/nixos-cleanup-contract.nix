@@ -28,12 +28,7 @@ let
   growthRunner = pkgs.callPackage ../_packages/clean-growth-runner {
     checker = growthChecker;
     cleanupCommand = lib.getExe storeCleanupRunner;
-    inherit (cleanupPolicy.growth)
-      maximumAgeSeconds
-      queryTimeout
-      retryIntervalSeconds
-      thresholdBytes
-      ;
+    growthPolicy = cleanupPolicy.growth;
   };
   cleanupLock = import ../_interface/cleanup-lock.nix {
     coreutils = pkgs.coreutils;

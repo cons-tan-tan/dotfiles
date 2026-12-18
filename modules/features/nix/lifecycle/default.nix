@@ -116,12 +116,6 @@ in
       growthRunner = pkgs.callPackage ./_packages/clean-growth-runner {
         checker = growthChecker;
         cleanupCommand = lib.getExe storeCleanupRunner;
-        inherit (growth)
-          maximumAgeSeconds
-          queryTimeout
-          retryIntervalSeconds
-          thresholdBytes
-          ;
       };
     in
     {

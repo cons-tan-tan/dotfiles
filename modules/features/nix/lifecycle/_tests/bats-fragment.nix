@@ -28,6 +28,11 @@ let
       exit "''${GROWTH_CLEANUP_STATUS:-0}"
     '';
   };
+  testGrowthPolicy = {
+    maximumAgeSeconds = 789;
+    retryIntervalSeconds = 456;
+    thresholdBytes = 123;
+  };
   cleanGrowthRunnerContract = pkgs.callPackage ../_packages/clean-growth-runner {
     checker = growthCheckerProbe;
     cleanupCommand = lib.getExe growthCleanupProbe;
@@ -36,19 +41,17 @@ let
       "start"
       "nh-clean.service"
     ];
-    queryTimeout = "2s";
-    maximumAgeSeconds = 789;
-    retryIntervalSeconds = 456;
+    growthPolicy = testGrowthPolicy // {
+      queryTimeout = "2s";
+    };
     storePath = "/test/store";
-    thresholdBytes = 123;
   };
   cleanGrowthTimeoutRunnerContract = pkgs.callPackage ../_packages/clean-growth-runner {
     checker = storeGrowthChecker;
     cleanupCommand = lib.getExe growthCleanupProbe;
-    queryTimeout = "1s";
-    maximumAgeSeconds = 789;
-    retryIntervalSeconds = 456;
-    thresholdBytes = 123;
+    growthPolicy = testGrowthPolicy // {
+      queryTimeout = "1s";
+    };
   };
 in
 {

@@ -22,12 +22,6 @@ let
   policyRunner = callPackage ../clean-growth-runner {
     inherit checker;
     cleanupCommand = lib.getExe cleanupRunner;
-    inherit (growth)
-      maximumAgeSeconds
-      queryTimeout
-      retryIntervalSeconds
-      thresholdBytes
-      ;
   };
   statePath = "/var/lib/${growth.stateDirectory}";
   lock = import ../../_interface/cleanup-lock.nix {
