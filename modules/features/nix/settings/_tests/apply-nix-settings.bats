@@ -12,8 +12,6 @@ setup_file() {
 setup() {
   require_nix_fixture APPLY_NIX_SETTINGS_TEST_BIN "unwrapped apply-nix-settings binary"
 
-  BASH_BIN="$(command -v bash)"
-  TARGET="$BATS_TEST_TMPDIR/nix.custom.conf"
   SNIPPET="$BATS_TEST_TMPDIR/snippet.conf"
   printf '%s\n' \
     "extra-trusted-users = constantan" \
@@ -21,32 +19,34 @@ setup() {
     >"$SNIPPET"
 }
 
-@test "publish is atomic and fixes permissions independently of umask" {
-  printf 'before = old\n' >"$TARGET"
-  chmod 600 "$TARGET"
-  local original_inode
-  original_inode="$(file_inode "$TARGET")"
-
+apply_with_private_umask() {
   run env \
-    APPLY_NIX_SETTINGS_CONF="$TARGET" \
+    APPLY_NIX_SETTINGS_CONF="$1" \
     APPLY_NIX_SETTINGS_SNIPPET="$SNIPPET" \
-    "$BASH_BIN" -c 'umask 077; exec "$1"' _ "$APPLY_NIX_SETTINGS_TEST_BIN"
+    "$BASH" -c 'umask 077; exec "$1"' _ "$APPLY_NIX_SETTINGS_TEST_BIN"
+}
+
+@test "publish is atomic and fixes permissions independently of umask" {
+  local target="$BATS_TEST_TMPDIR/nix.custom.conf"
+  printf 'before = old\n' >"$target"
+  chmod 600 "$target"
+  local original_inode
+  original_inode="$(file_inode "$target")"
+
+  apply_with_private_umask "$target"
 
   [ "$status" -eq 0 ]
-  [ "$(file_mode "$TARGET")" = "644" ]
-  [ "$(file_inode "$TARGET")" != "$original_inode" ]
+  [ "$(file_mode "$target")" = "644" ]
+  [ "$(file_inode "$target")" != "$original_inode" ]
   [ -z "$(find "$BATS_TEST_TMPDIR" -name '.apply-nix-settings.tmp.*' -print -quit)" ]
 
   local nested_dir="$BATS_TEST_TMPDIR/new/nix"
-  TARGET="$nested_dir/nix.custom.conf"
-  run env \
-    APPLY_NIX_SETTINGS_CONF="$TARGET" \
-    APPLY_NIX_SETTINGS_SNIPPET="$SNIPPET" \
-    "$BASH_BIN" -c 'umask 077; exec "$1"' _ "$APPLY_NIX_SETTINGS_TEST_BIN"
+  local nested_target="$nested_dir/nix.custom.conf"
+  apply_with_private_umask "$nested_target"
 
   [ "$status" -eq 0 ]
   [ "$(file_mode "$nested_dir")" = "755" ]
-  [ "$(file_mode "$TARGET")" = "644" ]
+  [ "$(file_mode "$nested_target")" = "644" ]
 }
 
 @test "public app pins the generated snippet and Rust core" {
