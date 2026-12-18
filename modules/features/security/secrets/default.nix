@@ -1,12 +1,3 @@
-{ ... }:
-let
-  appsFor =
-    { pkgs, ... }:
-    import ./_interface/app-set.nix {
-      inherit pkgs;
-      repoRoot = ../../../..;
-    };
-in
 {
   flake.modules.homeManager.security-secrets =
     { pkgs, ... }:
@@ -23,7 +14,10 @@ in
   perSystem =
     { pkgs, ... }:
     let
-      appSet = appsFor { inherit pkgs; };
+      appSet = import ./_interface/app-set.nix {
+        inherit pkgs;
+        repoRoot = ../../../..;
+      };
     in
     {
       inherit (appSet) apps;
