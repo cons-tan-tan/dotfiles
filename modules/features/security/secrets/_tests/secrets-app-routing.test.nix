@@ -15,9 +15,7 @@ in
   };
 
   testPublicApplySecretsValidationUsesOwnerDeclaration = {
-    expr = builtins.elem (toString expected.validationsByName.apply-secrets) (
-      map toString flake.checks.${system}.app-scripts.paths
-    );
-    expected = true;
+    expr = toString flake.checks.${system}.app-scripts.entries.apply-secrets;
+    expected = toString expected.validationsByName.apply-secrets;
   };
 }

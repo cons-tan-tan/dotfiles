@@ -11,9 +11,7 @@ in
   };
 
   testPublicUpdatePinsValidationUsesOwnerDeclaration = {
-    expr = builtins.elem (toString expected.validationsByName.update-pins) (
-      map toString flake.checks.${system}.app-scripts.paths
-    );
-    expected = true;
+    expr = toString flake.checks.${system}.app-scripts.entries.update-pins;
+    expected = toString expected.validationsByName.update-pins;
   };
 }

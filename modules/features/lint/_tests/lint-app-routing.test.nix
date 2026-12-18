@@ -16,10 +16,9 @@ in
   };
 
   testPublicLintValidationsUseOwnerDeclaration = {
-    expr = builtins.all (
-      validation:
-      builtins.elem (toString validation) (map toString flake.checks.${system}.app-scripts.paths)
-    ) expected.validations;
-    expected = true;
+    expr = builtins.mapAttrs (
+      name: _: toString flake.checks.${system}.app-scripts.entries.${name}
+    ) expected.validationsByName;
+    expected = builtins.mapAttrs (_: toString) expected.validationsByName;
   };
 }

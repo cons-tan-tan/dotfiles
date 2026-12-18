@@ -19,9 +19,7 @@ in
   };
 
   testPublicApplyNixSettingsValidationUsesOwnerDeclaration = {
-    expr = builtins.elem (toString expected.validationsByName.apply-nix-settings) (
-      map toString flake.checks.${system}.app-scripts.paths
-    );
-    expected = true;
+    expr = toString flake.checks.${system}.app-scripts.entries.apply-nix-settings;
+    expected = toString expected.validationsByName.apply-nix-settings;
   };
 }

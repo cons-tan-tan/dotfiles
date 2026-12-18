@@ -50,13 +50,11 @@ in
   testFmtAppAndValidationUseFormattingOwner = {
     expr = {
       program = flake.apps.${system}.fmt.program;
-      validated = builtins.elem (toString expectedAppSet.validationsByName.fmt) (
-        map toString flake.checks.${system}.app-scripts.paths
-      );
+      validation = toString flake.checks.${system}.app-scripts.entries.fmt;
     };
     expected = {
       program = expectedAppSet.apps.fmt.program;
-      validated = true;
+      validation = toString expectedAppSet.validationsByName.fmt;
     };
   };
 }
