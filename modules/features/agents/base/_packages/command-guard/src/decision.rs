@@ -92,6 +92,26 @@ struct Assessment<'a> {
     remaining_sources: usize,
 }
 
+impl Assessment<'_> {
+    fn check_depth(&self, depth: usize) -> Result<()> {
+        if depth > self.validated.policy.unknown.max_decode_depth {
+            return Err(GuardError::Policy(
+                "nested command decoding exceeded maxDecodeDepth".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn begin_source(&mut self, depth: usize) -> Result<()> {
+        self.check_depth(depth)?;
+        // Function and trap alternatives can branch exponentially within the depth limit.
+        self.remaining_sources = self.remaining_sources.checked_sub(1).ok_or_else(|| {
+            GuardError::Policy("nested command decoding exceeded the analysis budget".to_owned())
+        })?;
+        Ok(())
+    }
+}
+
 pub fn assess(input: &HookInput, policy: &ValidatedPolicy) -> Decision {
     let mut assessment = Assessment {
         validated: policy,
@@ -119,33 +139,12 @@ fn assess_source(
     assessment: &mut Assessment<'_>,
     depth: usize,
 ) -> Result<Vec<Finding>> {
-    assess_source_with_functions(source, cwd, assessment, depth, None)
-}
-
-fn assess_source_with_functions(
-    source: &str,
-    cwd: Option<&Path>,
-    assessment: &mut Assessment<'_>,
-    depth: usize,
-    inherited: Option<FunctionScopes<'_>>,
-) -> Result<Vec<Finding>> {
-    let validated = assessment.validated;
-    if depth > validated.policy.unknown.max_decode_depth {
-        return Err(GuardError::Policy(
-            "nested command decoding exceeded maxDecodeDepth".to_owned(),
-        ));
-    }
-    // Function and trap alternatives can branch exponentially within the depth limit.
-    assessment.remaining_sources =
-        assessment.remaining_sources.checked_sub(1).ok_or_else(|| {
-            GuardError::Policy("nested command decoding exceeded the analysis budget".to_owned())
-        })?;
+    assessment.begin_source(depth)?;
     let parsed = shell::parse(source)?;
-    debug_assert!(inherited.is_none() || parsed.functions.is_empty());
-    let scopes = inherited.unwrap_or(FunctionScopes {
+    let scopes = FunctionScopes {
         all: &parsed.functions,
         visible_end: None,
-    });
+    };
     assess_parsed(&parsed, cwd, assessment, depth, scopes)
 }
 
@@ -278,11 +277,7 @@ fn assess_simple(
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let validated = assessment.validated;
-    if depth > validated.policy.unknown.max_decode_depth {
-        return Err(GuardError::Policy(
-            "nested command decoding exceeded maxDecodeDepth".to_owned(),
-        ));
-    }
+    assessment.check_depth(depth)?;
     let Some(first) = command.words.first() else {
         return Ok(());
     };
@@ -296,13 +291,10 @@ fn assess_simple(
     if context == ExecutionContext::Shell
         && let Some(function) = scopes.resolve(executable)
     {
-        findings.extend(assess_source_with_functions(
-            &function.body,
-            cwd,
-            assessment,
-            depth + 1,
-            Some(scopes),
-        )?);
+        assessment.begin_source(depth + 1)?;
+        let body = shell::parse(&function.body)?;
+        debug_assert!(body.functions.is_empty());
+        findings.extend(assess_parsed(&body, cwd, assessment, depth + 1, scopes)?);
         return Ok(());
     }
     let grammar = validated.policy.command_grammars.get(basename);
@@ -425,40 +417,38 @@ fn assess_simple(
         "eval" if context.has_shell_builtins() => {
             let source = eval_source(&command.words[1..])?;
             if !source.is_empty() {
-                if !shell::parse(&source)?.functions.is_empty() {
+                let parsed = shell::parse(&source)?;
+                if !parsed.functions.is_empty() {
                     return Err(GuardError::Policy(
                         "function definitions inside eval change later shell state and are not decoded; use a literal function definition"
                             .to_owned(),
                     ));
                 }
-                findings.extend(assess_source_with_functions(
-                    &source,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    Some(scopes),
-                )?);
+                assessment.begin_source(depth + 1)?;
+                findings.extend(assess_parsed(&parsed, cwd, assessment, depth + 1, scopes)?);
             }
             return Ok(());
         }
         "trap" if context.has_shell_builtins() => {
             if let Some(action) = trap_action(&command.words[1..])? {
-                if !shell::parse(&action)?.functions.is_empty() {
+                let parsed = shell::parse(action)?;
+                if !parsed.functions.is_empty() {
                     return Err(GuardError::Policy(
                         "function definitions inside traps change later shell state and are not decoded".to_owned(),
                     ));
                 }
                 // A trap can fire before a later definition or redefinition is reached.
                 for end in 0..=scopes.all.len() {
-                    findings.extend(assess_source_with_functions(
-                        &action,
+                    assessment.begin_source(depth + 1)?;
+                    findings.extend(assess_parsed(
+                        &parsed,
                         cwd,
                         assessment,
                         depth + 1,
-                        Some(FunctionScopes {
+                        FunctionScopes {
                             visible_end: Some(end),
                             ..scopes
-                        }),
+                        },
                     )?);
                 }
             }
@@ -1001,7 +991,7 @@ fn unwrap_builtin(words: &[Word]) -> Result<Option<SimpleCommand>> {
     Ok(synthetic_from(words))
 }
 
-fn trap_action(words: &[Word]) -> Result<Option<String>> {
+fn trap_action(words: &[Word]) -> Result<Option<&str>> {
     let mut index = 0;
     if let Some(word) = words.first() {
         let value = static_word(word, "trap option or action")?;
@@ -1022,7 +1012,7 @@ fn trap_action(words: &[Word]) -> Result<Option<String>> {
     if matches!(action, "" | "-") {
         return Ok(None);
     }
-    Ok(Some(action.to_owned()))
+    Ok(Some(action))
 }
 
 fn validate_shell_state_builtin(executable: &str, words: &[Word]) -> Result<()> {
