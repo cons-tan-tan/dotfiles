@@ -44,12 +44,12 @@ let
 
   mkRustClippyCheck =
     {
-      name,
+      checkName,
       package,
-      flags,
+      clippyFlags,
     }:
     pkgs.rustPlatform.buildRustPackage {
-      pname = "${name}-clippy";
+      pname = "${checkName}-clippy";
       inherit (package) cargoDeps src version;
 
       nativeBuildInputs = [ pkgs.clippy ];
@@ -58,7 +58,7 @@ let
 
       buildPhase = ''
         runHook preBuild
-        cargo clippy --offline --locked ${lib.escapeShellArgs flags} -- -D warnings
+        cargo clippy --offline --locked ${lib.escapeShellArgs clippyFlags} -- -D warnings
         runHook postBuild
       '';
 
@@ -79,14 +79,7 @@ let
     }) rustBuildVariants
   );
   rustClippyChecks = lib.listToAttrs (
-    map (
-      variant:
-      lib.nameValuePair variant.checkName (mkRustClippyCheck {
-        name = variant.checkName;
-        package = variant.package;
-        flags = variant.clippyFlags;
-      })
-    ) rustClippyVariants
+    map (variant: lib.nameValuePair variant.checkName (mkRustClippyCheck variant)) rustClippyVariants
   );
   rustClippy = pkgs.linkFarm "rust-clippy" rustClippyChecks;
 
