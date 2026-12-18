@@ -50,9 +50,6 @@ in
     "modules/features/update-pins/_interface/app-set.nix"
     "modules/features/update-pins/_scripts/update-pins.sh"
   ];
-  nativeBuildInputs = [
-    pkgs.git
-    runner
-  ];
+  nativeBuildInputs = [ pkgs.git ];
   environment.UPDATE_PINS_TEST_BIN = lib.getExe runner;
 }

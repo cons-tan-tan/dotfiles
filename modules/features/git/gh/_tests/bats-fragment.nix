@@ -7,7 +7,6 @@ let
 in
 {
   group = "safeFetch";
-  nativeBuildInputs = [ ghApiGet ];
   environment = {
     GH_API_GET_EXTENSION_ROOT = ghApiGet;
     GH_API_GET_PUBLIC_BIN = lib.getExe ghApiGet;

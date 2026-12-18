@@ -56,12 +56,6 @@ let
 in
 {
   group = "shellWrappers";
-  nativeBuildInputs = [
-    cleanGrowthRunnerContract
-    cleanGrowthTimeoutRunnerContract
-    resultRootPruner
-    storeGrowthChecker
-  ];
   environment = {
     NH_CLEAN_GROWTH_RUNNER_BIN = lib.getExe cleanGrowthRunnerContract;
     NH_CLEAN_GROWTH_TIMEOUT_RUNNER_BIN = lib.getExe cleanGrowthTimeoutRunnerContract;

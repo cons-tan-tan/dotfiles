@@ -21,7 +21,6 @@ in
   nativeBuildInputs = [
     pkgs.coreutils
     pkgs.yq-go
-    testPackage
   ];
   environment = {
     HERDR_WRAPPER_TEST_PACKAGE = testPackage;

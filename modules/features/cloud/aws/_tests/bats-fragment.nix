@@ -13,9 +13,6 @@ let
 in
 {
   group = "shellWrappers";
-  nativeBuildInputs = [
-    awsConfigReconcileTestPackage
-  ];
   environment = {
     AWS_CONFIG_RECONCILE_TEST_PACKAGE = awsConfigReconcileTestPackage;
   };

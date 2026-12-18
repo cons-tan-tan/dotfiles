@@ -19,7 +19,6 @@ let
 in
 {
   group = "shellWrappers";
-  nativeBuildInputs = [ testPackage ];
   environment.PI_WRAPPER_TEST_PACKAGE = testPackage;
   testFiles = [
     "modules/features/agents/pi/_tests/pi-package-manager.bats"

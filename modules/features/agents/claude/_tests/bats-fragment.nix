@@ -27,7 +27,6 @@ in
     pkgs.coreutils
     pkgs.git
     pkgs.ripgrep
-    testPackage
   ];
   environment = {
     CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;

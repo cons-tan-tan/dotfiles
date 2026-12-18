@@ -81,7 +81,6 @@ in
     pkgs.jq
     pkgs.ripgrep
     pkgs.zip
-    testPackage
   ];
   environment = {
     CODEX_UPDATE_TEST_BIN = pkgs.lib.getExe updateApp;
