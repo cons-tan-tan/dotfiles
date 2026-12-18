@@ -49,6 +49,16 @@ run_migration() {
   [ ! -L "$CLAUDE_HOME/hooks" ]
 }
 
+@test "preserves a dangling link when the old generation has no hooks entry" {
+  OLD_GEN_PATH="$BATS_TEST_TMPDIR/old-generation"
+  ln -s "$OLD_GEN_PATH/home-files/.claude/hooks" "$CLAUDE_HOME/hooks"
+
+  run_migration
+
+  [ "$status" -eq 0 ]
+  [ -L "$CLAUDE_HOME/hooks" ]
+}
+
 @test "preserves an unrelated hooks link" {
   mkdir -p "$BATS_TEST_TMPDIR/custom-hooks"
   ln -s "$BATS_TEST_TMPDIR/custom-hooks" "$CLAUDE_HOME/hooks"
