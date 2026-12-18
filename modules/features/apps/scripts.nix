@@ -29,15 +29,10 @@ in
         apps = config.apps;
         validations = config.dotfiles.appValidations;
       };
-      validationPaths = builtins.attrValues config.dotfiles.appValidations;
-      gate =
-        (pkgs.linkFarm "app-scripts" (
-          lib.mapAttrsToList (name: path: { inherit name path; }) config.dotfiles.appValidations
-        ))
-        // {
-          paths = validationPaths;
-          inherit (names) validationNames;
-        };
+      gate = pkgs.linkFarm "app-scripts" config.dotfiles.appValidations // {
+        paths = builtins.attrValues config.dotfiles.appValidations;
+        inherit (names) validationNames;
+      };
       producer = builtins.seq names (
         ciCheck.mkBuildProducer {
           owner = "app validation checks";

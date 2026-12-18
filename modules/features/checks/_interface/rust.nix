@@ -98,9 +98,7 @@ let
       })
     ) rustClippyVariants
   );
-  rustClippy = pkgs.linkFarm "rust-clippy" (
-    lib.mapAttrsToList (name: path: { inherit name path; }) rustClippyChecks
-  );
+  rustClippy = pkgs.linkFarm "rust-clippy" rustClippyChecks;
 
   ignoredRustAdvisories = lib.concatMap (
     lock: map (advisory: advisory // { inherit (lock) owner; }) lock.ignoredAdvisories
