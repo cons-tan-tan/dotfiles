@@ -13,7 +13,7 @@ setup() {
   local asset=watchexec-2.0.0-${target}.tar.xz
   mkdir -p "$repo/$(dirname "$pin")" "$stubs"
   cd "$repo"
-  git init --quiet
+  init_test_repo .
   jq -n --arg target "$target" '
     {version: "1.0.0", assets: {"aarch64-darwin": {target: $target, hash: "sha256-old"}}}
   ' >"$pin"

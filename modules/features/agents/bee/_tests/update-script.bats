@@ -11,7 +11,7 @@ setup() {
   stubs="$BATS_TEST_TMPDIR/stubs"
   pins=.tack/pins.toml
   mkdir -p "$repo/$(dirname "$pins")" "$stubs"
-  git -C "$repo" init --quiet
+  init_test_repo "$repo"
   cat >"$repo/$pins" <<'TOML'
 [inputs.bee-src]
 url = "github:nulab/bee/v1.0.0"

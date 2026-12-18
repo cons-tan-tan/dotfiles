@@ -15,7 +15,7 @@ setup() {
   local pins=.tack/pins.toml
   local pin=modules/features/agents/difit/_packages/difit/pin.json
   mkdir -p "$repo/$(dirname "$pins")" "$repo/$(dirname "$pin")" "$stubs"
-  git -C "$repo" init --quiet
+  init_test_repo "$repo"
   cat >"$repo/$pins" <<'TOML'
 [inputs.difit-src]
 url = "github:yoshiko-pg/difit/v1.0.0"

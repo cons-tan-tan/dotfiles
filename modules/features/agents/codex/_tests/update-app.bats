@@ -12,7 +12,7 @@ setup() {
   pin=modules/features/agents/codex/_packages/codex-app/pin.json
   url=https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-2.0.0.zip
   mkdir -p "$repo/$(dirname "$pin")" "$fixture/ChatGPT.app/Contents"
-  git -C "$repo" init --quiet
+  init_test_repo "$repo"
   jq -n '
     {
       version: "1.0.0",

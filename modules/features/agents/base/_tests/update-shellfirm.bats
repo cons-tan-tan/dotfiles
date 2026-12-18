@@ -15,7 +15,7 @@ setup() {
   local package_dir=modules/features/agents/base/_packages/shellfirm
   local guard_dir=modules/features/agents/base/_packages/command-guard
   mkdir -p "$repo/$package_dir" "$repo/$guard_dir" "$stubs" "$source/shellfirm"
-  git -C "$repo" init --quiet
+  init_test_repo "$repo"
   printf '[package]\nname = "shellfirm"\nversion = "2.0.0"\n' >"$source/Cargo.toml"
   cat >"$source/shellfirm/Cargo.toml" <<'TOML'
 ], optional = true }
