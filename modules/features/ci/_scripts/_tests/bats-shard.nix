@@ -1,7 +1,6 @@
-{ ciCheck, ... }:
+{ ciCheck, pkgs }:
 {
   name = "gha-diag-update-tests";
-  fixture = "ghaDiagUpdate";
   ciTargets = ciCheck.targets.linux "rust-and-bats";
   testFiles = [ "modules/features/ci/_scripts/_tests/update-gha-diag.bats" ];
   sourceFiles = [
@@ -13,4 +12,15 @@
   ];
   initializeGit = false;
   platformPredicate = _platform: true;
+  nativeBuildInputs = [
+    pkgs.coreutils
+    pkgs.gnugrep
+    pkgs.gnutar
+    pkgs.gzip
+    pkgs.jq
+    pkgs.nodejs_24
+    pkgs.openssl
+  ];
+  environment = { };
+  requiredEnvironment = [ ];
 }

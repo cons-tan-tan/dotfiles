@@ -1,17 +1,14 @@
-[
-  {
+{
+  safeFetch = {
     name = "safe-fetch-e2e";
-    fixture = "safeFetch";
     initializeGit = false;
-  }
-  {
+  };
+  rustCli = {
     name = "rust-cli-e2e";
-    fixture = "rustCli";
     initializeGit = false;
-  }
-  {
+  };
+  shellWrappers = {
     name = "shell-wrapper-tests";
-    fixture = "shellWrappers";
     initializeGit = true;
-  }
-]
+  };
+}

@@ -1,7 +1,6 @@
-{ ciCheck }:
+{ ciCheck, pkgs }:
 {
   name = "ci-process-tests";
-  fixture = "ciProcess";
   ciTargets = ciCheck.targets.linux "rust-and-bats";
   testFiles = [ "modules/features/ci/_tests/ci-process.bats" ];
   sourceFiles = [
@@ -13,4 +12,12 @@
   ];
   initializeGit = false;
   platformPredicate = _platform: true;
+  nativeBuildInputs = [
+    pkgs.gitMinimal
+    pkgs.jq
+    pkgs.python3
+    pkgs.yq-go
+  ];
+  environment = { };
+  requiredEnvironment = [ ];
 }

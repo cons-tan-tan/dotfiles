@@ -24,97 +24,72 @@ let
     "bats-fragment.nix"
     "bats-shard.nix"
   ];
-  callDescriptor =
-    source:
-    import ../../_lib/call-descriptor.nix {
-      inherit source;
-      context = descriptorContext;
-      kind = "Bats descriptor";
-    };
   loadDescriptor =
-    path:
-    if baseNameOf path == "bats-fragment.nix" then
-      let
-        descriptor = callDescriptor path;
-      in
-      if
-        builtins.isAttrs descriptor
-        &&
-          builtins.attrNames descriptor == [
-            "fixture"
-            "group"
-            "shard"
-          ]
-        && builtins.isString descriptor.group
-      then
+    source:
+    let
+      descriptor = import ../../_lib/call-descriptor.nix {
+        inherit source;
+        context = descriptorContext;
+        kind = "Bats descriptor";
+      };
+    in
+    if !builtins.isAttrs descriptor then
+      throw "Bats descriptor ${toString source} must be an attribute set"
+    else if baseNameOf source == "bats-shard.nix" then
+      if descriptor ? group then
+        throw "${toString source} must declare a standalone Bats shard"
+      else
         descriptor
-      else
-        throw "${toString path} must declare exactly group, fixture, and shard"
+    else if
+      builtins.attrNames descriptor == [
+        "fixture"
+        "group"
+        "shard"
+      ]
+      && builtins.isString descriptor.group
+    then
+      descriptor
     else
-      let
-        fixturePath = dirOf path + "/bats-fixture.nix";
-        shard = callDescriptor path;
-      in
-      if !builtins.pathExists fixturePath then
-        throw "${toString path} requires a sibling bats-fixture.nix"
-      else if !builtins.isAttrs shard then
-        throw "${toString path} must declare a Bats shard"
-      else
-        {
-          fixture = callDescriptor fixturePath;
-          inherit shard;
-        };
+      throw "${toString source} must declare exactly group, fixture, and shard";
   descriptors = builtins.partition (descriptor: descriptor ? group) (
     map loadDescriptor descriptorFiles
   );
-  standalone = descriptors.wrong;
-  grouped = descriptors.right;
   groups = import ../../_data/bats/catalog.nix;
-  groupNames = map (group: group.fixture) groups;
-  unknownGroups = lib.unique (lib.subtractLists groupNames (map (entry: entry.group) grouped));
-  fragments = builtins.groupBy (entry: entry.group) grouped;
+  fragments = builtins.groupBy (entry: entry.group) descriptors.right;
+  unknownGroups = lib.subtractLists (builtins.attrNames groups) (builtins.attrNames fragments);
   duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
   mergeGroup =
-    group:
+    id: group:
     let
-      members = fragments.${group.fixture} or [ ];
+      members = fragments.${id} or [ ];
       environments = map (member: member.fixture.environment) members;
       duplicateEnvironmentNames = duplicates (lib.concatMap builtins.attrNames environments);
     in
-    {
-      fixture =
-        if duplicateEnvironmentNames != [ ] then
-          throw "Bats fixture environment names have multiple owners: ${builtins.toJSON duplicateEnvironmentNames}"
-        else
-          {
-            nativeBuildInputs = lib.concatMap (member: member.fixture.nativeBuildInputs) members;
-            environment = lib.mergeAttrsList environments;
-            requiredEnvironment = lib.unique (
-              lib.concatMap (member: member.fixture.requiredEnvironment) members
-            );
-          };
-      shard = group // {
+    if duplicateEnvironmentNames != [ ] then
+      throw "Bats fixture environment names have multiple owners: ${builtins.toJSON duplicateEnvironmentNames}"
+    else
+      group
+      // {
+        nativeBuildInputs = lib.concatMap (member: member.fixture.nativeBuildInputs) members;
+        environment = lib.mergeAttrsList environments;
+        requiredEnvironment = lib.unique (
+          lib.concatMap (member: member.fixture.requiredEnvironment) members
+        );
         testFiles = lib.concatMap (member: member.shard.testFiles) members;
         sourceFiles = lib.concatMap (member: member.shard.sourceFiles) members ++ [
           "modules/features/checks/_interface/bats/test-helper.bash"
         ];
         platformPredicate = _platform: true;
       };
-    };
-  entries = standalone ++ map mergeGroup groups;
-  declaredCatalog = map (entry: entry.shard) entries;
-  duplicateFixtureNames = duplicates (map (shard: shard.fixture) declaredCatalog);
-  catalog = map (entry: removeAttrs entry.shard [ "fixture" ] // entry.fixture) entries;
+  catalog = descriptors.wrong ++ lib.mapAttrsToList mergeGroup groups;
   catalogValidation =
     if unknownGroups != [ ] then
       throw "Unknown Bats descriptor groups: ${builtins.toJSON unknownGroups}"
-    else if duplicateFixtureNames != [ ] then
-      throw "Bats fixture names have multiple owners: ${builtins.toJSON duplicateFixtureNames}"
     else
       (import ../../_lib/bats/validate-catalog.nix { inherit lib; }) {
         discoveredFiles = files.batsFiles;
         reservedNames = [ "bats-tests" ];
-        shards = declaredCatalog;
+        shards = catalog;
       };
   harness = import ../../_lib/bats/harness.nix {
     inherit lib pkgs repoRoot;
