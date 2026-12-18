@@ -232,10 +232,10 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
     let mut failed = 0;
     let mut with_diagnostics = 0;
     for file in files {
-        let file_diagnostics: Vec<_> = diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.file == file.path)
-            .collect();
+        // Diagnostics are sorted by file, even for inputs passed in a different order.
+        let start = diagnostics.partition_point(|diagnostic| diagnostic.file < file.path);
+        let end = diagnostics.partition_point(|diagnostic| diagnostic.file <= file.path);
+        let file_diagnostics = &diagnostics[start..end];
         if file_diagnostics.is_empty() {
             passed += 1;
             println!(
