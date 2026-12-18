@@ -625,6 +625,8 @@ fn empty_file_redirection_only_blocks_explicit_emptying_of_existing_files() {
         "exec false > existing",
         "printf '' > existing",
         "echo -n > existing",
+        "echo -e -En > existing",
+        "printf -- '' > existing",
         "/usr/bin/true ignored-argument > existing",
         ": > existing-link",
     ] {
@@ -657,6 +659,9 @@ fn empty_file_redirection_only_blocks_explicit_emptying_of_existing_files() {
         "command 2>/dev/null",
         "command 2> /dev/null",
         "printf value > existing",
+        "echo -e > existing",
+        "echo -n - > existing",
+        "echo -n text > existing",
         "true > new-file",
         ">> existing",
         ": 2>&1",

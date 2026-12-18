@@ -78,8 +78,8 @@ fn explicitly_empties_file(words: &[Word], depth: usize, max_decode_depth: usize
         "builtin" => builtin_empties_file(args, depth + 1, max_decode_depth),
         "env" => env_empties_file(args, depth + 1, max_decode_depth),
         "exec" => exec_empties_file(args, depth + 1, max_decode_depth),
-        "echo" => echo_empties_file(args),
-        "printf" => printf_empties_file(args),
+        "echo" => Ok(echo_empties_file(args)),
+        "printf" => Ok(printf_empties_file(args)),
         "cat" => Ok(matches!(args, [file] if file.static_value() == Some("/dev/null"))),
         _ => Ok(false),
     }
@@ -168,29 +168,35 @@ fn env_empties_file(mut words: &[Word], depth: usize, max_decode_depth: usize) -
     explicitly_empties_file(words, depth, max_decode_depth)
 }
 
-fn echo_empties_file(words: &[Word]) -> Result<bool> {
-    Ok(!words.is_empty()
-        && words.iter().all(|word| {
-            word.static_value().is_some_and(|value| {
-                value.starts_with('-')
-                    && value.len() > 1
-                    && value[1..]
-                        .chars()
-                        .all(|option| matches!(option, 'n' | 'e' | 'E'))
-            })
-        })
-        && words.iter().any(|word| {
-            word.static_value()
-                .is_some_and(|value| value[1..].contains('n'))
-        }))
+fn echo_empties_file(words: &[Word]) -> bool {
+    let mut no_newline = false;
+    for word in words {
+        let Some(options) = word
+            .static_value()
+            .and_then(|value| value.strip_prefix('-'))
+        else {
+            return false;
+        };
+        if options.is_empty() {
+            return false;
+        }
+        for option in options.bytes() {
+            match option {
+                b'n' => no_newline = true,
+                b'e' | b'E' => {}
+                _ => return false,
+            }
+        }
+    }
+    no_newline
 }
 
-fn printf_empties_file(words: &[Word]) -> Result<bool> {
-    let words = match words.first().and_then(Word::static_value) {
-        Some("--") => &words[1..],
-        _ => words,
-    };
-    Ok(words.len() == 1 && words[0].static_value() == Some(""))
+fn printf_empties_file(words: &[Word]) -> bool {
+    match words {
+        [format] => format.static_value() == Some(""),
+        [end, format] => end.static_value() == Some("--") && format.static_value() == Some(""),
+        _ => false,
+    }
 }
 
 fn inspect_redirects(
