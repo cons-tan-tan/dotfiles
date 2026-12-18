@@ -60,6 +60,9 @@ nh_cleanup_restore_timers() {
 }
 
 nh_cleanup_main() {
+  local timers=(nh-clean.timer nh-clean-result-roots.timer)
+  local timer
+
   if [[ ${allow_unprivileged:-false} != true ]] && ((EUID != 0)); then
     echo "install-nh-cleanup-systemd must run as root" >&2
     return 1
@@ -85,27 +88,25 @@ nh_cleanup_main() {
 
   nh_cleanup_timers_to_restore=()
   trap nh_cleanup_restore_timers EXIT
-  nh_cleanup_quiesce_timer nh-clean.timer
-  nh_cleanup_quiesce_timer nh-clean-result-roots.timer
-  nh_cleanup_wait_until_stopped nh-clean.service
-  nh_cleanup_wait_until_stopped nh-clean-result-roots.service
+  for timer in "${timers[@]}"; do
+    nh_cleanup_quiesce_timer "$timer"
+  done
+  for timer in "${timers[@]}"; do
+    nh_cleanup_wait_until_stopped "${timer%.timer}.service"
+  done
   flock --exclusive 9
 
   install -d -m 0755 "$(dirname "$gcroot")"
   # Keep the old closure rooted until every unit has been installed and
   # successfully reloaded. A failed update leaves both generations safe.
   ln -sfnT "$unit_tree" "$next_gcroot"
-  install -D -m 0644 "$source_directory/nh-clean.service" \
-    "$target_directory/nh-clean.service"
-  install -D -m 0644 "$source_directory/nh-clean.timer" \
-    "$target_directory/nh-clean.timer"
-  install -D -m 0644 "$source_directory/nh-clean-result-roots.service" \
-    "$target_directory/nh-clean-result-roots.service"
-  install -D -m 0644 "$source_directory/nh-clean-result-roots.timer" \
-    "$target_directory/nh-clean-result-roots.timer"
+  for timer in "${timers[@]}"; do
+    install -D -m 0644 -t "$target_directory" \
+      "$source_directory/${timer%.timer}.service" "$source_directory/$timer"
+  done
   "${systemctl_command:-systemctl}" daemon-reload
-  "${systemctl_command:-systemctl}" enable nh-clean.timer nh-clean-result-roots.timer
-  "${systemctl_command:-systemctl}" restart nh-clean.timer nh-clean-result-roots.timer
+  "${systemctl_command:-systemctl}" enable "${timers[@]}"
+  "${systemctl_command:-systemctl}" restart "${timers[@]}"
   trap - EXIT
   mv -Tf "$next_gcroot" "$gcroot"
 }
