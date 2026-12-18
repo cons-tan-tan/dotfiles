@@ -1,20 +1,17 @@
 #!/usr/bin/env bats
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
   REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
   SCRIPT="$REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
-  BASH_BIN="$(command -v bash)"
   TRACE_FILE="$BATS_TEST_TMPDIR/trace"
   ARGS_FILE="$BATS_TEST_TMPDIR/args"
-  STUB_DIR="$BATS_TEST_TMPDIR/stub"
-  HERDR_STUB="$STUB_DIR/herdr"
-  SLEEP_STUB="$STUB_DIR/sleep"
+  HERDR_STUB="$BATS_TEST_TMPDIR/herdr"
+  SLEEP_STUB="$BATS_TEST_TMPDIR/sleep"
 
-  mkdir -p "$STUB_DIR"
-  printf '#!%s\n' "$BASH_BIN" > "$HERDR_STUB"
-  cat >> "$HERDR_STUB" <<'EOS'
+  write_bash_stub "$HERDR_STUB" <<'EOS'
 {
   printf 'argc=%s\n' "$#"
   for arg in "$@"; do
@@ -22,10 +19,7 @@ setup() {
   done
 } >"$HERDR_STUB_ARGS"
 EOS
-  chmod +x "$HERDR_STUB"
-
-  printf '#!%s\nexit 0\n' "$BASH_BIN" >"$SLEEP_STUB"
-  chmod +x "$SLEEP_STUB"
+  write_bash_stub "$SLEEP_STUB" <<<"exit 0"
 }
 
 run_wrapper() {
