@@ -26,16 +26,13 @@ fn render_host(host: &Value, output: &mut String) -> Result<(), String> {
     let object = host
         .as_object()
         .ok_or_else(|| "host entries must be objects".to_owned())?;
-    let patterns = host_patterns(object)?;
+    render_host_patterns(object, output)?;
     let options = object
         .get("options")
         .ok_or_else(|| "host entries must define options".to_owned())?
         .as_object()
         .ok_or_else(|| "options must be an object".to_owned())?;
 
-    output.push_str("Host ");
-    output.push_str(&patterns.join(" "));
-    output.push('\n');
     for (name, value) in options {
         if value.is_null() {
             continue;
@@ -53,39 +50,33 @@ fn render_host(host: &Value, output: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-fn host_patterns(object: &Map<String, Value>) -> Result<Vec<&str>, String> {
-    let values: Vec<&Value> = if let Some(patterns) = object.get("patterns_unencrypted") {
+fn render_host_patterns(object: &Map<String, Value>, output: &mut String) -> Result<(), String> {
+    let values: &[Value] = if let Some(patterns) = object.get("patterns_unencrypted") {
         patterns
             .as_array()
             .ok_or_else(|| "patterns_unencrypted must be an array".to_owned())?
-            .iter()
-            .collect()
     } else if let Some(host) = object.get("host_unencrypted") {
-        vec![host]
+        std::slice::from_ref(host)
     } else {
         return Err("host entries must define host_unencrypted or patterns_unencrypted".to_owned());
     };
 
-    values
-        .into_iter()
-        .map(|value| {
-            let pattern = value.as_str().ok_or_else(|| {
+    output.push_str("Host ");
+    for (index, value) in values.iter().enumerate() {
+        let pattern = value.as_str().unwrap_or_default();
+        if pattern.is_empty() || pattern.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(
                 "host patterns must be non-empty strings without whitespace or control characters"
-                    .to_owned()
-            })?;
-            if pattern.is_empty()
-                || pattern
-                    .chars()
-                    .any(|character| character.is_whitespace() || character.is_control())
-            {
-                return Err(
-                    "host patterns must be non-empty strings without whitespace or control characters"
-                        .to_owned(),
-                );
-            }
-            Ok(pattern)
-        })
-        .collect()
+                    .to_owned(),
+            );
+        }
+        if index > 0 {
+            output.push(' ');
+        }
+        output.push_str(pattern);
+    }
+    output.push('\n');
+    Ok(())
 }
 
 fn valid_option_name(name: &str) -> bool {
@@ -231,6 +222,27 @@ Host lab lab.local
 
 "
         );
+    }
+
+    #[test]
+    fn pattern_lists_take_precedence_even_when_malformed() {
+        let mut host = serde_json::json!({
+            "host_unencrypted": "fallback",
+            "patterns_unencrypted": ["one", "two"],
+            "options": {}
+        });
+        let mut output = String::new();
+        render_host(&host, &mut output).unwrap();
+        assert_eq!(output, "Host one two\n\n");
+
+        for invalid in [
+            serde_json::json!("one"),
+            serde_json::json!([42]),
+            serde_json::json!([""]),
+        ] {
+            host["patterns_unencrypted"] = invalid;
+            assert!(render_host(&host, &mut String::new()).is_err());
+        }
     }
 
     #[test]
