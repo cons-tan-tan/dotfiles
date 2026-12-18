@@ -2,7 +2,7 @@ use std::{fs, io::ErrorKind, path::Path};
 
 use crate::{
     error::{GuardError, Result},
-    shell::{ParsedShell, Redirect, SimpleCommand},
+    shell::{ParsedShell, Redirect, Word},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub(crate) fn empty_file_findings(
 ) -> Result<Vec<RedirectionFinding>> {
     let mut findings = Vec::new();
     for command in &parsed.commands {
-        if explicitly_empties_file(command, 0, max_decode_depth)? {
+        if explicitly_empties_file(&command.words, 0, max_decode_depth)? {
             inspect_redirects(command.redirects(), cwd, &mut findings)?;
         }
     }
@@ -45,7 +45,7 @@ pub(crate) fn empty_file_findings(
                         GuardError::Parser("redirected group command was not collected".to_owned())
                     })?;
                 let command = &parsed.commands[index];
-                if !explicitly_empties_file(command, 0, max_decode_depth)? {
+                if !explicitly_empties_file(&command.words, 0, max_decode_depth)? {
                     empty = false;
                     break;
                 }
@@ -59,74 +59,61 @@ pub(crate) fn empty_file_findings(
     Ok(findings)
 }
 
-fn explicitly_empties_file(
-    command: &SimpleCommand,
-    depth: usize,
-    max_decode_depth: usize,
-) -> Result<bool> {
+fn explicitly_empties_file(words: &[Word], depth: usize, max_decode_depth: usize) -> Result<bool> {
+    let Some((executable, args)) = words.split_first() else {
+        return Ok(false);
+    };
     if depth > max_decode_depth {
         return Err(GuardError::Policy(
             "empty-file launcher decoding exceeded maxDecodeDepth".to_owned(),
         ));
     }
-    let Some(executable) = command.words.first().and_then(|word| word.static_value()) else {
+    let Some(executable) = executable.static_value() else {
         return Ok(false);
     };
     let basename = executable.rsplit('/').next().unwrap_or(executable);
     match basename {
         // The shell builtins intentionally produce no output regardless of arguments.
-        ":" => Ok(true),
-        "true" | "false" => Ok(true),
-        "command" => command_builtin_empties_file(&command.words[1..], depth + 1, max_decode_depth),
-        "builtin" => builtin_empties_file(&command.words[1..], depth + 1, max_decode_depth),
-        "env" => env_empties_file(&command.words[1..], depth + 1, max_decode_depth),
-        "exec" => exec_empties_file(&command.words[1..], depth + 1, max_decode_depth),
-        "echo" => echo_empties_file(&command.words[1..]),
-        "printf" => printf_empties_file(&command.words[1..]),
-        "cat" => {
-            Ok(command.words.len() == 2 && command.words[1].static_value() == Some("/dev/null"))
-        }
+        ":" | "true" | "false" => Ok(true),
+        "command" => command_builtin_empties_file(args, depth + 1, max_decode_depth),
+        "builtin" => builtin_empties_file(args, depth + 1, max_decode_depth),
+        "env" => env_empties_file(args, depth + 1, max_decode_depth),
+        "exec" => exec_empties_file(args, depth + 1, max_decode_depth),
+        "echo" => echo_empties_file(args),
+        "printf" => printf_empties_file(args),
+        "cat" => Ok(matches!(args, [file] if file.static_value() == Some("/dev/null"))),
         _ => Ok(false),
     }
 }
 
 fn command_builtin_empties_file(
-    words: &[crate::shell::Word],
+    words: &[Word],
     depth: usize,
     max_decode_depth: usize,
 ) -> Result<bool> {
     let mut index = 0;
-    while let Some(value) = words.get(index).and_then(|word| word.static_value()) {
+    while let Some(value) = words.get(index).and_then(Word::static_value) {
         match value {
             "--" | "-p" => index += 1,
-            "-v" | "-V" => return Ok(false),
             value if value.starts_with('-') => return Ok(false),
             _ => break,
         }
     }
-    explicitly_empties_words(&words[index..], depth, max_decode_depth)
+    explicitly_empties_file(&words[index..], depth, max_decode_depth)
 }
 
-fn builtin_empties_file(
-    words: &[crate::shell::Word],
-    depth: usize,
-    max_decode_depth: usize,
-) -> Result<bool> {
-    let words = match words.first().and_then(|word| word.static_value()) {
+fn builtin_empties_file(words: &[Word], depth: usize, max_decode_depth: usize) -> Result<bool> {
+    let words = match words.first().and_then(Word::static_value) {
         Some("--") => &words[1..],
         Some(value) if value.starts_with('-') => return Ok(false),
         _ => words,
     };
-    explicitly_empties_words(words, depth, max_decode_depth)
+    explicitly_empties_file(words, depth, max_decode_depth)
 }
 
-fn exec_empties_file(
-    words: &[crate::shell::Word],
-    depth: usize,
-    max_decode_depth: usize,
-) -> Result<bool> {
+fn exec_empties_file(words: &[Word], depth: usize, max_decode_depth: usize) -> Result<bool> {
     let mut index = 0;
-    while let Some(value) = words.get(index).and_then(|word| word.static_value()) {
+    while let Some(value) = words.get(index).and_then(Word::static_value) {
         if value == "--" {
             index += 1;
             break;
@@ -147,16 +134,12 @@ fn exec_empties_file(
     if index >= words.len() {
         Ok(true)
     } else {
-        explicitly_empties_words(&words[index..], depth, max_decode_depth)
+        explicitly_empties_file(&words[index..], depth, max_decode_depth)
     }
 }
 
-fn env_empties_file(
-    mut words: &[crate::shell::Word],
-    depth: usize,
-    max_decode_depth: usize,
-) -> Result<bool> {
-    while let Some(value) = words.first().and_then(|word| word.static_value()) {
+fn env_empties_file(mut words: &[Word], depth: usize, max_decode_depth: usize) -> Result<bool> {
+    while let Some(value) = words.first().and_then(Word::static_value) {
         if value == "--" {
             words = &words[1..];
             break;
@@ -190,25 +173,10 @@ fn env_empties_file(
         }
         break;
     }
-    explicitly_empties_words(words, depth, max_decode_depth)
+    explicitly_empties_file(words, depth, max_decode_depth)
 }
 
-fn explicitly_empties_words(
-    words: &[crate::shell::Word],
-    depth: usize,
-    max_decode_depth: usize,
-) -> Result<bool> {
-    let Some(command) = (!words.is_empty()).then(|| SimpleCommand {
-        words: words.to_vec(),
-        redirects: Vec::new(),
-        source: 0..0,
-    }) else {
-        return Ok(false);
-    };
-    explicitly_empties_file(&command, depth, max_decode_depth)
-}
-
-fn echo_empties_file(words: &[crate::shell::Word]) -> Result<bool> {
+fn echo_empties_file(words: &[Word]) -> Result<bool> {
     Ok(!words.is_empty()
         && words.iter().all(|word| {
             word.static_value().is_some_and(|value| {
@@ -225,8 +193,8 @@ fn echo_empties_file(words: &[crate::shell::Word]) -> Result<bool> {
         }))
 }
 
-fn printf_empties_file(words: &[crate::shell::Word]) -> Result<bool> {
-    let words = match words.first().and_then(|word| word.static_value()) {
+fn printf_empties_file(words: &[Word]) -> Result<bool> {
+    let words = match words.first().and_then(Word::static_value) {
         Some("--") => &words[1..],
         _ => words,
     };
@@ -239,9 +207,7 @@ fn inspect_redirects(
     findings: &mut Vec<RedirectionFinding>,
 ) -> Result<()> {
     for redirect in redirects {
-        let static_destination = redirect
-            .destination()
-            .and_then(|destination| destination.static_value());
+        let static_destination = redirect.destination().and_then(Word::static_value);
         if !is_truncating_output(redirect.operator(), static_destination) {
             continue;
         }
