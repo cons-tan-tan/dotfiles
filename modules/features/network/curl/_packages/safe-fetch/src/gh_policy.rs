@@ -282,6 +282,7 @@ mod tests {
             if option == "--help" {
                 assert_allowed(&[option]);
             } else {
+                assert_denied(&[option]);
                 assert_allowed(&["repos/o/r", option]);
             }
             assert_denied(&["repos/o/r", &format!("{option}=true")]);
@@ -350,19 +351,17 @@ mod tests {
     }
 
     #[test]
-    fn rejected_request_and_input_options_are_fixed() {
-        for values in [
-            vec!["repos/o/r", "--method", "DELETE"],
-            vec!["repos/o/r", "--method=DELETE"],
-            vec!["repos/o/r", "-X", "DELETE"],
-            vec!["repos/o/r", "-XDELETE"],
-            vec!["repos/o/r", "--input", "/tmp/body"],
-            vec!["repos/o/r", "--input=/tmp/body"],
-            vec!["repos/o/r", "--", "--method", "DELETE"],
-            vec!["repos/o/r", "--cache", "1h"],
-        ] {
-            assert_denied(&values);
-        }
+    fn rejects_request_overrides_and_unsupported_flags() {
+        assert_denied(&["repos/o/r", "--method", "DELETE"]);
+        assert_denied(&["repos/o/r", "--method=DELETE"]);
+        assert_denied(&["repos/o/r", "--method=POST"]);
+        assert_denied(&["repos/o/r", "-X", "DELETE"]);
+        assert_denied(&["repos/o/r", "-XDELETE"]);
+        assert_denied(&["repos/o/r", "--input", "/tmp/body"]);
+        assert_denied(&["repos/o/r", "--input=/tmp/body"]);
+        assert_denied(&["repos/o/r", "--"]);
+        assert_denied(&["repos/o/r", "--", "--method", "DELETE"]);
+        assert_denied(&["repos/o/r", "--cache", "1h"]);
     }
 
     #[test]
@@ -390,17 +389,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_input_method_and_field_indirection() {
-        for values in [
-            vec!["repos/o/r", "--input", "/tmp/body"],
-            vec!["repos/o/r", "--method=POST"],
-            vec!["repos/o/r", "-XDELETE"],
-            vec!["repos/o/r", "-F", "body=@/tmp/body"],
-            vec!["repos/o/r", "--raw-field=query=@-"],
-            vec!["repos/o/r", "--", "--method", "DELETE"],
-        ] {
-            assert!(build_arguments(args(&values)).is_err(), "{values:?}");
-        }
+    fn rejects_field_indirection() {
+        assert_denied(&["repos/o/r", "-F", "body=@/tmp/body"]);
+        assert_denied(&["repos/o/r", "--raw-field=query=@-"]);
     }
 
     #[test]
