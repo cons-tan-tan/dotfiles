@@ -7,7 +7,6 @@ let
     modulesRoot = ../../..;
     testDiscovery = discovery;
   };
-  composeUniqueChecks = import ../_lib/compose.nix { inherit ciCheck lib; };
   validateBatsCatalog = import ../_lib/bats/validate-catalog.nix { inherit lib; };
   checkTargets = ciCheck.targets.linux "eval-tests";
   producer =
@@ -151,7 +150,7 @@ in
   testUniqueCheckOwnersCompose = {
     expr =
       let
-        composition = composeUniqueChecks {
+        composition = ciCheck.composeBuildProducers {
           producers = [
             (producer "alpha" "alpha" { marker = 1; })
             (producer "beta" "beta" { marker = 2; })
@@ -181,7 +180,7 @@ in
 
   testBuildRouteCompositionDoesNotForceCheckValues = {
     expr =
-      (composeUniqueChecks {
+      (ciCheck.composeBuildProducers {
         producers = [
           (producer "lazy" "lazy" (throw "build check value was forced"))
         ];

@@ -6,7 +6,6 @@
 }:
 let
   ciCheck = import ../ci/_interface/check.nix { inherit lib; };
-  composeUniqueChecks = import ./_lib/compose.nix { inherit ciCheck lib; };
   modulesRoot = ../..;
   testDiscovery = import ./_lib/test-discovery.nix { inherit lib; };
   evalInventory = import ./_interface/eval/inventory.nix {
@@ -145,7 +144,7 @@ let
           checks = testCheckSet.evaluationCompleteChecks;
         }
       ];
-      buildComposition = composeUniqueChecks {
+      buildComposition = ciCheck.composeBuildProducers {
         producers = [
           (ciCheck.mkBuildProducer {
             owner = "repository base checks";

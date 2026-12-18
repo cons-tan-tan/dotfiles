@@ -8,7 +8,6 @@ let
   ciCheck = import (repoRoot + "/modules/features/ci/_interface/check.nix") { inherit lib; };
   checksLib = repoRoot + "/modules/features/checks/_lib";
   testDiscovery = import (checksLib + "/test-discovery.nix") { inherit lib; };
-  composeUniqueChecks = import (checksLib + "/compose.nix") { inherit ciCheck lib; };
   validateBatsCatalog = import (checksLib + "/bats/validate-catalog.nix") { inherit lib; };
   harness = import (checksLib + "/eval/harness.nix") {
     inherit
@@ -51,37 +50,43 @@ let
     };
 
     checkOwnerCollision = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          (producer "alpha" "shared" 1)
-          (producer "beta" "shared" 2)
-        ];
-      });
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            (producer "alpha" "shared" 1)
+            (producer "beta" "shared" 2)
+          ];
+        }
+      );
       expectedFragment = ''"owners":["alpha","beta"]'';
     };
 
     reservedCheckCollision = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          (producer "alpha" "shared" 1)
-        ];
-        reservedCheckNames = [ "shared" ];
-      });
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            (producer "alpha" "shared" 1)
+          ];
+          reservedCheckNames = [ "shared" ];
+        }
+      );
       expectedFragment = ''"owners":["alpha","reserved"]'';
     };
 
     missingHestiaMetadata = {
-      expression = force (composeUniqueChecks {
-        producers = [
-          {
-            owner = "alpha";
-            checks.unannotated = {
-              marker = 1;
-            };
-            routes = { };
-          }
-        ];
-      });
+      expression = force (
+        ciCheck.composeBuildProducers {
+          producers = [
+            {
+              owner = "alpha";
+              checks.unannotated = {
+                marker = 1;
+              };
+              routes = { };
+            }
+          ];
+        }
+      );
       expectedFragment = "invalid CI build check producers: [0]";
     };
 

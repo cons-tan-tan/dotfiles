@@ -17,7 +17,6 @@
 let
   modulesRoot = repoRoot + "/modules";
   testDiscovery = import ../_lib/test-discovery.nix { inherit lib; };
-  composeUniqueChecks = import ../_lib/compose.nix { inherit ciCheck lib; };
   currentTargets = configurationTargets.${pkgs.stdenv.hostPlatform.system};
   testContext = {
     inherit
@@ -79,10 +78,8 @@ let
       ;
     subjects = rust.subjects;
   };
-in
-let
   evaluationCompleteComposition = ciCheck.composeEvaluationCompleteProducers eval.evaluationCompleteProducers;
-  buildComposition = composeUniqueChecks {
+  buildComposition = ciCheck.composeBuildProducers {
     producers =
       eval.buildProducers
       ++ [
