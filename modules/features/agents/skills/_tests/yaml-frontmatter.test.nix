@@ -54,6 +54,16 @@ in
     };
   };
 
+  testLongFoldedScalarDoesNotRecursePerLine = {
+    expr =
+      let
+        lines = [ "description: >-" ] ++ lib.replicate 12000 "  x" ++ lib.replicate 12000 "";
+        field = builtins.head (fm.findFieldsInLines "description" lines);
+      in
+      builtins.stringLength (fm.frontmatterStringValue field);
+    expected = 23999;
+  };
+
   testFoldYamlBlockLines = {
     expr = fm.foldYamlBlockLines [
       "first"

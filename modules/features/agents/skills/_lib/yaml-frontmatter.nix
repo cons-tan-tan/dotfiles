@@ -83,53 +83,53 @@ rec {
 
   takeWhile =
     predicate: values:
-    if values == [ ] || !predicate (builtins.head values) then
-      [ ]
-    else
-      [ (builtins.head values) ] ++ takeWhile predicate (builtins.tail values);
+    let
+      length = lib.lists.findFirstIndex (value: !predicate value) (builtins.length values) values;
+    in
+    lib.take length values;
 
   splitTrailingBlankLines =
     lines:
     let
-      reversed = lib.reverseList lines;
-      drop =
-        count: remaining:
-        if remaining != [ ] && isYamlBlockEmptyLine (builtins.head remaining) then
-          drop (count + 1) (builtins.tail remaining)
-        else
-          {
-            core = lib.reverseList remaining;
-            trailingBlankCount = count;
-          };
+      trailingBlankCount = lib.foldl' (
+        count: line: if isYamlBlockEmptyLine line then count + 1 else 0
+      ) 0 lines;
     in
-    drop 0 reversed;
+    {
+      inherit trailingBlankCount;
+      core = lib.take (builtins.length lines - trailingBlankCount) lines;
+    };
 
   foldYamlBlockLines =
     lines:
     let
       isEmpty = isYamlBlockEmptyLine;
       isMoreIndented = line: !isEmpty line && (lib.hasPrefix " " line || lib.hasPrefix "\t" line);
-      fold =
-        current: remaining:
-        if remaining == [ ] then
-          current
-        else
-          let
-            next = builtins.head remaining;
-            nextNonEmpty = lib.findFirst (line: !isEmpty line) null remaining;
-            separator =
-              if isEmpty current then
-                "\n"
-              else if isEmpty next then
-                if isMoreIndented current || (nextNonEmpty != null && isMoreIndented nextNonEmpty) then "\n" else ""
-              else if isMoreIndented current || isMoreIndented next then
-                "\n"
-              else
-                " ";
-          in
-          current + separator + fold next (builtins.tail remaining);
+      length = builtins.length lines;
+      appendSeparator =
+        index: current:
+        let
+          next = builtins.elemAt lines (index + 1);
+          nextNonEmpty =
+            if isEmpty next then
+              lib.findFirst (line: !isEmpty line) null (lib.drop (index + 2) lines)
+            else
+              next;
+          separator =
+            if index + 1 == length then
+              ""
+            else if
+              isEmpty current || isMoreIndented current || (nextNonEmpty != null && isMoreIndented nextNonEmpty)
+            then
+              "\n"
+            else if isEmpty next then
+              ""
+            else
+              " ";
+        in
+        current + separator;
     in
-    if lines == [ ] then "" else fold (builtins.head lines) (builtins.tail lines);
+    lib.concatStrings (lib.imap0 appendSeparator lines);
 
   normalizeText =
     text:
