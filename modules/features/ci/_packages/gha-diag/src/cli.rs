@@ -396,27 +396,6 @@ fn feature_enabled(options: &Options, feature: &str) -> bool {
         && !options.disabled_experimental_features.contains(feature)
 }
 
-fn enabled_experimental_features(options: &Options) -> Vec<String> {
-    language_server_metadata()
-        .experimental_features
-        .iter()
-        .filter(|feature| feature_enabled(options, feature))
-        .cloned()
-        .collect()
-}
-
-fn disabled_experimental_features(options: &Options) -> Vec<String> {
-    if options.enable_all_experimental_features {
-        options
-            .disabled_experimental_features
-            .iter()
-            .cloned()
-            .collect()
-    } else {
-        language_server_metadata().experimental_features.clone()
-    }
-}
-
 fn validate_experimental_feature_options(options: &Options) -> Result<(), String> {
     if !options.enable_all_experimental_features
         && !options.disabled_experimental_features.is_empty()
@@ -426,16 +405,12 @@ fn validate_experimental_feature_options(options: &Options) -> Result<(), String
                 .to_owned(),
         );
     }
-    let available: BTreeSet<_> = language_server_metadata()
-        .experimental_features
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let available = &language_server_metadata().experimental_features;
     let unknown: Vec<_> = options
         .disabled_experimental_features
         .iter()
-        .filter(|feature| !available.contains(feature.as_str()))
-        .cloned()
+        .filter(|feature| available.binary_search(feature).is_err())
+        .map(String::as_str)
         .collect();
     if unknown.is_empty() {
         return Ok(());
@@ -443,7 +418,7 @@ fn validate_experimental_feature_options(options: &Options) -> Result<(), String
     Err(format!(
         "unknown experimental feature(s): {}; available features: {}",
         unknown.join(", "),
-        language_server_metadata().experimental_features.join(", ")
+        available.join(", ")
     ))
 }
 
@@ -547,6 +522,11 @@ fn valid_experimental_feature_name(feature: &str) -> bool {
 
 fn build_report(outcome: CheckOutcome, options: &Options) -> Report {
     let metadata = language_server_metadata();
+    let (enabled, disabled) = metadata
+        .experimental_features
+        .iter()
+        .map(String::as_str)
+        .partition(|feature| feature_enabled(options, feature));
     let (runtime, hardening, limitations) = match outcome.runtime {
         Some(node) => (
             Some(Runtime {
@@ -602,11 +582,11 @@ fn build_report(outcome: CheckOutcome, options: &Options) -> Report {
                 node_inventory_sha256: &metadata.node_licenses_inventory_sha256,
             },
             position_encoding: "utf-16",
-            experimental_features: enabled_experimental_features(options),
+            experimental_features: enabled,
             experimental_feature_policy: ExperimentalFeaturePolicy {
                 mode: experimental_feature_mode(options),
-                available: metadata.experimental_features.clone(),
-                disabled: disabled_experimental_features(options),
+                available: &metadata.experimental_features,
+                disabled,
             },
         },
         runtime,

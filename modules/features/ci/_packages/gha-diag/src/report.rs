@@ -127,7 +127,7 @@ pub struct LanguageServer {
     pub bundle_sha256: &'static str,
     pub license_evidence: LicenseEvidence,
     pub position_encoding: &'static str,
-    pub experimental_features: Vec<String>,
+    pub experimental_features: Vec<&'static str>,
     pub experimental_feature_policy: ExperimentalFeaturePolicy,
 }
 
@@ -135,8 +135,8 @@ pub struct LanguageServer {
 #[serde(rename_all = "camelCase")]
 pub struct ExperimentalFeaturePolicy {
     pub mode: &'static str,
-    pub available: Vec<String>,
-    pub disabled: Vec<String>,
+    pub available: &'static [String],
+    pub disabled: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]

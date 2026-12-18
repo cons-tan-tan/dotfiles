@@ -337,6 +337,34 @@ fn lists_effective_experimental_features_without_starting_node() {
 }
 
 #[test]
+fn reports_partial_feature_overrides_without_starting_node() {
+    let inventory = experimental_features();
+    let Some((disabled, enabled)) = inventory.split_first() else {
+        return;
+    };
+    let repository = tempfile::tempdir().expect("repository");
+    let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        .current_dir(repository.path())
+        .args([
+            "--allow-empty",
+            "--format",
+            "json",
+            "--disable-experimental-feature",
+            disabled,
+        ])
+        .output()
+        .expect("report partial feature override");
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let server = &report["languageServer"];
+    assert_eq!(server["experimentalFeatures"], serde_json::json!(enabled));
+    assert_eq!(
+        server["experimentalFeaturePolicy"]["disabled"],
+        serde_json::json!([disabled])
+    );
+}
+
+#[test]
 fn rejects_unknown_experimental_feature_names() {
     let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
         .args([
