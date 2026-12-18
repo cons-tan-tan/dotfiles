@@ -70,8 +70,27 @@ let
       value = builtins.seq validation (builtins.seq result (pkgs.runCommand name { } ''touch "$out"''));
     };
 
+  loadFailureSuite =
+    path:
+    let
+      suite = import path;
+      # null はmetadata列挙専用。case attrsetを返しても、expression fieldは
+      # 遅延値なので親 evaluator では強制されない。
+      args = {
+        caseName = null;
+        nixpkgsPath = pkgs.path;
+        inherit repoRoot;
+      };
+    in
+    if !builtins.isFunction suite then
+      throw "${toString path} must return a function"
+    else if builtins.attrNames (builtins.functionArgs suite) != builtins.attrNames args then
+      throw "${toString path} must accept exactly caseName, nixpkgsPath, and repoRoot"
+    else
+      suite args;
+
   validateFailureSuite =
-    path: suite: suiteArgsValid: cases:
+    path: cases:
     let
       names = if builtins.isAttrs cases then builtins.attrNames cases else [ ];
       invalidNames = builtins.filter (name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null) names;
@@ -95,11 +114,7 @@ let
         )
       ) names;
     in
-    if !builtins.isFunction suite then
-      throw "${toString path} must return a function"
-    else if !suiteArgsValid then
-      throw "${toString path} must accept exactly caseName, nixpkgsPath, and repoRoot"
-    else if !builtins.isAttrs cases then
+    if !builtins.isAttrs cases then
       throw "${toString path} must return its failure cases when caseName is null"
     else if names == [ ] then
       throw "${toString path} does not define any failure cases"
@@ -119,26 +134,8 @@ let
       suiteStem ? failureStem path,
     }:
     let
-      suite = import path;
-      suiteArgs = if builtins.isFunction suite then builtins.functionArgs suite else { };
-      suiteArgsValid =
-        builtins.attrNames suiteArgs == [
-          "caseName"
-          "nixpkgsPath"
-          "repoRoot"
-        ];
-      # null はmetadata列挙専用。case attrsetを返しても、expression fieldは
-      # 遅延値なので親 evaluator では強制されない。
-      cases =
-        if builtins.isFunction suite && suiteArgsValid then
-          suite {
-            caseName = null;
-            nixpkgsPath = pkgs.path;
-            inherit repoRoot;
-          }
-        else
-          null;
-      validation = validateFailureSuite path suite suiteArgsValid cases;
+      cases = loadFailureSuite path;
+      validation = validateFailureSuite path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
       nixpkgsArgument = "${pkgs.path}";
       repoRootArgument = "${repoRoot}";
