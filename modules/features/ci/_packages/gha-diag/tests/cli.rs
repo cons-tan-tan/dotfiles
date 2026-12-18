@@ -10,12 +10,27 @@ struct ServerPin {
     experimental_features: Vec<String>,
 }
 
+const VALID_WORKFLOW: &str = include_str!("fixtures/valid.yaml");
+
 static SERVER: LazyLock<ServerPin> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../language-server.json")).expect("language server metadata")
 });
 
 fn node() -> String {
     std::env::var("GHA_DIAG_TEST_NODE").unwrap_or_else(|_| "node".to_owned())
+}
+
+fn repository_with_workflows() -> tempfile::TempDir {
+    let repository = tempfile::tempdir().expect("repository");
+    let workflows = repository.path().join(".github/workflows");
+    fs::create_dir_all(&workflows).expect("workflow directory");
+    fs::write(workflows.join("valid.yaml"), VALID_WORKFLOW).expect("valid workflow");
+    fs::write(
+        workflows.join("invalid.yaml"),
+        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
+    )
+    .expect("invalid workflow");
+    repository
 }
 
 #[test]
@@ -32,19 +47,7 @@ fn reports_versions_without_starting_node() {
 
 #[test]
 fn text_output_lists_checked_files_and_a_machine_readable_summary() {
-    let repository = tempfile::tempdir().expect("repository");
-    let workflows = repository.path().join(".github/workflows");
-    fs::create_dir_all(&workflows).expect("workflow directory");
-    fs::write(
-        workflows.join("valid.yaml"),
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("valid workflow");
-    fs::write(
-        workflows.join("invalid.yaml"),
-        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
-    )
-    .expect("invalid workflow");
+    let repository = repository_with_workflows();
     fs::write(
         repository.path().join("action.yml"),
         "name: Example action\ndescription: Test action discovery\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo ok\n",
@@ -118,11 +121,7 @@ fn starts_the_language_server_with_a_symlinked_tmpdir() {
     let link = repository.path().join("tmp");
     fs::create_dir(repository.path().join("real")).expect("temporary directory");
     std::os::unix::fs::symlink("real", &link).expect("TMPDIR symlink");
-    fs::write(
-        repository.path().join("workflow.yaml"),
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("workflow");
+    fs::write(repository.path().join("workflow.yaml"), VALID_WORKFLOW).expect("workflow");
 
     let output = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
         .current_dir(repository.path())
@@ -139,19 +138,8 @@ fn starts_the_language_server_with_a_symlinked_tmpdir() {
 
 #[test]
 fn validates_with_the_bundled_language_server() {
-    let repository = tempfile::tempdir().expect("repository");
+    let repository = repository_with_workflows();
     let workflows = repository.path().join(".github/workflows");
-    fs::create_dir_all(&workflows).expect("workflow directory");
-    fs::write(
-        workflows.join("valid.yaml"),
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("valid workflow");
-    fs::write(
-        workflows.join("invalid.yaml"),
-        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
-    )
-    .expect("invalid workflow");
     fs::write(
         workflows.join("caller.yaml"),
         "on: push\njobs:\n  reusable:\n    uses: ./.github/workflows/reusable.yaml\n",
@@ -366,12 +354,7 @@ fn rejects_unknown_experimental_feature_names() {
 #[test]
 fn records_default_and_opt_out_feature_policies() {
     let repository = tempfile::tempdir().expect("repository");
-    let workflow = repository.path().join("workflow.yaml");
-    fs::write(
-        &workflow,
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
-    )
-    .expect("workflow");
+    fs::write(repository.path().join("workflow.yaml"), VALID_WORKFLOW).expect("workflow");
 
     let enabled = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
         .current_dir(repository.path())
