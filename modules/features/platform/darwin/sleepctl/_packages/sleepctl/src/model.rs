@@ -232,9 +232,7 @@ impl LeaseBook {
     }
 
     pub fn revoke_all(&mut self) -> Vec<String> {
-        let ids = self.leases.keys().cloned().collect();
-        self.leases.clear();
-        ids
+        std::mem::take(&mut self.leases).into_keys().collect()
     }
 
     #[must_use]

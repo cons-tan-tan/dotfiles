@@ -23,7 +23,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -86,13 +86,9 @@ impl ClientSink {
     }
 }
 
-struct ConnectedLease {
-    sink: ClientSink,
-}
-
 struct RuntimeState {
     leases: LeaseBook,
-    connections: BTreeMap<String, ConnectedLease>,
+    connections: BTreeMap<String, ClientSink>,
     policy: SafetyPolicy,
     latest_thermal: Option<ThermalState>,
     latest_battery: Option<BatteryState>,
@@ -115,16 +111,23 @@ impl RuntimeState {
         }
     }
 
+    fn revoke_all(&mut self) -> Vec<(String, ClientSink)> {
+        let revoked = self.leases.revoke_all();
+        if !revoked.is_empty() {
+            self.lease_epoch = self.lease_epoch.wrapping_add(1);
+        }
+        revoked
+            .into_iter()
+            .filter_map(|id| self.connections.remove(&id).map(|sink| (id, sink)))
+            .collect()
+    }
+
     fn take_expired(&mut self, now_ms: u64) -> Vec<(Lease, ClientSink)> {
         let previous_len = self.leases.len();
         let expired = self
             .leases
             .take_expired(now_ms)
-            .filter_map(|lease| {
-                self.connections
-                    .remove(&lease.id)
-                    .map(|connection| (lease, connection.sink))
-            })
+            .filter_map(|lease| self.connections.remove(&lease.id).map(|sink| (lease, sink)))
             .collect();
         if self.leases.len() != previous_len {
             self.lease_epoch = self.lease_epoch.wrapping_add(1);
@@ -408,9 +411,7 @@ impl Manager {
             return Err(format!("could not acknowledge lease acquisition: {error}"));
         }
         state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        state
-            .connections
-            .insert(id.clone(), ConnectedLease { sink });
+        state.connections.insert(id.clone(), sink);
         Ok(id)
     }
 
@@ -490,18 +491,8 @@ impl Manager {
         }
 
         let thermal_decision = state.policy.observe_thermal(now_ms, thermal, had_leases);
-        if let ThermalDecision::Trip(reason) = &thermal_decision {
-            let revoked = state.leases.revoke_all();
-            if !revoked.is_empty() {
-                state.lease_epoch = state.lease_epoch.wrapping_add(1);
-            }
-            let writers = take_connections(&mut state.connections, &revoked);
-            drop(state);
-            notify_trip(&writers, reason.clone());
-            let restore_result = self.restore();
-            notify_restore_result(&writers, restore_result.is_ok());
-            restore_result?;
-            self.request_sleep_if_lid_closed()?;
+        if let ThermalDecision::Trip(reason) = thermal_decision {
+            self.trip(state, reason)?;
             return Ok(true);
         }
 
@@ -509,11 +500,8 @@ impl Manager {
             && previous_thermal != Some(thermal)
         {
             eprintln!("sleepctld: thermal warning: {thermal:?}");
-            for connection in state.connections.values() {
-                let _ = send_server_message(
-                    &connection.sink,
-                    ServerMessage::Event(Event::Warning { thermal }),
-                );
+            for sink in state.connections.values() {
+                let _ = sink.send(ServerMessage::Event(Event::Warning { thermal }));
             }
         }
 
@@ -564,38 +552,40 @@ impl Manager {
         if let Some(reason) = state.policy.observe_battery(battery, had_leases)
             && had_leases
         {
-            let revoked = state.leases.revoke_all();
-            if !revoked.is_empty() {
-                state.lease_epoch = state.lease_epoch.wrapping_add(1);
-            }
-            let writers = take_connections(&mut state.connections, &revoked);
-            drop(state);
-            notify_trip(&writers, reason);
-            let restore_result = self.restore();
-            notify_restore_result(&writers, restore_result.is_ok());
-            restore_result?;
-            self.request_sleep_if_lid_closed()?;
+            self.trip(state, reason)?;
         }
         Ok(())
+    }
+
+    fn trip(
+        &self,
+        mut state: MutexGuard<'_, RuntimeState>,
+        reason: TripReason,
+    ) -> Result<(), String> {
+        let writers = state.revoke_all();
+        drop(state);
+        for (id, sink) in &writers {
+            let _ = sink.send(ServerMessage::Event(Event::Trip {
+                lease_id: id.clone(),
+                reason: reason.clone(),
+            }));
+        }
+        let restore_result = self.restore();
+        notify_restore_result(&writers, restore_result.is_ok());
+        restore_result?;
+        self.request_sleep_if_lid_closed()
     }
 
     fn stop_all(&self) -> Result<usize, String> {
         let _operation = self.operation.lock().map_err(lock_error)?;
         let mut state = self.state.lock().map_err(lock_error)?;
-        let ids = state.leases.revoke_all();
-        if !ids.is_empty() {
-            state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        }
-        let count = ids.len();
-        let writers = take_connections(&mut state.connections, &ids);
+        let count = state.leases.len();
+        let writers = state.revoke_all();
         drop(state);
-        for (id, writer) in &writers {
-            let _ = send_server_message(
-                writer,
-                ServerMessage::Event(Event::OperatorStopped {
-                    lease_id: id.clone(),
-                }),
-            );
+        for (id, sink) in &writers {
+            let _ = sink.send(ServerMessage::Event(Event::OperatorStopped {
+                lease_id: id.clone(),
+            }));
         }
         let restore_result = if count > 0 { self.restore() } else { Ok(()) };
         notify_restore_result(&writers, restore_result.is_ok());
@@ -860,31 +850,6 @@ fn reconcile_foreign_state(
     }
 }
 
-fn take_connections(
-    connections: &mut BTreeMap<String, ConnectedLease>,
-    ids: &[String],
-) -> Vec<(String, ClientSink)> {
-    ids.iter()
-        .filter_map(|id| {
-            connections
-                .remove(id)
-                .map(|connection| (id.clone(), connection.sink))
-        })
-        .collect()
-}
-
-fn notify_trip(sinks: &[(String, ClientSink)], reason: TripReason) {
-    for (id, sink) in sinks {
-        let _ = send_server_message(
-            sink,
-            ServerMessage::Event(Event::Trip {
-                lease_id: id.clone(),
-                reason: reason.clone(),
-            }),
-        );
-    }
-}
-
 fn notify_restore_result(sinks: &[(String, ClientSink)], restored: bool) {
     for (id, sink) in sinks {
         let event = if restored {
@@ -897,12 +862,8 @@ fn notify_restore_result(sinks: &[(String, ClientSink)], restored: bool) {
                 reason: TripReason::PowerRestoreFailed,
             }
         };
-        let _ = send_server_message(sink, ServerMessage::Event(event));
+        let _ = sink.send(ServerMessage::Event(event));
     }
-}
-
-fn send_server_message(sink: &ClientSink, message: ServerMessage) -> io::Result<()> {
-    sink.send(message)
 }
 
 fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) -> io::Result<()> {
@@ -1007,7 +968,7 @@ fn handle_client(stream: UnixStream, allowed_uid: u32, manager: Arc<Manager>) ->
                 },
             },
         };
-        if let Err(error) = send_server_message(&sink, ServerMessage::Reply(reply)) {
+        if let Err(error) = sink.send(ServerMessage::Reply(reply)) {
             break Err(error);
         }
     };
