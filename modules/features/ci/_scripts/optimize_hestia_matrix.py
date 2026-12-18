@@ -198,51 +198,6 @@ def pair_score(
     return (shared, shared_ratio, -merged_size)
 
 
-def optimize_candidates(
-    candidates: Sequence[Candidate],
-    *,
-    critical_path_slack: float,
-    min_shared_derivations: int,
-    min_shared_ratio: float,
-) -> list[Candidate]:
-    optimized = sorted(
-        candidates,
-        key=lambda candidate: (
-            candidate.runner,
-            candidate.names,
-            root_drv_paths(candidate.rows[0]),
-        ),
-    )
-    baseline = max((len(candidate.plan) for candidate in optimized), default=0)
-    if baseline == 0:
-        return optimized
-    # Derivation count is a proxy for elapsed time. Tie the limit to the
-    # original plans so successive merges cannot compound the slack.
-    allowed_size = math.ceil(baseline * (1 + critical_path_slack))
-    while True:
-        best: tuple[tuple[int, float, int], int, int] | None = None
-        for left_index, right_index in combinations(range(len(optimized)), 2):
-            score = pair_score(
-                optimized[left_index],
-                optimized[right_index],
-                allowed_size=allowed_size,
-                min_shared_derivations=min_shared_derivations,
-                min_shared_ratio=min_shared_ratio,
-            )
-            if score is not None and (best is None or score > best[0]):
-                best = (score, left_index, right_index)
-        if best is None:
-            return optimized
-        _, left_index, right_index = best
-        left = optimized[left_index]
-        right = optimized[right_index]
-        optimized[left_index] = Candidate(
-            rows=left.rows + right.rows,
-            plan=left.plan | right.plan,
-        )
-        del optimized[right_index]
-
-
 def candidate_to_row(candidate: Candidate) -> dict[str, object]:
     result = dict(candidate.rows[0])
     result["name"] = "+".join(candidate.names)
@@ -263,15 +218,40 @@ def optimize_rows(
     candidates = [
         Candidate(rows=(row,), plan=plan) for row, plan in zip(rows, plans, strict=True)
     ]
-    return [
-        candidate_to_row(candidate)
-        for candidate in optimize_candidates(
-            candidates,
-            critical_path_slack=critical_path_slack,
-            min_shared_derivations=min_shared_derivations,
-            min_shared_ratio=min_shared_ratio,
+    candidates.sort(
+        key=lambda candidate: (
+            candidate.runner,
+            candidate.names,
+            root_drv_paths(candidate.rows[0]),
+        ),
+    )
+    baseline = max(map(len, plans), default=0)
+    # Derivation count is a proxy for elapsed time. Tie the limit to the
+    # original plans so successive merges cannot compound the slack.
+    allowed_size = math.ceil(baseline * (1 + critical_path_slack))
+    while allowed_size > 0 and len(candidates) > 1:
+        best: tuple[tuple[int, float, int], int, int] | None = None
+        for left_index, right_index in combinations(range(len(candidates)), 2):
+            score = pair_score(
+                candidates[left_index],
+                candidates[right_index],
+                allowed_size=allowed_size,
+                min_shared_derivations=min_shared_derivations,
+                min_shared_ratio=min_shared_ratio,
+            )
+            if score is not None and (best is None or score > best[0]):
+                best = (score, left_index, right_index)
+        if best is None:
+            break
+        _, left_index, right_index = best
+        left = candidates[left_index]
+        right = candidates[right_index]
+        candidates[left_index] = Candidate(
+            rows=left.rows + right.rows,
+            plan=left.plan | right.plan,
         )
-    ]
+        del candidates[right_index]
+    return [candidate_to_row(candidate) for candidate in candidates]
 
 
 def write_summary(
