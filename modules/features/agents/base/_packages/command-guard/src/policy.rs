@@ -268,9 +268,11 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
         }
         let reserved_options = option_names;
 
-        let mut paths = BTreeSet::new();
+        let mut stages_by_path = BTreeMap::new();
         for stage in &grammar.stages {
-            if !paths.insert(stage.at.clone()) || stage.aliases.is_empty() {
+            if stages_by_path.insert(stage.at.as_slice(), stage).is_some()
+                || stage.aliases.is_empty()
+            {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has a duplicate stage or empty aliases at {:?}",
                     stage.at
@@ -302,14 +304,13 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                 }
             }
         }
-        for stage in grammar.stages.iter().filter(|stage| !stage.at.is_empty()) {
-            let (canonical, parent_path) = stage
-                .at
-                .split_last()
-                .expect("non-root stage paths have a final token");
-            let reachable = grammar.stages.iter().any(|parent| {
-                parent.at == parent_path && parent.aliases.values().any(|value| value == canonical)
-            });
+        for stage in &grammar.stages {
+            let Some((canonical, parent_path)) = stage.at.split_last() else {
+                continue;
+            };
+            let reachable = stages_by_path
+                .get(parent_path)
+                .is_some_and(|parent| parent.aliases.values().any(|value| value == canonical));
             if !reachable {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} has unreachable stage {:?}",
@@ -580,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unreachable_command_grammar_stages() {
+    fn checks_stage_paths_independently_of_declaration_order() {
         let mut value = policy_json();
         value["commandGrammars"] = json!({
             "demo": {
@@ -588,18 +589,26 @@ mod tests {
                 "terminalOptions": ["--help"],
                 "stages": [
                     {
+                        "at": ["profile"], "selector": "positional",
+                        "aliases": {"mutate": "mutate"},
+                        "unknownOption": "deny", "unknownSelector": "deny"
+                    },
+                    {
                         "at": [], "selector": "positional",
                         "aliases": {"profile": "profile"},
                         "unknownOption": "deny", "unknownSelector": "ignore"
-                    },
-                    {
-                        "at": ["profil"], "selector": "positional",
-                        "aliases": {"mutate": "mutate"},
-                        "unknownOption": "deny", "unknownSelector": "deny"
                     }
                 ]
             }
         });
-        assert!(deserialize(value).validate_structure().is_err());
+        assert!(deserialize(value.clone()).validate_structure().is_ok());
+        for (path, expected) in [
+            (json!(["profil"]), "unreachable stage"),
+            (json!([]), "duplicate stage"),
+        ] {
+            value["commandGrammars"]["demo"]["stages"][0]["at"] = path;
+            let error = deserialize(value.clone()).validate_structure().unwrap_err();
+            assert!(error.to_string().contains(expected));
+        }
     }
 }
