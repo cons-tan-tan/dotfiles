@@ -127,10 +127,24 @@ let
     dependencyCycle = {
       expression = force [
         {
+          id = "dependent";
+          winget = {
+            packageId = "Example.Dependent";
+            dependsOn = [ "a" ];
+          };
+        }
+        {
+          id = "base";
+          winget.packageId = "Example.Base";
+        }
+        {
           id = "a";
           winget = {
             packageId = "Example.A";
-            dependsOn = [ "b" ];
+            dependsOn = [
+              "base"
+              "b"
+            ];
           };
         }
         {
@@ -141,7 +155,7 @@ let
           };
         }
       ];
-      expectedFragment = "cli-tools contains a WinGet dependency cycle: a, b";
+      expectedFragment = "cli-tools contains a WinGet dependency cycle: a, b, dependent";
     };
   };
 in
