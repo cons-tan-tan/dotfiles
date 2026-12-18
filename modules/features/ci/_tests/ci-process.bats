@@ -4,6 +4,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
+  unset HESTIA_ORIGINAL_MATRIX "${!MATRIX_OPTIMIZER_@}"
   export PYTHONDONTWRITEBYTECODE=1
   EMPTY_MATRIX='{"include":[]}'
   LINUX_MATRIX='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
