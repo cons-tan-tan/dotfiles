@@ -71,12 +71,10 @@ impl LeaseClient {
         loop {
             match self.receiver.try_recv() {
                 Ok(Ok(ServerMessage::Event(event))) => return Ok(Some(event)),
-                Ok(Ok(ServerMessage::Reply(Reply::HeartbeatAck))) => {}
-                Ok(Ok(ServerMessage::Reply(Reply::Released))) => {}
                 Ok(Ok(ServerMessage::Reply(Reply::Error { code, message }))) => {
                     return Err(io::Error::other(format!("{code}: {message}")));
                 }
-                Ok(Ok(_)) => {}
+                Ok(Ok(ServerMessage::Reply(_))) => {}
                 Ok(Err(error)) => return Err(error),
                 Err(mpsc::TryRecvError::Empty) => return Ok(None),
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -119,7 +117,6 @@ impl LeaseClient {
         loop {
             match self.receiver.recv_timeout(REQUEST_TIMEOUT) {
                 Ok(Ok(ServerMessage::Reply(Reply::Released))) => return Ok(()),
-                Ok(Ok(ServerMessage::Reply(Reply::HeartbeatAck))) => {}
                 Ok(Ok(ServerMessage::Reply(Reply::Error { code, message }))) => {
                     return Err(io::Error::other(format!("{code}: {message}")));
                 }
@@ -162,8 +159,6 @@ impl LeaseClient {
                         "daemon could not verify restoration of SleepDisabled",
                     ));
                 }
-                Ok(Ok(ServerMessage::Reply(Reply::HeartbeatAck))) => {}
-                Ok(Ok(ServerMessage::Event(Event::Warning { .. }))) => {}
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => break Err(error),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -287,6 +282,24 @@ mod tests {
                 .kind(),
             io::ErrorKind::UnexpectedEof
         );
+    }
+
+    #[test]
+    fn event_polling_skips_acknowledgements_but_reports_errors() {
+        let warning = Event::Warning {
+            thermal: crate::model::ThermalState::Fair,
+        };
+        let (lease, _peer) = lease_client([
+            ServerMessage::Reply(Reply::HeartbeatAck),
+            ServerMessage::Reply(Reply::Released),
+            ServerMessage::Event(warning.clone()),
+            ServerMessage::Reply(Reply::Error {
+                code: "failed".into(),
+                message: "test".into(),
+            }),
+        ]);
+        assert_eq!(lease.try_event().unwrap(), Some(warning));
+        assert_eq!(lease.try_event().unwrap_err().to_string(), "failed: test");
     }
 
     #[test]
