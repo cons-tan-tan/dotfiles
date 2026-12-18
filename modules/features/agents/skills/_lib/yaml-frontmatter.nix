@@ -418,21 +418,8 @@ rec {
         && lib.hasPrefix "'" inlineValue
         && lib.hasSuffix "'" inlineValue;
       singleQuotedInner = lib.removeSuffix "'" (lib.removePrefix "'" inlineValue);
-      singleQuotedInnerLength = builtins.stringLength singleQuotedInner;
       hasValidSingleQuotePairs =
-        let
-          scan =
-            index:
-            if index >= singleQuotedInnerLength then
-              true
-            else if builtins.substring index 1 singleQuotedInner == "'" then
-              index + 1 < singleQuotedInnerLength
-              && builtins.substring (index + 1) 1 singleQuotedInner == "'"
-              && scan (index + 2)
-            else
-              scan (index + 1);
-        in
-        scan 0;
+        !lib.hasInfix "'" (builtins.replaceStrings [ "''" ] [ "" ] singleQuotedInner);
       singleQuotedValue = builtins.replaceStrings [ "''" ] [ "'" ] singleQuotedInner;
       lowerValue = lib.toLower inlineValue;
       isNonStringPlainScalar =

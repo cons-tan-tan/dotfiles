@@ -103,6 +103,30 @@ in
     ];
   };
 
+  testSingleQuotedValueRequiresPairsOfInnerQuotes = {
+    expr =
+      map
+        (
+          inlineValue:
+          fm.frontmatterStringValue {
+            inherit inlineValue;
+            continuation = [ ];
+          }
+        )
+        [
+          "'a''''b'"
+          "'a'''b'"
+          "'a'b'"
+          "'it''s #1' # comment"
+        ];
+    expected = [
+      "a''b"
+      null
+      null
+      "it's #1"
+    ];
+  };
+
   testFoldedScalarDispatchAndStripChomp = {
     expr = fm.frontmatterStringValue (
       builtins.head (
