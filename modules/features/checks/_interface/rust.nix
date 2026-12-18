@@ -51,7 +51,6 @@ let
     pkgs.rustPlatform.buildRustPackage {
       pname = "${name}-clippy";
       inherit (package) cargoDeps src version;
-      UPDATE_PINS_REGISTRY_ROOT = package.UPDATE_PINS_REGISTRY_ROOT or null;
 
       nativeBuildInputs = [ pkgs.clippy ];
       auditable = false;
