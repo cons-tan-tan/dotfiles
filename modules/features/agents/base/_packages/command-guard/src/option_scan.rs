@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    ffi::{OsStr, OsString},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lexopt::Arg;
 
@@ -31,40 +28,38 @@ pub fn scan_with_arities(
     attached_value_options: &BTreeSet<String>,
     known_arities: &BTreeMap<String, usize>,
 ) -> Result<ScanResult> {
-    let mut boundaries = VecDeque::new();
-    let static_values = words
-        .iter()
-        .filter_map(Word::static_value)
-        .collect::<BTreeSet<_>>();
-    let mut remaining_dynamic = BTreeMap::new();
+    // lexopt sees one positional argument for each expansion. Use its remaining
+    // argument count to look up the original words, even inside short flag clusters.
     let args = words
         .iter()
-        .enumerate()
-        .map(|(index, word)| match word.static_value() {
-            Some(value) => {
-                if value == "--" {
-                    boundaries.push_back(index);
-                }
-                OsString::from(value)
-            }
-            None => {
-                let sentinel = unique_dynamic_sentinel(index, &static_values);
-                remaining_dynamic.insert(sentinel.clone(), index);
-                sentinel
-            }
-        })
-        .collect::<Vec<_>>();
+        .map(|word| word.static_value().unwrap_or_default());
+    let mut parser = lexopt::Parser::from_args(args);
+    let remaining_words = |parser: &mut lexopt::Parser| {
+        let count = parser.try_raw_args()?.as_slice().len();
+        Some(&words[words.len() - count..])
+    };
+    let option_error = |error: lexopt::Error| GuardError::Options(error.to_string());
 
     let value_taking = syntax.value_taking.iter().collect::<BTreeSet<_>>();
     let optional_equals = syntax.optional_equals.iter().collect::<BTreeSet<_>>();
     let mut boundary_is_trustworthy = true;
-    let mut present = BTreeSet::new();
-    let mut parser = lexopt::Parser::from_args(args);
+    let mut result = ScanResult::default();
 
-    while let Some(argument) = parser
-        .next()
-        .map_err(|error| GuardError::Options(error.to_string()))?
-    {
+    loop {
+        if let Some([word, rest @ ..]) = remaining_words(&mut parser) {
+            match word.static_value() {
+                Some("--") => {
+                    result.dynamic_relevant |= !boundary_is_trustworthy
+                        && rest.iter().any(|word| word.static_value().is_none());
+                    break;
+                }
+                None => result.dynamic_relevant = true,
+                _ => {}
+            }
+        }
+        let Some(argument) = parser.next().map_err(option_error)? else {
+            break;
+        };
         let (option, long) = match argument {
             Arg::Long(name) => (format!("--{name}"), true),
             Arg::Short(name) => (format!("-{name}"), false),
@@ -75,80 +70,23 @@ pub fn scan_with_arities(
         let optional = optional_equals.contains(&option);
         let attached = attached_value_options.contains(&option);
         boundary_is_trustworthy &= known_arity.is_some() || required || optional || attached;
-        present.insert(option);
+        result.present.insert(option);
 
         let arity = known_arity.unwrap_or_default().max(usize::from(required));
         if arity > 0 {
-            consume_values(
-                &mut parser,
-                arity,
-                &mut remaining_dynamic,
-                words,
-                &mut boundaries,
-            )?;
-        } else if optional && let Some(value) = parser.optional_value() {
-            record_consumed_dynamic(&value, &mut remaining_dynamic, words);
-        } else if long && attached {
+            for _ in 0..arity {
+                if let Some([word, ..]) = remaining_words(&mut parser) {
+                    // A consumed expansion may still produce additional options.
+                    result.dynamic_relevant |= word.static_value().is_none() && word.may_split();
+                }
+                parser.value().map_err(option_error)?;
+            }
+        } else if optional || (long && attached) {
             // Short options can still be followed by other flags in a cluster.
             let _ = parser.optional_value();
         }
     }
-    let boundary = boundary_is_trustworthy
-        .then(|| boundaries.front().copied())
-        .flatten();
-    let dynamic_relevant = remaining_dynamic
-        .values()
-        .any(|index| boundary.is_none_or(|value| *index < value));
-    Ok(ScanResult {
-        present,
-        dynamic_relevant,
-    })
-}
-
-fn consume_values(
-    parser: &mut lexopt::Parser,
-    arity: usize,
-    remaining_dynamic: &mut BTreeMap<OsString, usize>,
-    words: &[Word],
-    boundaries: &mut VecDeque<usize>,
-) -> Result<()> {
-    let attached = parser.optional_value();
-    if let Some(value) = attached.as_ref() {
-        record_consumed_dynamic(value, remaining_dynamic, words);
-    }
-    for _ in usize::from(attached.is_some())..arity {
-        let value = parser
-            .value()
-            .map_err(|error| GuardError::Options(error.to_string()))?;
-        record_consumed_dynamic(&value, remaining_dynamic, words);
-        if value == "--" {
-            let _ = boundaries.pop_front();
-        }
-    }
-    Ok(())
-}
-
-fn unique_dynamic_sentinel(index: usize, static_values: &BTreeSet<&str>) -> OsString {
-    let mut salt = 0_usize;
-    loop {
-        let candidate = format!("__AGENT_DYNAMIC_{index}_{salt}__");
-        if !static_values.contains(candidate.as_str()) {
-            return candidate.into();
-        }
-        salt += 1;
-    }
-}
-
-fn record_consumed_dynamic(
-    value: &OsStr,
-    remaining_dynamic: &mut BTreeMap<OsString, usize>,
-    words: &[Word],
-) {
-    if let Some(&index) = remaining_dynamic.get(value)
-        && !words[index].may_split()
-    {
-        remaining_dynamic.remove(value);
-    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -264,13 +202,14 @@ mod tests {
 
     #[test]
     fn literal_value_cannot_consume_a_later_dynamic_word() {
-        let result = scan(
-            &[word("-C"), word("__AGENT_DYNAMIC_2_0__"), dynamic()],
-            &fd_syntax(),
-            &BTreeSet::new(),
-        )
-        .unwrap();
-        assert!(result.dynamic_relevant);
+        for words in [
+            vec![word("-C"), word("__AGENT_DYNAMIC_2_0__"), dynamic()],
+            vec![word("-C__AGENT_DYNAMIC_1_0__"), dynamic()],
+            vec![word("--hyperlink=__AGENT_DYNAMIC_1_0__"), dynamic()],
+        ] {
+            let result = scan(&words, &fd_syntax(), &BTreeSet::new()).unwrap();
+            assert!(result.dynamic_relevant, "{words:?}");
+        }
     }
 
     #[test]
