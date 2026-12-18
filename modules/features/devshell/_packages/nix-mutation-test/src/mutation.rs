@@ -23,6 +23,31 @@ pub fn discover(
     let source_hash = hash(source.as_bytes());
     let ignored_lines = ignored_marker_lines(&syntax, source);
     let mut candidates = Vec::new();
+    let mut push_candidate = |kind: MutationKind, token: rnix::SyntaxToken, replacement: &str| {
+        let range = token.text_range();
+        let start = usize::from(range.start());
+        let end = usize::from(range.end());
+        let position = position_at(source, start);
+        if ignored_lines.contains(&position.line) {
+            return;
+        }
+        let mutation = kind.name();
+        let id_material = format!("{file}\0{mutation}\0{start}\0{end}\0{source_hash}");
+        candidates.push(Candidate {
+            id: hash(id_material.as_bytes())[..16].to_owned(),
+            file: file.to_owned(),
+            mutation: mutation.to_owned(),
+            operator: kind.group(),
+            text: token.text().to_owned(),
+            replacement: replacement.to_owned(),
+            range: Range {
+                start: position,
+                end: position_at(source, end),
+            },
+            replacement_offsets: Offsets { start, end },
+            source_hash: source_hash.clone(),
+        });
+    };
 
     if group_selected(selected, OperatorGroup::Boolean) {
         for node in syntax.descendants().filter_map(ast::Ident::cast) {
@@ -40,17 +65,7 @@ pub fn discover(
                 "false" => (MutationKind::BooleanFalse, "true"),
                 _ => continue,
             };
-            push_candidate(
-                &mut candidates,
-                file,
-                source,
-                &source_hash,
-                &ignored_lines,
-                kind,
-                token.text(),
-                replacement,
-                token.text_range(),
-            );
+            push_candidate(kind, token, replacement);
         }
     }
 
@@ -80,33 +95,10 @@ pub fn discover(
         else {
             continue;
         };
-        push_candidate(
-            &mut candidates,
-            file,
-            source,
-            &source_hash,
-            &ignored_lines,
-            kind,
-            token.text(),
-            replacement,
-            token.text_range(),
-        );
+        push_candidate(kind, token, replacement);
     }
 
-    candidates.sort_by(|left, right| {
-        (
-            &left.file,
-            left.replacement_offsets.start,
-            left.replacement_offsets.end,
-            &left.mutation,
-        )
-            .cmp(&(
-                &right.file,
-                right.replacement_offsets.start,
-                right.replacement_offsets.end,
-                &right.mutation,
-            ))
-    });
+    candidates.sort_by_key(|candidate| candidate.replacement_offsets.start);
     Ok(candidates)
 }
 
@@ -262,41 +254,6 @@ fn ignored_marker_lines(syntax: &rnix::SyntaxNode, source: &str) -> BTreeSet<usi
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_candidate(
-    candidates: &mut Vec<Candidate>,
-    file: &str,
-    source: &str,
-    source_hash: &str,
-    ignored_lines: &BTreeSet<usize>,
-    kind: MutationKind,
-    text: &str,
-    replacement: &str,
-    text_range: rnix::TextRange,
-) {
-    let start = usize::from(text_range.start());
-    let end = usize::from(text_range.end());
-    if ignored_lines.contains(&line_number_at(source, start)) {
-        return;
-    }
-    let mutation = kind.name();
-    let id_material = format!("{file}\0{mutation}\0{start}\0{end}\0{source_hash}");
-    candidates.push(Candidate {
-        id: hash(id_material.as_bytes())[..16].to_owned(),
-        file: file.to_owned(),
-        mutation: mutation.to_owned(),
-        operator: kind.group(),
-        text: text.to_owned(),
-        replacement: replacement.to_owned(),
-        range: Range {
-            start: position_at(source, start),
-            end: position_at(source, end),
-        },
-        replacement_offsets: Offsets { start, end },
-        source_hash: source_hash.to_owned(),
-    });
-}
-
 fn line_number_at(source: &str, offset: usize) -> usize {
     source[..offset]
         .bytes()
@@ -317,8 +274,7 @@ fn position_at(source: &str, offset: usize) -> Position {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[cfg(test)]
