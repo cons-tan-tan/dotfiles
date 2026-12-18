@@ -81,19 +81,7 @@ impl SafetyPolicy {
         state: Result<ThermalState, ()>,
         has_active_lease: bool,
     ) -> ThermalDecision {
-        let state = match state {
-            Ok(state) => state,
-            Err(()) => {
-                self.reset_cooldown();
-                return if has_active_lease {
-                    self.trip(TripReason::ThermalUnavailable)
-                } else {
-                    ThermalDecision::Refuse(TripReason::ThermalUnavailable)
-                };
-            }
-        };
-
-        match state {
+        match state.unwrap_or(ThermalState::Unknown) {
             ThermalState::Nominal => {
                 self.serious_since_ms = None;
                 if self.latched {
@@ -103,28 +91,12 @@ impl SafetyPolicy {
                         self.nominal_since_ms = None;
                     }
                 }
-                if self.latched {
-                    ThermalDecision::Refuse(
-                        self.last_trip
-                            .clone()
-                            .unwrap_or(TripReason::ThermalUnavailable),
-                    )
-                } else {
-                    ThermalDecision::Permit
-                }
+                self.unless_latched(ThermalDecision::Permit)
             }
             ThermalState::Fair => {
                 self.reset_cooldown();
                 self.serious_since_ms = None;
-                if self.latched {
-                    ThermalDecision::Refuse(
-                        self.last_trip
-                            .clone()
-                            .unwrap_or(TripReason::ThermalUnavailable),
-                    )
-                } else {
-                    ThermalDecision::Warn(ThermalState::Fair)
-                }
+                self.unless_latched(ThermalDecision::Warn(ThermalState::Fair))
             }
             ThermalState::Serious => {
                 self.reset_cooldown();
@@ -199,19 +171,27 @@ impl SafetyPolicy {
         }
     }
 
+    fn unless_latched(&self, decision: ThermalDecision) -> ThermalDecision {
+        if self.latched {
+            ThermalDecision::Refuse(
+                self.last_trip
+                    .clone()
+                    .unwrap_or(TripReason::ThermalUnavailable),
+            )
+        } else {
+            decision
+        }
+    }
+
     fn reset_cooldown(&mut self) {
         self.nominal_since_ms = None;
     }
 
     fn trip(&mut self, reason: TripReason) -> ThermalDecision {
-        self.latch(reason.clone());
-        ThermalDecision::Trip(reason)
-    }
-
-    fn latch(&mut self, reason: TripReason) {
         self.latched = true;
-        self.last_trip = Some(reason);
+        self.last_trip = Some(reason.clone());
         self.nominal_since_ms = None;
+        ThermalDecision::Trip(reason)
     }
 }
 
