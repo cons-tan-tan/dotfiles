@@ -42,21 +42,17 @@ let
     root = ../.;
     fileset = lib.fileset.fileFilter (file: file.hasExt "py") ../.;
   };
-  pythonTests = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.runCommand "ci-python-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-      cd ${pythonSource}
-      export PYTHONPYCACHEPREFIX="$TMPDIR/pycache"
-      python3 -m py_compile _scripts/*.py
-      python3 -m unittest _tests/test_*.py
-      touch "$out"
-    ''
-  );
-  sourceLint = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.runCommand "ci-source-lint" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-      shellcheck ${../_scripts}/*.sh
-      touch "$out"
-    ''
-  );
+  pythonTests = pkgs.runCommand "ci-python-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    cd ${pythonSource}
+    export PYTHONPYCACHEPREFIX="$TMPDIR/pycache"
+    python3 -m py_compile _scripts/*.py
+    python3 -m unittest _tests/test_*.py
+    touch "$out"
+  '';
+  sourceLint = pkgs.runCommand "ci-source-lint" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+    shellcheck ${../_scripts}/*.sh
+    touch "$out"
+  '';
 in
 {
   owner = "CI tooling checks";
@@ -66,10 +62,10 @@ in
       path = smoke;
     }
   ];
-  buildEntries = {
-    ci-source-lint = sourceLint;
-  }
-  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-    ci-python-tests = pythonTests;
-  };
+  buildEntries = ciCheck.buildEntrySet (ciCheck.targets.linux "rust-and-bats") (
+    {
+      ci-source-lint = sourceLint;
+    }
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { ci-python-tests = pythonTests; }
+  );
 }
