@@ -1,33 +1,42 @@
 {
+  configurationTargets,
   darwinConfigurations,
-  entityContexts,
   homeConfigurations,
   lib,
   nixosConfigurations,
   pkgs,
 }:
 let
-  standaloneSubject = context: environment: {
-    name = "home:${context.home.${environment}}";
-    value = {
-      target = context.home.${environment};
-      context = context.contexts.home.${environment};
-    };
-  };
-  standaloneSubjects = builtins.listToAttrs [
-    (standaloneSubject entityContexts.linuxX86 "linux")
-    (standaloneSubject entityContexts.linuxAarch64 "linux")
-    (standaloneSubject entityContexts.linuxX86 "wsl")
-    (standaloneSubject entityContexts.linuxAarch64 "wsl")
+  linuxTargets = [
+    configurationTargets.x86_64-linux
+    configurationTargets.aarch64-linux
   ];
+  darwin = configurationTargets.aarch64-darwin;
+  standaloneSubjects = lib.listToAttrs (
+    lib.concatMap (
+      target:
+      map
+        (environment: {
+          name = "home:${target.home.${environment}}";
+          value = {
+            name = target.home.${environment};
+            context = target.contexts.home.${environment};
+          };
+        })
+        [
+          "linux"
+          "wsl"
+        ]
+    ) linuxTargets
+  );
   standaloneActual = lib.mapAttrs (
-    _name: subject:
-    if !(builtins.hasAttr subject.target homeConfigurations) then
+    _: subject:
+    if !(builtins.hasAttr subject.name homeConfigurations) then
       { exists = false; }
     else
       let
-        configuration = homeConfigurations.${subject.target};
-        home = configuration.config or { };
+        configuration = homeConfigurations.${subject.name};
+        home = configuration.config.home or { };
         activationPackage = configuration.activationPackage or null;
         activationPackageIsDerivation = lib.isDerivation activationPackage;
       in
@@ -35,11 +44,11 @@ let
         exists = true;
         activationPackage = activationPackageIsDerivation;
         activationSystem = if activationPackageIsDerivation then activationPackage.system or null else null;
-        username = lib.attrByPath [ "home" "username" ] null home;
-        homeDirectory = lib.attrByPath [ "home" "homeDirectory" ] null home;
+        username = home.username or null;
+        homeDirectory = home.homeDirectory or null;
       }
   ) standaloneSubjects;
-  standaloneExpected = lib.mapAttrs (_name: subject: {
+  standaloneExpected = lib.mapAttrs (_: subject: {
     exists = true;
     activationPackage = true;
     activationSystem = subject.context.system;
@@ -47,97 +56,54 @@ let
     homeDirectory = subject.context.homedir;
   }) standaloneSubjects;
 
-  nixosSubject = context: {
-    name = "nixos:${context.nixosWsl}";
-    value = context;
-  };
-  nixosSubjects = builtins.listToAttrs [
-    (nixosSubject entityContexts.linuxX86)
-    (nixosSubject entityContexts.linuxAarch64)
-  ];
-  nixosActual = lib.mapAttrs (
-    _name: subject:
-    if !(builtins.hasAttr subject.nixosWsl nixosConfigurations) then
+  hostActual =
+    configurations: name: username:
+    if !(builtins.hasAttr name configurations) then
       { exists = false; }
     else
       let
-        configuration = nixosConfigurations.${subject.nixosWsl};
+        configuration = configurations.${name};
         config = configuration.config or { };
-        homeUsers = lib.attrByPath [ "home-manager" "users" ] { } config;
-        homeExists = builtins.hasAttr subject.username homeUsers;
+        users = config.home-manager.users or { };
       in
-      if !homeExists then
+      if !(builtins.hasAttr username users) then
         {
           exists = true;
-          inherit homeExists;
+          homeExists = false;
         }
       else
         let
-          home = homeUsers.${subject.username};
+          home = users.${username}.home or { };
         in
         {
           exists = true;
-          inherit homeExists;
-          system = lib.attrByPath [ "pkgs" "stdenv" "hostPlatform" "system" ] null configuration;
-          backupFileExtension = lib.attrByPath [ "home-manager" "backupFileExtension" ] null config;
-          username = lib.attrByPath [ "home" "username" ] null home;
-          homeDirectory = lib.attrByPath [ "home" "homeDirectory" ] null home;
-        }
-  ) nixosSubjects;
-  nixosExpected = lib.mapAttrs (_: subject: {
-    exists = true;
-    homeExists = true;
-    system = subject.contexts.nixosWsl.system;
-    backupFileExtension = "hm-backup";
-    username = subject.username;
-    homeDirectory = subject.contexts.nixosWsl.homedir;
-  }) nixosSubjects;
-
-  darwinActual =
-    if !(builtins.hasAttr entityContexts.darwin.darwin darwinConfigurations) then
-      { exists = false; }
-    else
-      let
-        configuration = darwinConfigurations.${entityContexts.darwin.darwin};
-        config = configuration.config or { };
-        homeUsers = lib.attrByPath [ "home-manager" "users" ] { } config;
-        homeExists = builtins.hasAttr entityContexts.darwin.username homeUsers;
-      in
-      if !homeExists then
-        {
-          exists = true;
-          inherit homeExists;
-        }
-      else
-        let
-          home = homeUsers.${entityContexts.darwin.username};
-        in
-        {
-          exists = true;
-          inherit homeExists;
-          system = lib.attrByPath [ "pkgs" "stdenv" "hostPlatform" "system" ] null configuration;
-          backupFileExtension = lib.attrByPath [ "home-manager" "backupFileExtension" ] null config;
-          username = lib.attrByPath [ "home" "username" ] null home;
-          homeDirectory = lib.attrByPath [ "home" "homeDirectory" ] null home;
+          homeExists = true;
+          system = configuration.pkgs.stdenv.hostPlatform.system or null;
+          backupFileExtension = config.home-manager.backupFileExtension or null;
+          username = home.username or null;
+          homeDirectory = home.homeDirectory or null;
         };
-  darwinExpected = {
+  hostExpected = context: {
     exists = true;
     homeExists = true;
-    system = entityContexts.darwin.contexts.darwin.system;
+    inherit (context) system username;
     backupFileExtension = "hm-backup";
-    username = entityContexts.darwin.contexts.darwin.username;
-    homeDirectory = entityContexts.darwin.contexts.darwin.homedir;
+    homeDirectory = context.homedir;
   };
-
+  nixosSubjects = lib.listToAttrs (
+    map (target: lib.nameValuePair "nixos:${target.nixosWsl}" target) linuxTargets
+  );
   actual = {
     standalone = standaloneActual;
-    nixos = nixosActual;
-    darwin = darwinActual;
+    nixos = lib.mapAttrs (
+      _: target: hostActual nixosConfigurations target.nixosWsl target.username
+    ) nixosSubjects;
+    darwin = hostActual darwinConfigurations darwin.darwin darwin.username;
   };
   expected = {
     standalone = standaloneExpected;
-    nixos = nixosExpected;
-    darwin = darwinExpected;
+    nixos = lib.mapAttrs (_: target: hostExpected target.contexts.nixosWsl) nixosSubjects;
+    darwin = hostExpected darwin.contexts.darwin;
   };
 in
 assert lib.assertMsg (actual == expected) ''
