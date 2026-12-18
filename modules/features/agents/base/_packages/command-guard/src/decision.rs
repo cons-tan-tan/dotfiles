@@ -1250,24 +1250,14 @@ fn shell_source(words: &[Word]) -> Result<Option<&str>> {
                     .to_owned(),
             ));
         }
-        if matches!(value, "-O" | "+O") {
-            require_static_value(words, index + 1, "shell option value")?;
-            index += 2;
-            continue;
-        }
-        if (value.starts_with("-O") || value.starts_with("+O")) && value.len() > 2 {
-            index += 1;
-            continue;
-        }
-        if matches!(value, "-o" | "+o") {
-            let option = require_static_value(words, index + 1, "shell option value")?;
-            if value == "-o" && option == "allexport" {
-                return Err(allexport_error());
+        if matches!(value.as_bytes(), [b'-' | b'+', b'o' | b'O', ..]) {
+            if value.len() == 2 {
+                index += 1;
+                let option = require_static_value(words, index, "shell option value")?;
+                if value == "-o" && option == "allexport" {
+                    return Err(allexport_error());
+                }
             }
-            index += 2;
-            continue;
-        }
-        if (value.starts_with("-o") || value.starts_with("+o")) && value.len() > 2 {
             index += 1;
             continue;
         }
