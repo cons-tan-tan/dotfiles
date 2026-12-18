@@ -103,35 +103,7 @@ check_universal_workflow_policy() {
   done < <(workflow_files "$WORKFLOW_DIR")
 }
 
-@test "universal policy includes a fourth discovered workflow" {
-  local fixture_dir="$BATS_TEST_TMPDIR/workflows"
-  local visited="$BATS_TEST_TMPDIR/visited"
-  local name
-  mkdir -p "$fixture_dir"
-
-  for name in first second third fourth; do
-    cat >"$fixture_dir/$name.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
-  done
-
-  check_universal_workflow_policy "$fixture_dir" "$visited"
-  [ "$(wc -l <"$visited")" -eq 4 ]
-  grep -Fxq fourth.yaml "$visited"
-}
-
-workflow_with_local_action() {
+workflow_with_checkout() {
   cat <<YAML
 on: push
 permissions:
@@ -142,12 +114,30 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@${1:-3d3c42e5aac5ba805825da76410c181273ba90b1}
         with:
           persist-credentials: false
-      - name: Set up local action
-        uses: $1
 YAML
+}
+
+@test "universal policy includes a fourth discovered workflow" {
+  local fixture_dir="$BATS_TEST_TMPDIR/workflows"
+  local visited="$BATS_TEST_TMPDIR/visited"
+  local name
+  mkdir -p "$fixture_dir"
+
+  for name in first second third fourth; do
+    workflow_with_checkout >"$fixture_dir/$name.yaml"
+  done
+
+  check_universal_workflow_policy "$fixture_dir" "$visited"
+  [ "$(wc -l <"$visited")" -eq 4 ]
+  grep -Fxq fourth.yaml "$visited"
+}
+
+workflow_with_local_action() {
+  workflow_with_checkout
+  printf '      - name: Set up local action\n        uses: %s\n' "$1"
 }
 
 @test "universal policy only accepts self-repository local references" {
@@ -171,18 +161,8 @@ YAML
   local fixture_dir="$BATS_TEST_TMPDIR/reusable-workflows"
   mkdir -p "$fixture_dir"
 
-  cat >"$fixture_dir/workflow.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
+  workflow_with_checkout v7.0.1 >"$fixture_dir/workflow.yaml"
+  cat >>"$fixture_dir/workflow.yaml" <<'YAML'
   reusable:
     uses: example/workflows/.github/workflows/ci.yaml@0123456789abcdef0123456789abcdef01234567
 YAML
@@ -198,64 +178,17 @@ YAML
 
 @test "universal policy rejects missing jobs and non-positive finite timeouts" {
   local fixture_dir="$BATS_TEST_TMPDIR/invalid-workflows"
-  local invalid
+  local change
   mkdir -p "$fixture_dir"
+  workflow_with_checkout >"$fixture_dir/baseline.yaml"
 
-  cat >"$fixture_dir/baseline.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
-
-  for invalid in no-jobs missing zero fractional string; do
-    case "$invalid" in
-    no-jobs)
-      cat >"$fixture_dir/invalid.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs: {}
-YAML
-      ;;
-    missing)
-      timeout_line=
-      ;;
-    zero)
-      timeout_line='    timeout-minutes: 0'
-      ;;
-    fractional)
-      timeout_line='    timeout-minutes: 1.5'
-      ;;
-    string)
-      timeout_line='    timeout-minutes: "10"'
-      ;;
-    esac
-    if [ "$invalid" != no-jobs ]; then
-      cat >"$fixture_dir/invalid.yaml" <<YAML
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-$timeout_line
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
-    fi
-
+  for change in \
+    '.jobs = {}' \
+    'del(.jobs.check.timeout-minutes)' \
+    '.jobs.check.timeout-minutes = 0' \
+    '.jobs.check.timeout-minutes = 1.5' \
+    '.jobs.check.timeout-minutes = "10"'; do
+    yq "$change" "$fixture_dir/baseline.yaml" >"$fixture_dir/invalid.yaml"
     run check_universal_workflow_policy "$fixture_dir"
     [ "$status" -ne 0 ]
   done
@@ -265,23 +198,8 @@ YAML
   local fixture_dir="$BATS_TEST_TMPDIR/job-permissions-workflow"
   mkdir -p "$fixture_dir"
 
-  cat >"$fixture_dir/escalated.yaml" <<'YAML'
-on: push
-permissions:
-  contents: read
-jobs:
-  check:
-    permissions:
-      actions: write
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-YAML
+  workflow_with_checkout | yq '.jobs.check.permissions = {"actions": "write", "contents": "read"}' \
+    >"$fixture_dir/escalated.yaml"
 
   run check_universal_workflow_policy "$fixture_dir"
   [ "$status" -ne 0 ]
