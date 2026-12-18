@@ -1,9 +1,8 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
 use agent_command_guard::{
-    Decision, HookInput, Policy, assess,
+    Decision, HookInput, ValidatedPolicy, assess,
     protocol::{context_output, deny_output, safe_output},
-    validate_policy,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +21,9 @@ fn main() -> ExitCode {
         }
     };
 
+    let policy = ValidatedPolicy::load(&policy_path);
     match mode {
-        Mode::Validate | Mode::List => match load(&policy_path) {
+        Mode::Validate | Mode::List => match policy {
             Ok(policy) => {
                 if mode == Mode::List {
                     for id in policy.effective_shellfirm_ids() {
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
             }
         },
         Mode::Hook => {
-            let result = load(&policy_path).and_then(|policy| {
+            let result = policy.and_then(|policy| {
                 HookInput::read(std::io::stdin().lock()).map(|input| assess(&input, &policy))
             });
             match result {
@@ -57,12 +57,6 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
     }
-}
-
-fn load(
-    path: &std::path::Path,
-) -> agent_command_guard::Result<agent_command_guard::ValidatedPolicy> {
-    validate_policy(Policy::load(path)?)
 }
 
 fn parse_args() -> Result<(Mode, PathBuf), String> {

@@ -37,15 +37,23 @@ struct CatalogMeta<'a> {
 
 pub fn validate_policy(policy: Policy) -> Result<ValidatedPolicy> {
     policy.validate_structure()?;
-    let checks = checks::get_all().map_err(|error| GuardError::Shellfirm(error.to_string()))?;
-    let selected_checks = select_checks(&policy.shellfirm, checks)?;
-    Ok(ValidatedPolicy {
-        policy,
-        selected_checks,
-    })
+    ValidatedPolicy::with_shellfirm_checks(policy)
 }
 
 impl ValidatedPolicy {
+    pub fn load(path: &Path) -> Result<Self> {
+        Self::with_shellfirm_checks(Policy::load(path)?)
+    }
+
+    fn with_shellfirm_checks(policy: Policy) -> Result<Self> {
+        let checks = checks::get_all().map_err(|error| GuardError::Shellfirm(error.to_string()))?;
+        let selected_checks = select_checks(&policy.shellfirm, checks)?;
+        Ok(Self {
+            policy,
+            selected_checks,
+        })
+    }
+
     pub fn effective_shellfirm_ids(&self) -> Vec<String> {
         let mut ids = self
             .selected_checks
