@@ -232,6 +232,44 @@ assert_original_tree() {
   [[ "$output" == *"must be one user below"* ]]
 }
 
+@test "fails when jq cannot enumerate manifest entries" {
+  write_manifest '42'
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Cannot iterate over number"* ]]
+  assert_no_stages
+}
+
+@test "does not trim a Windows home to an existing directory" {
+  ROOT+=$'\n'
+  write_manifest
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unsafe or missing Windows home"* ]]
+}
+
+@test "rejects newlines in paths before they can change the destination" {
+  printf 'contents\n' >"$SOURCE/file"
+  for section in directories files trees; do
+    jq -n --arg root "$ROOT" --arg section "$section" --arg source "$SOURCE" '
+      {root: $root, directories: [], files: [], trees: []}
+      | .[$section] = [
+          if $section == "directories" then "unsafe\npath"
+          elif $section == "files" then {source: ($source + "/file"), destination: "unsafe\npath"}
+          else {source: $source, destination: "unsafe\n"}
+          end
+        ]' >"$MANIFEST"
+
+    run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unsafe relative path"* ]]
+    [ ! -e "$ROOT/unsafe" ]
+    assert_no_stages
+  done
+}
+
 @test "rejects traversal and symlink destination components" {
   files=$(jq -nc --arg source "$SOURCE/missing" \
     '[{source: $source, destination: "../outside", mode: "0644"}]')

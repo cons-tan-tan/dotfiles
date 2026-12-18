@@ -1,10 +1,13 @@
 set -euo pipefail
+# Keep the deployment and its cleanup traps in this shell while checking jq failures.
+shopt -s lastpipe
 
 manifest=${1:?usage: windows-companion-deploy MANIFEST}
 root_prefix=${WINDOWS_COMPANION_DEPLOY_ROOT_PREFIX:?missing deployment root prefix}
 mv_bin=${WINDOWS_COMPANION_DEPLOY_MV_BIN:?missing mv executable}
 rsync_bin=${WINDOWS_COMPANION_DEPLOY_RSYNC_BIN:?missing rsync executable}
-root=$(jq -er '.root | select(type == "string")' "$manifest")
+jq -se --raw-output0 'select(length == 1) | .[0].root | strings' "$manifest" |
+  IFS= read -r -d '' root
 username=${root#"$root_prefix"/}
 
 if [[ $root == "$username" || -z $username || $username == */* || $username == . || $username == .. ]]; then
@@ -104,29 +107,39 @@ ensure_parent() {
   fi
 }
 
-while IFS= read -r relative; do
-  ensure_directory "$relative"
-done < <(jq -er '.directories[] | select(type == "string")' "$manifest")
+jq --raw-output0 '.directories[] | strings' "$manifest" |
+  while IFS= read -r -d '' relative; do
+    ensure_directory "$relative"
+  done
 
-while IFS=$'\t' read -r source destination mode; do
-  ensure_parent "$destination"
-  target="$root/$destination"
-  if [[ -L $target || -d $target ]]; then
-    echo "windows-companion-deploy: unsafe file destination: $target" >&2
-    exit 1
-  fi
-  stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
-  arm_stage_cleanup
-  if ! install -m "$mode" -- "$source" "$stage"; then
-    exit 1
-  fi
-  "$mv_bin" -f -T -- "$stage" "$target"
-  disarm_stage_cleanup
-done < <(jq -er '.files[] | [.source, .destination, (.mode // "0644")] | @tsv' "$manifest")
+jq --raw-output0 '.files[] | (.source // ""), (.destination // ""), (.mode // "0644")' "$manifest" |
+  while IFS= read -r -d '' source; do
+    IFS= read -r -d '' destination
+    IFS= read -r -d '' mode
+    ensure_parent "$destination"
+    target="$root/$destination"
+    if [[ -L $target || -d $target ]]; then
+      echo "windows-companion-deploy: unsafe file destination: $target" >&2
+      exit 1
+    fi
+    stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
+    arm_stage_cleanup
+    if ! install -m "$mode" -- "$source" "$stage"; then
+      exit 1
+    fi
+    "$mv_bin" -f -T -- "$stage" "$target"
+    disarm_stage_cleanup
+  done
 
-while IFS= read -r tree; do
-  source=$(jq -er '.source' <<<"$tree")
-  destination=$(jq -er '.destination' <<<"$tree")
+jq -c '.trees[]' "$manifest" | while IFS= read -r tree; do
+  jq --raw-output0 '
+    (.source // ""), (.destination // ""), ((.excludes // [])[] | "--exclude=" + .)
+  ' <<<"$tree" | {
+    IFS= read -r -d '' source
+    IFS= read -r -d '' destination
+    mapfile -d '' -t excludes
+  }
+  : "${source:?missing tree source}"
   ensure_parent "$destination"
   target="$root/$destination"
   if [[ -L $target || (-e $target && ! -d $target) ]]; then
@@ -136,11 +149,7 @@ while IFS= read -r tree; do
   staging_prefix="${target%/*}/.${target##*/}"
   stage=$(mktemp -d "$staging_prefix.new.XXXXXX")
   arm_stage_cleanup
-  rsync_args=(-aL --chmod=u+w --delete --delete-excluded)
-  while IFS= read -r exclude; do
-    rsync_args+=("--exclude=$exclude")
-  done < <(jq -er '.excludes[]?' <<<"$tree")
-  if ! "$rsync_bin" "${rsync_args[@]}" -- "$source/" "$stage/"; then
+  if ! "$rsync_bin" -aL --chmod=u+w --delete --delete-excluded "${excludes[@]}" -- "$source/" "$stage/"; then
     exit 1
   fi
   if [[ -e $target ]]; then
@@ -163,4 +172,4 @@ while IFS= read -r tree; do
   remove_tree "$stage"
   remove_tree "$backup"
   disarm_stage_cleanup
-done < <(jq -c '.trees[]' "$manifest")
+done
