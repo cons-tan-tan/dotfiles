@@ -1,32 +1,13 @@
 # skill-policy.nix の純関数の契約テスト。
 { lib }:
 let
-  fm =
-    (import ../_lib/yaml-frontmatter.nix { inherit lib; })
-    // (import ../_lib/skill-policy.nix { inherit lib; });
-  policy = import ../_data/policy.nix { inherit lib; };
-
-  defaultInheritedFields = policy.defaultInheritedFrontmatterFields;
-  prepare =
-    customization: original:
-    fm.prepareSkill {
-      name = "demo";
-      root = ../_lib;
-      inherit defaultInheritedFields customization;
-    } original;
-  prepareStrict =
-    customization: original:
-    fm.prepareSkill {
-      name = "demo";
-      root = ../_lib;
-      inherit defaultInheritedFields customization;
-      requireExplicitFieldDecisions = true;
-    } original;
+  inherit (import ../_lib/skill-policy.nix { inherit lib; }) applyCustomization;
+  inherit (import ./skill-policy-fixture.nix { inherit lib; }) prepare prepareStrict;
 in
 {
   testApplyCustomization = {
     expr =
-      fm.applyCustomization
+      applyCustomization
         {
           name = "demo";
           root = ./.;
