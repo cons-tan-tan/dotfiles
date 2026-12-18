@@ -228,7 +228,6 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
         println!("  (none)");
     }
 
-    let mut passed = 0;
     let mut failed = 0;
     let mut with_diagnostics = 0;
     for file in files {
@@ -237,7 +236,6 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
         let end = diagnostics.partition_point(|diagnostic| diagnostic.file <= file.path);
         let file_diagnostics = &diagnostics[start..end];
         if file_diagnostics.is_empty() {
-            passed += 1;
             println!(
                 "  [PASS] [{}] {}",
                 file.kind.as_str(),
@@ -250,7 +248,6 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
                 .filter(|diagnostic| diagnostic.severity <= options.fail_on)
                 .count();
             let status = if blocking == 0 {
-                passed += 1;
                 "PASS+DIAGNOSTICS"
             } else {
                 failed += 1;
@@ -276,18 +273,6 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
         }
     }
 
-    let mut errors = 0;
-    let mut warnings = 0;
-    let mut information = 0;
-    let mut hints = 0;
-    for diagnostic in diagnostics {
-        match diagnostic.severity {
-            Severity::Error => errors += 1,
-            Severity::Warning => warnings += 1,
-            Severity::Information => information += 1,
-            Severity::Hint => hints += 1,
-        }
-    }
     let workflows = files
         .iter()
         .filter(|file| file.kind == DocumentKind::Workflow)
@@ -306,6 +291,19 @@ fn print_text_report(outcome: &CheckOutcome, options: &Options) {
         outcome.blocking_diagnostics
     );
     if options.verbose {
+        let passed = files.len() - failed;
+        let mut errors = 0;
+        let mut warnings = 0;
+        let mut information = 0;
+        let mut hints = 0;
+        for diagnostic in diagnostics {
+            match diagnostic.severity {
+                Severity::Error => errors += 1,
+                Severity::Warning => warnings += 1,
+                Severity::Information => information += 1,
+                Severity::Hint => hints += 1,
+            }
+        }
         println!(
             "Summary: files={} workflows={workflows} actions={actions} passed={passed} failed={failed} with_diagnostics={with_diagnostics} diagnostics={} errors={errors} warnings={warnings} information={information} hints={hints} dependencies={}",
             files.len(),
