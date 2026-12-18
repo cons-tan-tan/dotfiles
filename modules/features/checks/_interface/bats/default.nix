@@ -104,23 +104,22 @@ let
     inherit lib pkgs repoRoot;
   };
   applicableShards = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) catalog;
-  shardEntries = map (shard: {
-    inherit (shard) name;
-    targets = shard.ciTargets;
-    path = harness (
-      removeAttrs shard [
-        "ciTargets"
-        "enabled"
-      ]
-    );
-  }) applicableShards;
-  shardChecks = lib.listToAttrs (
-    map (entry: lib.nameValuePair entry.name (ciCheck.buildEntry entry.targets entry.path)) shardEntries
+  shardChecks = lib.genAttrs' applicableShards (
+    shard:
+    let
+      check = harness (
+        removeAttrs shard [
+          "ciTargets"
+          "enabled"
+        ]
+      );
+    in
+    lib.nameValuePair shard.name (ciCheck.buildEntry shard.ciTargets check)
   );
   # The aggregate contains a Linux-only policy shard; portable shards are
   # already built individually on Darwin, so a fake Darwin aggregate adds no signal.
   aggregate = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.linkFarm "bats-tests" (map (entry: { inherit (entry) name path; }) shardEntries)
+    pkgs.linkFarm "bats-tests" (lib.mapAttrs (_: entry: entry.value) shardChecks)
   );
 in
 ciCheck.mkBuildProducer {
