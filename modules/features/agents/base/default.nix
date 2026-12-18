@@ -4,7 +4,7 @@
   ...
 }:
 let
-  policyRoot = ./_lib/command-policy;
+  policyInterface = import ./_interface/command-policy.nix;
 in
 {
   flake.modules.homeManager.agent-command-policy-defaults = {
@@ -54,14 +54,22 @@ in
           ...
         }:
         let
-          aggregated = import (policyRoot + "/aggregate.nix") {
+          aggregated = policyInterface.aggregate {
             inherit lib;
           } config.dotfiles.agentCommandPolicyContributions;
-          policy = config.dotfiles.agentCommandPolicy;
+          compiled = policyInterface.compiler {
+            inherit lib;
+            inherit (config.dotfiles.agentCommandPolicy)
+              commandGrammars
+              commands
+              shell
+              shellfirm
+              ;
+          };
         in
         {
           imports = [
-            ./_interface/command-policy-options.nix
+            policyInterface.options
             (lib.mkAliasOptionModule
               [
                 "dotfiles"
@@ -83,14 +91,11 @@ in
             description = "Validated projections of the merged agent command policy.";
           };
 
-          config.dotfiles.agentCommandPolicyCompiled = import (policyRoot + "/compiler.nix") {
-            inherit lib;
-            inherit (policy)
-              commandGrammars
-              commands
-              shell
-              shellfirm
-              ;
+          config.dotfiles.agentCommandPolicyCompiled = compiled // {
+            guardHook = policyInterface.mkGuard {
+              inherit lib pkgs;
+              policy = compiled.guardPolicy;
+            };
           };
         }
       )

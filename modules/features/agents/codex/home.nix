@@ -15,11 +15,6 @@
 
       mkMergePayload = import ./_lib/merge-payload.nix;
       commandPolicy = config.dotfiles.agentCommandPolicyCompiled;
-      commandPolicyInterface = import ../base/_interface/command-policy.nix;
-      guardHook = commandPolicyInterface.mkGuard {
-        inherit lib pkgs;
-        policy = commandPolicy.guardPolicy;
-      };
       jsonFormat = pkgs.formats.json { };
       herdrHookPath = "${codexHome}/herdr-agent-state.sh";
       herdrSettings = import ../herdr/_interface/session-hook.nix {
@@ -84,7 +79,7 @@
             eventName = "preToolUse";
             handlerType = "command";
             matcher = "Bash";
-            command = guardHook.command;
+            command = commandPolicy.guardHook.command;
             timeoutSec = 10;
           }
         ]
