@@ -152,18 +152,19 @@ fn exec_empties_file(
 }
 
 fn env_empties_file(
-    words: &[crate::shell::Word],
+    mut words: &[crate::shell::Word],
     depth: usize,
     max_decode_depth: usize,
 ) -> Result<bool> {
-    let mut index = 0;
-    while let Some(value) = words.get(index).and_then(|word| word.static_value()) {
+    while let Some(value) = words.first().and_then(|word| word.static_value()) {
         if value == "--" {
-            index += 1;
+            words = &words[1..];
             break;
         }
         if matches!(value, "-u" | "--unset" | "-C" | "--chdir") {
-            index += 2;
+            words = words.get(2..).ok_or_else(|| {
+                GuardError::Policy(format!("env {value} option value is missing"))
+            })?;
             continue;
         }
         if matches!(
@@ -181,7 +182,7 @@ fn env_empties_file(
                     })
             })
         {
-            index += 1;
+            words = &words[1..];
             continue;
         }
         if value.starts_with('-') {
@@ -189,7 +190,7 @@ fn env_empties_file(
         }
         break;
     }
-    explicitly_empties_words(&words[index..], depth, max_decode_depth)
+    explicitly_empties_words(words, depth, max_decode_depth)
 }
 
 fn explicitly_empties_words(

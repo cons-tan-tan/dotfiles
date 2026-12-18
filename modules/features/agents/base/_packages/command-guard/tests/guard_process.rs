@@ -968,6 +968,18 @@ fn unknown_or_malformed_execution_fails_closed() {
 }
 
 #[test]
+fn missing_env_option_values_preserve_an_earlier_denial() {
+    let fixture = Fixture::new();
+    for option in ["-u", "--unset", "-C", "--chdir"] {
+        assert_denied(&fixture.run(&format!("env {option}")), "is missing");
+        assert_denied(
+            &fixture.run(&format!("danger; env {option}")),
+            "exact test command",
+        );
+    }
+}
+
+#[test]
 fn exact_rule_uses_argv_boundaries() {
     let fixture = Fixture::new();
     assert_denied(&fixture.run("danger --now"), "exact test command");
