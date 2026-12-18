@@ -291,17 +291,15 @@ def main() -> None:
         require_env("HESTIA_ANY_JOBS"),
         require_env("SYSTEM"),
     )
-    parameters = {
-        "critical_path_slack": parse_float(
-            "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
-        ),
-        "min_shared_derivations": parse_int(
-            "MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS", "1", minimum=1, maximum=100_000
-        ),
-        "min_shared_ratio": parse_float(
-            "MATRIX_OPTIMIZER_MIN_SHARED_RATIO", "0.25", minimum=0, maximum=1
-        ),
-    }
+    slack = parse_float(
+        "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
+    )
+    min_shared = parse_int(
+        "MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS", "1", minimum=1, maximum=100_000
+    )
+    min_ratio = parse_float(
+        "MATRIX_OPTIMIZER_MIN_SHARED_RATIO", "0.25", minimum=0, maximum=1
+    )
     timeout = parse_int(
         "MATRIX_OPTIMIZER_DRY_RUN_TIMEOUT_SECONDS", "30", minimum=1, maximum=300
     )
@@ -313,12 +311,16 @@ def main() -> None:
     started = time.monotonic()
     try:
         plans = collect_group_plans(
-            rows,
-            timeout_seconds=timeout,
-            min_shared_derivations=int(parameters["min_shared_derivations"]),
+            rows, timeout_seconds=timeout, min_shared_derivations=min_shared
         )
         if plans is not None:
-            optimized_rows = optimize_rows(rows, plans, **parameters)
+            optimized_rows = optimize_rows(
+                rows,
+                plans,
+                critical_path_slack=slack,
+                min_shared_derivations=min_shared,
+                min_shared_ratio=min_ratio,
+            )
             status = "optimized" if len(optimized_rows) < len(rows) else "unchanged"
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         status = "fallback"
