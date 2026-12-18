@@ -36,6 +36,8 @@ rec {
     && builtins.stringLength name <= 64
     && builtins.match "^[a-z0-9]+(-[a-z0-9]+)*$" name != null;
 
+  canExcludeFrontmatterField = field: field != "name" && field != "description";
+
   validateFrontmatterFieldNames =
     context: names:
     assert lib.assertMsg (builtins.isList names) "${context} must be a list";
@@ -96,16 +98,8 @@ rec {
     assert lib.assertMsg (
       !set ? name || builtins.isString set.name
     ) "${context}.frontmatter.set.name must be a string";
-    assert lib.assertMsg (lib.all
-      (
-        name:
-        !builtins.elem name [
-          "name"
-          "description"
-        ]
-      )
-      excludeFields
-    ) "${context}.frontmatter.excludeFields cannot exclude required name or description fields";
+    assert lib.assertMsg (lib.all canExcludeFrontmatterField excludeFields)
+      "${context}.frontmatter.excludeFields cannot exclude required name or description fields";
     assert lib.assertMsg (builtins.isBool disableAutomaticInvocation)
       "${context}.disableAutomaticInvocation must be a boolean";
     {
