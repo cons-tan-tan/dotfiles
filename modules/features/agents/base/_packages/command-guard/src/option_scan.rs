@@ -31,30 +31,25 @@ pub fn scan_with_arities(
     attached_value_options: &BTreeSet<String>,
     known_arities: &BTreeMap<String, usize>,
 ) -> Result<ScanResult> {
-    let mut boundaries = words
-        .iter()
-        .enumerate()
-        .filter_map(|(index, word)| (word.static_value() == Some("--")).then_some(index))
-        .collect::<VecDeque<_>>();
+    let mut boundaries = VecDeque::new();
     let static_values = words
         .iter()
         .filter_map(Word::static_value)
         .collect::<BTreeSet<_>>();
-    let mut dynamic_sentinels = BTreeMap::new();
-    let may_split_dynamic = words
-        .iter()
-        .enumerate()
-        .filter_map(|(index, word)| word.may_split().then_some(index))
-        .collect::<BTreeSet<_>>();
-    let mut used_sentinels = BTreeSet::new();
+    let mut remaining_dynamic = BTreeMap::new();
     let args = words
         .iter()
         .enumerate()
         .map(|(index, word)| match word.static_value() {
-            Some(value) => OsString::from(value),
+            Some(value) => {
+                if value == "--" {
+                    boundaries.push_back(index);
+                }
+                OsString::from(value)
+            }
             None => {
-                let sentinel = unique_dynamic_sentinel(index, &static_values, &mut used_sentinels);
-                dynamic_sentinels.insert(sentinel.clone(), index);
+                let sentinel = unique_dynamic_sentinel(index, &static_values);
+                remaining_dynamic.insert(sentinel.clone(), index);
                 sentinel
             }
         })
@@ -62,114 +57,70 @@ pub fn scan_with_arities(
 
     let value_taking = syntax.value_taking.iter().collect::<BTreeSet<_>>();
     let optional_equals = syntax.optional_equals.iter().collect::<BTreeSet<_>>();
-    let mut consumed_dynamic = BTreeSet::new();
     let mut boundary_is_trustworthy = true;
-    let mut result = ScanResult::default();
+    let mut present = BTreeSet::new();
     let mut parser = lexopt::Parser::from_args(args);
 
-    loop {
-        let next = parser
-            .next()
-            .map_err(|error| GuardError::Options(error.to_string()))?;
-        let Some(argument) = next else {
-            break;
+    while let Some(argument) = parser
+        .next()
+        .map_err(|error| GuardError::Options(error.to_string()))?
+    {
+        let (option, long) = match argument {
+            Arg::Long(name) => (format!("--{name}"), true),
+            Arg::Short(name) => (format!("-{name}"), false),
+            Arg::Value(_) => continue,
         };
-        match argument {
-            Arg::Long(name) => {
-                let option = format!("--{name}");
-                result.present.insert(option.clone());
-                boundary_is_trustworthy &= known_arities.contains_key(&option)
-                    || value_taking.contains(&option)
-                    || optional_equals.contains(&option)
-                    || attached_value_options.contains(&option);
-                let arity = known_arities
-                    .get(&option)
-                    .copied()
-                    .unwrap_or_default()
-                    .max(usize::from(value_taking.contains(&option)));
-                if arity > 0 {
-                    consume_values(
-                        &mut parser,
-                        arity,
-                        &dynamic_sentinels,
-                        &may_split_dynamic,
-                        &mut consumed_dynamic,
-                        &mut boundaries,
-                    )?;
-                } else if optional_equals.contains(&option)
-                    && let Some(value) = parser.optional_value()
-                {
-                    record_consumed_dynamic(
-                        &value,
-                        &dynamic_sentinels,
-                        &may_split_dynamic,
-                        &mut consumed_dynamic,
-                    );
-                } else if attached_value_options.contains(&option) {
-                    let _ = parser.optional_value();
-                }
-            }
-            Arg::Short(name) => {
-                let option = format!("-{name}");
-                result.present.insert(option.clone());
-                boundary_is_trustworthy &= known_arities.contains_key(&option)
-                    || value_taking.contains(&option)
-                    || optional_equals.contains(&option)
-                    || attached_value_options.contains(&option);
-                let arity = known_arities
-                    .get(&option)
-                    .copied()
-                    .unwrap_or_default()
-                    .max(usize::from(value_taking.contains(&option)));
-                if arity > 0 {
-                    consume_values(
-                        &mut parser,
-                        arity,
-                        &dynamic_sentinels,
-                        &may_split_dynamic,
-                        &mut consumed_dynamic,
-                        &mut boundaries,
-                    )?;
-                } else if optional_equals.contains(&option)
-                    && let Some(value) = parser.optional_value()
-                {
-                    record_consumed_dynamic(
-                        &value,
-                        &dynamic_sentinels,
-                        &may_split_dynamic,
-                        &mut consumed_dynamic,
-                    );
-                }
-            }
-            Arg::Value(_) => {}
+        let known_arity = known_arities.get(&option).copied();
+        let required = value_taking.contains(&option);
+        let optional = optional_equals.contains(&option);
+        let attached = attached_value_options.contains(&option);
+        boundary_is_trustworthy &= known_arity.is_some() || required || optional || attached;
+        present.insert(option);
+
+        let arity = known_arity.unwrap_or_default().max(usize::from(required));
+        if arity > 0 {
+            consume_values(
+                &mut parser,
+                arity,
+                &mut remaining_dynamic,
+                words,
+                &mut boundaries,
+            )?;
+        } else if optional && let Some(value) = parser.optional_value() {
+            record_consumed_dynamic(&value, &mut remaining_dynamic, words);
+        } else if long && attached {
+            // Short options can still be followed by other flags in a cluster.
+            let _ = parser.optional_value();
         }
     }
     let boundary = boundary_is_trustworthy
         .then(|| boundaries.front().copied())
         .flatten();
-    result.dynamic_relevant |= dynamic_sentinels.values().any(|index| {
-        !consumed_dynamic.contains(index) && boundary.is_none_or(|value| *index < value)
-    });
-    Ok(result)
+    let dynamic_relevant = remaining_dynamic
+        .values()
+        .any(|index| boundary.is_none_or(|value| *index < value));
+    Ok(ScanResult {
+        present,
+        dynamic_relevant,
+    })
 }
 
 fn consume_values(
     parser: &mut lexopt::Parser,
     arity: usize,
-    sentinels: &BTreeMap<OsString, usize>,
-    may_split: &BTreeSet<usize>,
-    consumed: &mut BTreeSet<usize>,
+    remaining_dynamic: &mut BTreeMap<OsString, usize>,
+    words: &[Word],
     boundaries: &mut VecDeque<usize>,
 ) -> Result<()> {
     let attached = parser.optional_value();
     if let Some(value) = attached.as_ref() {
-        record_consumed_dynamic(value, sentinels, may_split, consumed);
+        record_consumed_dynamic(value, remaining_dynamic, words);
     }
     for _ in usize::from(attached.is_some())..arity {
         let value = parser
             .value()
             .map_err(|error| GuardError::Options(error.to_string()))?;
-        record_consumed_dynamic(&value, sentinels, may_split, consumed);
+        record_consumed_dynamic(&value, remaining_dynamic, words);
         if value == "--" {
             let _ = boundaries.pop_front();
         }
@@ -177,18 +128,12 @@ fn consume_values(
     Ok(())
 }
 
-fn unique_dynamic_sentinel(
-    index: usize,
-    static_values: &BTreeSet<&str>,
-    used: &mut BTreeSet<OsString>,
-) -> OsString {
+fn unique_dynamic_sentinel(index: usize, static_values: &BTreeSet<&str>) -> OsString {
     let mut salt = 0_usize;
     loop {
-        let candidate = OsString::from(format!("__AGENT_DYNAMIC_{index}_{salt}__"));
-        if !static_values.contains(candidate.to_string_lossy().as_ref())
-            && used.insert(candidate.clone())
-        {
-            return candidate;
+        let candidate = format!("__AGENT_DYNAMIC_{index}_{salt}__");
+        if !static_values.contains(candidate.as_str()) {
+            return candidate.into();
         }
         salt += 1;
     }
@@ -196,14 +141,13 @@ fn unique_dynamic_sentinel(
 
 fn record_consumed_dynamic(
     value: &OsStr,
-    sentinels: &BTreeMap<OsString, usize>,
-    may_split: &BTreeSet<usize>,
-    consumed: &mut BTreeSet<usize>,
+    remaining_dynamic: &mut BTreeMap<OsString, usize>,
+    words: &[Word],
 ) {
-    if let Some(index) = sentinels.get(value)
-        && !may_split.contains(index)
+    if let Some(&index) = remaining_dynamic.get(value)
+        && !words[index].may_split()
     {
-        consumed.insert(*index);
+        remaining_dynamic.remove(value);
     }
 }
 
@@ -319,11 +263,34 @@ mod tests {
     }
 
     #[test]
+    fn literal_value_cannot_consume_a_later_dynamic_word() {
+        let result = scan(
+            &[word("-C"), word("__AGENT_DYNAMIC_2_0__"), dynamic()],
+            &fd_syntax(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(result.dynamic_relevant);
+    }
+
+    #[test]
+    fn consumed_expansion_may_still_produce_options() {
+        let result = scan(
+            &[word("-C"), Word::dynamic()],
+            &fd_syntax(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(result.dynamic_relevant);
+    }
+
+    #[test]
     fn denial_option_consumes_only_an_attached_value() {
         let deny = BTreeSet::from(["--exec".to_owned(), "-x".to_owned()]);
         let long = scan(&[word("--exec=echo")], &fd_syntax(), &deny).unwrap();
         let short = scan(&[word("-xecho")], &fd_syntax(), &deny).unwrap();
         assert!(long.present.contains("--exec"));
         assert!(short.present.contains("-x"));
+        assert!(short.present.contains("-e"));
     }
 }
