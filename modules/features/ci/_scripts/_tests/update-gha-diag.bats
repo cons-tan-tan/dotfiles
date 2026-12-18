@@ -160,6 +160,37 @@ run_license_generator() {
   ' "$BATS_TEST_TMPDIR/inventory.json"
 }
 
+@test "license generator rejects a different bundle path with the same package count" {
+  make_license_fixture
+  printf '%s\n' '// node_modules/example/index.js' \
+    '// node_modules/outer/node_modules/nested/index.js' >"$LICENSE_BUNDLE"
+  cp "$LICENSE_BUNDLE" "$LICENSE_REBUILT_BUNDLE"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"metafile and bundled source comments disagree"* ]]
+}
+
+@test "license generator rejects duplicate versions from different lock paths" {
+  make_license_fixture
+  local lock="$LICENSE_SOURCE/package-lock.json"
+  cp -R "$LICENSE_SOURCE/node_modules/example" "$LICENSE_SOURCE/languageserver/node_modules/"
+  jq '.packages["languageserver/node_modules/example"] = .packages["node_modules/example"]' \
+    "$lock" >"$lock.tmp"
+  mv "$lock.tmp" "$lock"
+  jq '.outputs["dist/cli.bundle.cjs"].inputs["node_modules/example/index.js"] = {bytesInOutput: 10}' \
+    "$LICENSE_METAFILE" >"$LICENSE_METAFILE.tmp"
+  mv "$LICENSE_METAFILE.tmp" "$LICENSE_METAFILE"
+  printf '%s\n' '// node_modules/example/index.js' >>"$LICENSE_BUNDLE"
+  cp "$LICENSE_BUNDLE" "$LICENSE_REBUILT_BUNDLE"
+
+  run_license_generator
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"inconsistent duplicate package metadata: example@1.2.3"* ]]
+}
+
 @test "license generator rejects a license outside the reviewed set" {
   make_license_fixture
   jq '.license = "GPL-3.0-only"' \
