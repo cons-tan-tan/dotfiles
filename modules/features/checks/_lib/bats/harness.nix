@@ -16,7 +16,7 @@ let
   batsPath = relative: repoRoot + "/${relative}";
   shardSource = lib.fileset.toSource {
     root = repoRoot;
-    fileset = lib.fileset.unions (map batsPath (testFiles ++ sourceFiles));
+    fileset = lib.fileset.unions (map batsPath requiredFiles);
   };
   requiredFiles = testFiles ++ sourceFiles;
 in

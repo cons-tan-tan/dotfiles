@@ -46,25 +46,20 @@ let
       if
         builtins.isAttrs descriptor
         &&
-          lib.sort builtins.lessThan (builtins.attrNames descriptor) == [
+          builtins.attrNames descriptor == [
             "fixture"
             "group"
             "shard"
           ]
         && builtins.isString descriptor.group
       then
-        {
-          inherit (descriptor) group;
-          fragment = removeAttrs descriptor [ "group" ];
-          standalone = false;
-        }
+        descriptor
       else
         throw "${toString path} must declare exactly group, fixture, and shard"
     else
       let
         fixturePath = dirOf path + "/bats-fixture.nix";
         shard = callDescriptor path;
-        grouped = builtins.isAttrs shard && shard ? group;
       in
       if !builtins.pathExists fixturePath then
         throw "${toString path} requires a sibling bats-fixture.nix"
@@ -72,97 +67,49 @@ let
         throw "${toString path} must declare a Bats shard"
       else
         {
-          group = if grouped then shard.group else null;
-          fragment = {
-            fixture = callDescriptor fixturePath;
-            shard = removeAttrs shard [ "group" ];
-          };
-          standalone = !grouped;
-        };
+          fixture = callDescriptor fixturePath;
+          shard = removeAttrs shard [ "group" ];
+        }
+        // lib.optionalAttrs (shard ? group) { inherit (shard) group; };
   descriptors = map loadDescriptor descriptorFiles;
-  groupNames = [
-    "rustCli"
-    "safeFetch"
-    "shellWrappers"
-  ];
-  unknownGroups = lib.unique (
-    map (descriptor: descriptor.group) (
-      builtins.filter (
-        descriptor: !descriptor.standalone && !(builtins.elem descriptor.group groupNames)
-      ) descriptors
-    )
-  );
-  fragments =
-    builtins.listToAttrs (
-      map (
-        group:
-        lib.nameValuePair group (
-          map (descriptor: descriptor.fragment) (
-            builtins.filter (descriptor: descriptor.group == group) descriptors
-          )
-        )
-      ) groupNames
-    )
-    // {
-      standalone = map (descriptor: descriptor.fragment) (
-        builtins.filter (descriptor: descriptor.standalone) descriptors
-      );
+  standalone = builtins.filter (descriptor: !(descriptor ? group)) descriptors;
+  grouped = builtins.filter (descriptor: descriptor ? group) descriptors;
+  groups = import ../../_data/bats/catalog.nix;
+  groupNames = map (group: group.fixture) groups;
+  unknownGroups = lib.unique (lib.subtractLists groupNames (map (entry: entry.group) grouped));
+  fragments = builtins.groupBy (entry: entry.group) grouped;
+  duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
+  mergeGroup =
+    group:
+    let
+      members = fragments.${group.fixture} or [ ];
+      environments = map (member: member.fixture.environment) members;
+      duplicateEnvironmentNames = duplicates (lib.concatMap builtins.attrNames environments);
+    in
+    {
+      fixture =
+        if duplicateEnvironmentNames != [ ] then
+          throw "Bats fixture environment names have multiple owners: ${builtins.toJSON duplicateEnvironmentNames}"
+        else
+          {
+            nativeBuildInputs = lib.concatMap (member: member.fixture.nativeBuildInputs) members;
+            environment = lib.mergeAttrsList environments;
+            requiredEnvironment = lib.unique (
+              lib.concatMap (member: member.fixture.requiredEnvironment) members
+            );
+          };
+      shard = group // {
+        testFiles = lib.concatMap (member: member.shard.testFiles) members;
+        sourceFiles = lib.concatMap (member: member.shard.sourceFiles) members ++ [
+          "modules/features/checks/_interface/bats/test-helper.bash"
+        ];
+        platformPredicate = _platform: true;
+      };
     };
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
-  mergeFragments = ownerFragments: {
-    fixture =
-      let
-        environmentNames = lib.concatMap (
-          fragment: builtins.attrNames fragment.fixture.environment
-        ) ownerFragments;
-        duplicateEnvironmentNames = duplicates environmentNames;
-      in
-      if duplicateEnvironmentNames != [ ] then
-        throw "Bats fixture environment names have multiple owners: ${builtins.toJSON duplicateEnvironmentNames}"
-      else
-        {
-          nativeBuildInputs = lib.concatMap (fragment: fragment.fixture.nativeBuildInputs) ownerFragments;
-          environment = lib.foldl' (
-            environment: fragment: environment // fragment.fixture.environment
-          ) { } ownerFragments;
-          requiredEnvironment = lib.unique (
-            lib.concatMap (fragment: fragment.fixture.requiredEnvironment) ownerFragments
-          );
-        };
-    shard = {
-      testFiles = lib.concatMap (fragment: fragment.shard.testFiles) ownerFragments;
-      sourceFiles = lib.concatMap (fragment: fragment.shard.sourceFiles) ownerFragments;
-    };
-  };
-  safeFetch = mergeFragments fragments.safeFetch;
-  rustCli = mergeFragments fragments.rustCli;
-  shellWrappers = mergeFragments fragments.shellWrappers;
-  standaloneFixtureNames = map (fragment: fragment.shard.fixture) fragments.standalone;
-  fixedFixtureNames = [
-    "safeFetch"
-    "rustCli"
-    "shellWrappers"
-  ];
-  duplicateFixtureNames = duplicates (standaloneFixtureNames ++ fixedFixtureNames);
-  standaloneFixtures = lib.listToAttrs (
-    map (fragment: lib.nameValuePair fragment.shard.fixture fragment.fixture) fragments.standalone
-  );
-  fixtures = standaloneFixtures // {
-    safeFetch = safeFetch.fixture;
-    rustCli = rustCli.fixture;
-    shellWrappers = shellWrappers.fixture;
-  };
-  declaredCatalog = import ../../_data/bats/catalog.nix {
-    safeFetch = safeFetch.shard;
-    rustCli = rustCli.shard;
-    shellWrappers = shellWrappers.shard;
-    standaloneShards = map (fragment: fragment.shard) fragments.standalone;
-  };
-  catalog = map (shard: removeAttrs shard [ "fixture" ] // fixtures.${shard.fixture}) declaredCatalog;
+  entries = standalone ++ map mergeGroup groups;
+  declaredCatalog = map (entry: entry.shard) entries;
+  duplicateFixtureNames = duplicates (map (shard: shard.fixture) declaredCatalog);
+  catalog = map (entry: removeAttrs entry.shard [ "fixture" ] // entry.fixture) entries;
   discoveredBatsFiles = lib.sort builtins.lessThan (
     map (path: lib.removePrefix "${toString repoRoot}/" (toString path)) (
       builtins.filter (path: lib.hasSuffix ".bats" (toString path)) (
@@ -187,36 +134,28 @@ let
   applicableShards = builtins.filter (
     shard: shard.platformPredicate pkgs.stdenv.hostPlatform
   ) catalog;
-  shardEntries = map (
-    shard:
-    lib.nameValuePair shard.name (
-      ciCheck.buildEntry (shard.ciTargets or (ciCheck.targets.both "rust-and-bats")) (
-        harness (
-          removeAttrs shard [
-            "ciTargets"
-            "platformPredicate"
-          ]
-        )
-      )
-    )
-  ) applicableShards;
-  shardChecks = lib.listToAttrs shardEntries;
+  shardEntries = map (shard: {
+    inherit (shard) name;
+    targets = shard.ciTargets or (ciCheck.targets.both "rust-and-bats");
+    path = harness (
+      removeAttrs shard [
+        "ciTargets"
+        "platformPredicate"
+      ]
+    );
+  }) applicableShards;
+  shardChecks = lib.listToAttrs (
+    map (entry: lib.nameValuePair entry.name (ciCheck.buildEntry entry.targets entry.path)) shardEntries
+  );
   # The aggregate contains a Linux-only policy shard; portable shards are
   # already built individually on Darwin, so a fake Darwin aggregate adds no signal.
   aggregate = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") (
-    pkgs.linkFarm "bats-tests" (
-      map (shard: {
-        inherit (shard) name;
-        path = shardChecks.${shard.name}.value;
-      }) applicableShards
-    )
+    pkgs.linkFarm "bats-tests" (map (entry: { inherit (entry) name path; }) shardEntries)
   );
 in
 {
   producer = ciCheck.mkBuildProducer {
     owner = "Bats checks";
-    entries = builtins.seq catalogValidation (
-      lib.listToAttrs (shardEntries ++ [ (lib.nameValuePair "bats-tests" aggregate) ])
-    );
+    entries = builtins.seq catalogValidation (shardChecks // { bats-tests = aggregate; });
   };
 }
