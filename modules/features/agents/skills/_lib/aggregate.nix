@@ -44,22 +44,15 @@ let
     else
       _: true;
   checked = map validateEntry entries;
-  names = map (entry: entry.name) checked;
-  duplicateNames = builtins.filter (
-    name: builtins.length (builtins.filter (candidate: candidate == name) names) > 1
-  ) (lib.unique names);
+  duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicateNames = duplicates (map (entry: entry.name) checked);
+  byName = builtins.listToAttrs (map (entry: lib.nameValuePair entry.name entry) checked);
 in
 assert lib.assertMsg (
   duplicateNames == [ ]
 ) "agent skills contain duplicate names: ${lib.concatStringsSep ", " duplicateNames}";
 {
-  definitions = builtins.listToAttrs (
-    map (entry: lib.nameValuePair entry.name entry.definition) checked
-  );
-  provenance = builtins.listToAttrs (
-    map (entry: lib.nameValuePair entry.name entry.provenance) checked
-  );
-  enablePredicates = builtins.listToAttrs (
-    map (entry: lib.nameValuePair entry.name (enablePredicate entry)) checked
-  );
+  definitions = lib.mapAttrs (_: entry: entry.definition) byName;
+  provenance = lib.mapAttrs (_: entry: entry.provenance) byName;
+  enablePredicates = lib.mapAttrs (_: enablePredicate) byName;
 }
