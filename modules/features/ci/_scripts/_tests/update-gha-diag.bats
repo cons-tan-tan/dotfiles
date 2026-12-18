@@ -227,6 +227,15 @@ run_license_generator() {
 }
 
 make_update_fixture() {
+  PACKAGE_DIR="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
+  VENDOR_DIR="$PACKAGE_DIR/vendor"
+  SERVER_PIN="$PACKAGE_DIR/language-server.json"
+  VENDOR_FILES=(
+    "$VENDOR_DIR/cli.bundle.cjs"
+    "$VENDOR_DIR/LICENSE"
+    "$VENDOR_DIR/LICENSE-THIRD-PARTY"
+    "$VENDOR_DIR/third-party-licenses.json"
+  )
   TEST_VERSION=1.2.4
   TEST_GIT_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   SOURCE_FIXTURE="$BATS_TEST_TMPDIR/update-source"
@@ -256,7 +265,7 @@ make_update_fixture() {
     "$METADATA_FIXTURE" \
     "$archive_root/package/dist" \
     "$REPO_ROOT/modules/features/ci/_scripts" \
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor"
+    "$VENDOR_DIR"
   cp "$FEATURE_EXTRACTOR" \
     "$REPO_ROOT/modules/features/ci/_scripts/extract-gha-diag-experimental-features.mjs"
   cp "$LICENSE_GENERATOR" \
@@ -545,8 +554,7 @@ set -euo pipefail
 jq -n --arg storePath "$ARCHIVE" '{storePath: $storePath}'
 SH
 
-  printf '%s\n' '{"version":"1.2.3"}' \
-    >"$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
+  printf '%s\n' '{"version":"1.2.3"}' >"$SERVER_PIN"
 }
 
 run_updater() {
@@ -563,33 +571,49 @@ run_updater() {
     "$@" "$BASH_BIN" "$UPDATE_SCRIPT"
 }
 
+assert_no_update_files() {
+  shopt -s nullglob
+  local leftovers=("$PACKAGE_DIR"/.*.update.* "$VENDOR_DIR"/.*.update.*)
+  [ "${#leftovers[@]}" -eq 0 ]
+}
+
+assert_verified_outputs() {
+  cmp "$FIXTURE_BUNDLE" "$VENDOR_DIR/cli.bundle.cjs"
+  jq -e --arg version "$TEST_VERSION" '
+    .version == $version and
+    .bundleReproduction.byteForByte == true and
+    .registryVerification.sourceDependencies == true and
+    .registryVerification.reproductionDependencies == true and
+    .experimentalFeatures == ["fixtureFeature", "otherFixtureFeature"]
+  ' "$SERVER_PIN"
+  jq -e '.schemaVersion == "gha-diag-node-licenses-v2"' "$VENDOR_DIR/third-party-licenses.json"
+  assert_no_update_files
+}
+
+assert_unpublished() {
+  jq -e '. == {version: "1.2.3"}' "$SERVER_PIN"
+  local file
+  for file in "${VENDOR_FILES[@]}"; do
+    [ ! -e "$file" ]
+  done
+  assert_no_update_files
+}
+
 @test "updater regenerates verified notices idempotently" {
   make_update_fixture
-  local output_files=(
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/LICENSE"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/LICENSE-THIRD-PARTY"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/third-party-licenses.json"
-    "$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
-  )
 
   run_updater
 
   [ "$status" -eq 0 ]
   [ "$(<"$TOOL_FIXTURE/audits")" = $'languageservices\nreproduction-tool' ]
-  [ "$(jq -r '.version' "${output_files[4]}")" = "$TEST_VERSION" ]
-  [ "$(jq -r '.bundleReproduction.byteForByte' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.registryVerification.sourceDependencies' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.registryVerification.reproductionDependencies' "${output_files[4]}")" = true ]
-  [ "$(jq -r '.experimentalFeatures | join(",")' "${output_files[4]}")" = 'fixtureFeature,otherFixtureFeature' ]
-  [ "$(jq -r '.schemaVersion' "${output_files[3]}")" = 'gha-diag-node-licenses-v2' ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/first-hashes"
+  assert_verified_outputs
+  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/first-hashes"
 
   run_updater
 
   [ "$status" -eq 0 ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/second-hashes"
-  cmp "$BATS_TEST_TMPDIR/first-hashes" "$BATS_TEST_TMPDIR/second-hashes"
+  sha256sum --check "$BATS_TEST_TMPDIR/first-hashes"
+  assert_no_update_files
 }
 
 @test "updater rejects a modified package lock before publishing" {
@@ -602,7 +626,7 @@ run_updater() {
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"installed package does not match registry metadata: @actions/expressions"* ]]
-  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+  assert_unpublished
 }
 
 @test "updater rejects an installed package with a different identity" {
@@ -615,7 +639,7 @@ run_updater() {
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"installed language server manifest mismatch"* ]]
-  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+  assert_unpublished
 }
 
 @test "updater rejects an oversized bundle before changing outputs" {
@@ -628,28 +652,17 @@ run_updater() {
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"language server bundle exceeds the 16 MiB extraction limit"* ]]
-  [ "$(jq -r .version "$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json")" = '1.2.3' ]
-  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+  assert_unpublished
 }
 
 @test "updater restores every output when the final commit fails" {
   make_update_fixture
-  local package_dir="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
-  local output_files=(
-    "$package_dir/vendor/cli.bundle.cjs"
-    "$package_dir/vendor/LICENSE"
-    "$package_dir/vendor/LICENSE-THIRD-PARTY"
-    "$package_dir/vendor/third-party-licenses.json"
-    "$package_dir/language-server.json"
-  )
-  local real_mv
+  local real_mv file
   real_mv=$(command -v mv)
-  printf '%s\n' old-bundle >"${output_files[0]}"
-  printf '%s\n' old-license >"${output_files[1]}"
-  printf '%s\n' old-third-party >"${output_files[2]}"
-  printf '%s\n' old-inventory >"${output_files[3]}"
-  printf '%s\n' '{"version":"1.2.3"}' >"${output_files[4]}"
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/before-failure"
+  for file in "${VENDOR_FILES[@]}"; do
+    printf 'old-%s\n' "${file##*/}" >"$file"
+  done
+  sha256sum "${VENDOR_FILES[@]}" "$SERVER_PIN" >"$BATS_TEST_TMPDIR/before-failure"
 
   write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
@@ -662,16 +675,12 @@ SH
   run_updater GHA_DIAG_FAIL_COMMIT=true REAL_MV="$real_mv"
 
   [ "$status" -eq 75 ]
-  sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/after-failure"
-  cmp "$BATS_TEST_TMPDIR/before-failure" "$BATS_TEST_TMPDIR/after-failure"
-  shopt -s nullglob
-  local leftovers=("$package_dir"/.*.update.* "$package_dir/vendor"/.*.update.*)
-  [ "${#leftovers[@]}" -eq 0 ]
+  sha256sum --check "$BATS_TEST_TMPDIR/before-failure"
+  assert_no_update_files
 }
 
 @test "updater defers TERM received between rename and state recording" {
   make_update_fixture
-  local package_dir="$REPO_ROOT/modules/features/ci/_packages/gha-diag"
   local real_mv
   real_mv=$(command -v mv)
 
@@ -688,13 +697,7 @@ SH
   run_updater GHA_DIAG_SIGNAL_AFTER_RENAME=true REAL_MV="$real_mv"
 
   [ "$status" -eq 143 ]
-  cmp "$FIXTURE_BUNDLE" "$package_dir/vendor/cli.bundle.cjs"
-  [ "$(jq -r .version "$package_dir/language-server.json")" = "$TEST_VERSION" ]
-  [ "$(jq -r '.registryVerification.reproductionDependencies' "$package_dir/language-server.json")" = true ]
-  [ "$(jq -r .schemaVersion "$package_dir/vendor/third-party-licenses.json")" = 'gha-diag-node-licenses-v2' ]
-  shopt -s nullglob
-  local leftovers=("$package_dir"/.*.update.* "$package_dir/vendor"/.*.update.*)
-  [ "${#leftovers[@]}" -eq 0 ]
+  assert_verified_outputs
 }
 
 @test "updater rejects a non-semver language server release" {
