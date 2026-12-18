@@ -19,9 +19,6 @@ let
   };
   rustProjects = rustCatalog.projects;
   applicableRustProjects = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) rustProjects;
-  rustBuildVariants = lib.concatMap (
-    project: map (variant: variant // { inherit (project) ciTargets; }) project.buildVariants
-  ) applicableRustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;
   rustPath = path: repoRoot + "/${path}";
   emptyDiff = {
@@ -67,17 +64,16 @@ let
       '';
     };
 
-  rustBuildEntries = map (
-    variant: lib.nameValuePair variant.checkName (ciCheck.buildEntry variant.ciTargets variant.package)
-  ) rustBuildVariants;
-  rustTests = pkgs.linkFarm "rust-tests" (
-    map (variant: {
-      name = variant.checkName;
-      path = variant.package;
-    }) rustBuildVariants
-  );
-  rustClippyChecks = lib.listToAttrs (
-    map (variant: lib.nameValuePair variant.checkName (mkRustClippyCheck variant)) rustClippyVariants
+  rustBuildEntries = lib.concatMap (
+    project:
+    map (
+      variant: lib.nameValuePair variant.checkName (ciCheck.buildEntry project.ciTargets variant.package)
+    ) project.buildVariants
+  ) applicableRustProjects;
+  rustBuildChecks = lib.listToAttrs rustBuildEntries;
+  rustTests = pkgs.linkFarm "rust-tests" (lib.mapAttrs (_: entry: entry.value) rustBuildChecks);
+  rustClippyChecks = lib.genAttrs' rustClippyVariants (
+    variant: lib.nameValuePair variant.checkName (mkRustClippyCheck variant)
   );
   rustClippy = pkgs.linkFarm "rust-clippy" rustClippyChecks;
 
@@ -146,21 +142,16 @@ let
         ''
     )
   );
-  aggregateEntries = [
-    (lib.nameValuePair "rust-clippy" (
-      ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustClippy
-    ))
+  aggregateEntries = {
+    rust-clippy = ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustClippy;
     # The advisory database and lockfiles are platform-independent, so a second
     # Darwin build would only duplicate the same source-level decision.
-    (lib.nameValuePair "rust-advisories" (
-      ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") rustAdvisories
-    ))
-    (lib.nameValuePair "rust-tests" (
-      ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustTests
-    ))
-  ];
-  checkEntries = rustBuildEntries ++ aggregateEntries;
-  duplicateCheckNames = rustCatalog.duplicates (map (entry: entry.name) checkEntries);
+    rust-advisories = ciCheck.buildEntry (ciCheck.targets.linux "rust-and-bats") rustAdvisories;
+    rust-tests = ciCheck.buildEntry (ciCheck.targets.both "rust-and-bats") rustTests;
+  };
+  duplicateCheckNames = rustCatalog.duplicates (
+    map (entry: entry.name) rustBuildEntries ++ builtins.attrNames aggregateEntries
+  );
   checkNameValidation =
     if duplicateCheckNames == [ ] then
       null
@@ -170,6 +161,6 @@ in
 ciCheck.mkBuildProducer {
   owner = "Rust checks";
   entries = builtins.seq rustInventoryValidation (
-    builtins.seq checkNameValidation (lib.listToAttrs checkEntries)
+    builtins.seq checkNameValidation (rustBuildChecks // aggregateEntries)
   );
 }
