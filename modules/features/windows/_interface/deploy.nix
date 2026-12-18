@@ -4,37 +4,26 @@ let
   validateResources =
     resources:
     let
+      claim = owner: kind: item: {
+        inherit (item) destination;
+        inherit owner kind;
+      };
       claims = lib.concatLists (
         lib.mapAttrsToList (
           owner: resource:
-          map (file: {
-            destination = file.destination;
-            kind = "file";
-            inherit owner;
-          }) (resource.files or [ ])
-          ++ map (tree: {
-            destination = tree.destination;
-            kind = "tree";
-            inherit owner;
-          }) (resource.trees or [ ])
+          map (claim owner "file") (resource.files or [ ]) ++ map (claim owner "tree") (resource.trees or [ ])
         ) resources
       );
-      indexedClaims = lib.imap0 (index: claim: claim // { inherit index; }) claims;
       overlaps =
         left: right: left == right || lib.hasPrefix "${left}/" right || lib.hasPrefix "${right}/" left;
-      collisions = lib.concatMap (
-        left:
-        map
-          (right: {
-            left = removeAttrs left [ "index" ];
-            right = removeAttrs right [ "index" ];
-          })
-          (
-            builtins.filter (
-              right: left.index < right.index && overlaps left.destination right.destination
-            ) indexedClaims
+      collisions = lib.concatLists (
+        lib.imap0 (
+          index: left:
+          map (right: { inherit left right; }) (
+            builtins.filter (right: overlaps left.destination right.destination) (lib.drop (index + 1) claims)
           )
-      ) indexedClaims;
+        ) claims
+      );
     in
     if collisions != [ ] then
       throw "Windows companion resource destinations have multiple owners: ${builtins.toJSON collisions}"
