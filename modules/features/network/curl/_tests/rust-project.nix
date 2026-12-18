@@ -1,23 +1,13 @@
-{
-  ciCheck,
-  pkgs,
-  publicArtifacts ? [ ],
-}:
+{ ciCheck, pkgs }:
 let
   package = pkgs.callPackage ../_packages/safe-fetch { };
-  checkPackage = pkgs.linkFarm "safe-fetch-rust" (
-    [
-      {
-        name = "core";
-        path = package.core;
-      }
-      {
-        name = "curl-fetch";
-        path = pkgs.dotfilesPackages.curl-fetch;
-      }
-    ]
-    ++ publicArtifacts
-  );
+  checkPackage = pkgs.linkFarm "safe-fetch-rust" {
+    inherit (package) core;
+    inherit (pkgs.dotfilesPackages) curl-fetch;
+  };
+  packages = package // {
+    check = checkPackage;
+  };
 in
 {
   name = "safe-fetch";
@@ -30,12 +20,8 @@ in
     path = "modules/features/network/curl/_packages/safe-fetch/Cargo.lock";
     ignoredAdvisories = [ ];
   };
-  packages = package // {
-    check = checkPackage;
-  };
-  subjects.safeFetch = package // {
-    check = checkPackage;
-  };
+  inherit packages;
+  subjects.safeFetch = packages;
   buildVariants = [
     {
       name = "default";
