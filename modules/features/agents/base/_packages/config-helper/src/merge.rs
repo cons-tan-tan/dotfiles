@@ -3,7 +3,7 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use serde_json::{Map, Number, Value as JsonValue};
+use serde_json::{Map, Value as JsonValue};
 use toml_edit::{
     Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value as TomlValue,
 };
@@ -177,7 +177,9 @@ fn json_to_value(value: &JsonValue) -> Result<TomlValue> {
     match value {
         JsonValue::Null => Err(unrepresentable_value()),
         JsonValue::Bool(value) => Ok(TomlValue::from(*value)),
-        JsonValue::Number(value) => number_to_value(value),
+        JsonValue::Number(value) => {
+            merge_payload::toml_number(value).ok_or_else(unrepresentable_value)
+        }
         JsonValue::String(value) => Ok(TomlValue::from(value.clone())),
         JsonValue::Array(values) => {
             let mut array = Array::new();
@@ -187,25 +189,6 @@ fn json_to_value(value: &JsonValue) -> Result<TomlValue> {
             Ok(TomlValue::Array(array))
         }
         JsonValue::Object(object) => Ok(TomlValue::InlineTable(object_to_inline_table(object)?)),
-    }
-}
-
-fn number_to_value(number: &Number) -> Result<TomlValue> {
-    let representation = number.to_string();
-    let is_float = representation
-        .as_bytes()
-        .iter()
-        .any(|byte| matches!(byte, b'.' | b'e' | b'E'));
-    if is_float {
-        number
-            .as_f64()
-            .map(TomlValue::from)
-            .ok_or_else(unrepresentable_value)
-    } else {
-        number
-            .as_i64()
-            .map(TomlValue::from)
-            .ok_or_else(unrepresentable_value)
     }
 }
 
