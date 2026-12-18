@@ -1,6 +1,7 @@
 use crate::model::HEARTBEAT_EVERY_MS;
 use crate::protocol::{
-    Envelope, Event, Reply, Request, ServerMessage, read_frame, require_version, write_frame,
+    Envelope, Event, Reply, Request, SOCKET_PATH, ServerMessage, read_frame, require_version,
+    write_frame,
 };
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -9,7 +10,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-const SOCKET_PATH: &str = "/var/run/sleepctld.sock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct LeaseClient {
@@ -21,15 +21,8 @@ pub struct LeaseClient {
 
 impl LeaseClient {
     pub fn acquire(duration_ms: u64) -> io::Result<Self> {
-        let mut stream = UnixStream::connect(SOCKET_PATH)?;
-        stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
-        stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
-        write_frame(
-            &mut stream,
-            &Envelope::new(Request::Acquire { duration_ms }),
-        )?;
-        let reply = read_message(&mut stream)?;
-        let lease_id = match reply {
+        let mut stream = start_request(Request::Acquire { duration_ms })?;
+        let lease_id = match read_message(&mut stream)? {
             ServerMessage::Reply(Reply::LeaseAccepted { lease_id }) => lease_id,
             ServerMessage::Reply(Reply::Error { code, message }) => {
                 return Err(io::Error::new(
@@ -242,11 +235,16 @@ fn start_heartbeats(writer: Arc<Mutex<UnixStream>>, lease_id: String, active: Ar
     });
 }
 
-pub fn request(request: Request) -> io::Result<Reply> {
+fn start_request(request: Request) -> io::Result<UnixStream> {
     let mut stream = UnixStream::connect(SOCKET_PATH)?;
     stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     write_frame(&mut stream, &Envelope::new(request))?;
+    Ok(stream)
+}
+
+pub fn request(request: Request) -> io::Result<Reply> {
+    let mut stream = start_request(request)?;
     match read_message(&mut stream)? {
         ServerMessage::Reply(reply) => Ok(reply),
         ServerMessage::Event(event) => Err(io::Error::new(

@@ -4,8 +4,8 @@ use crate::model::{
 };
 use crate::power::{PowerController, SystemPowerController};
 use crate::protocol::{
-    DoctorStatus, Envelope, Event, LeaseStatus, PROTOCOL_VERSION, Reply, Request, ServerMessage,
-    Status, read_frame, require_version, write_frame,
+    DoctorStatus, Envelope, Event, LeaseStatus, PROTOCOL_VERSION, Reply, Request, SOCKET_PATH,
+    ServerMessage, Status, read_frame, require_version, write_frame,
 };
 use crate::thermal::{FoundationThermalSource, ThermalSource};
 use clap::Parser;
@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SOCKET_PATH: &str = "/var/run/sleepctld.sock";
 const LOCK_PATH: &str = "/var/db/sleepctl/daemon.lock";
 const MAX_CLIENT_CONNECTIONS: usize = 64;
 const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(20);
