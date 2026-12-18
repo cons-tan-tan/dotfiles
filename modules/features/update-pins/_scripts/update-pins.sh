@@ -67,9 +67,13 @@ fi
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/update-pins.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
-git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
+patch_file=$(realpath -m -- "$work_dir/update.patch")
 
 (
+  # Git hooks can export paths belonging to the caller's worktree.
+  git rev-parse --local-env-vars | mapfile -t git_vars
+  unset "${git_vars[@]}"
+  git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
   cd "$work_dir/repo"
   for target in "${targets[@]}"; do
     jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \
@@ -77,27 +81,27 @@ git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
     printf 'update-pins: updating %s\n' "$target"
     "${update_command[@]}"
   done
+
+  if $check; then
+    clone_status=$(git status --short)
+    [[ -n $clone_status ]] || exit 0
+
+    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
+    git diff -- >&2
+    exit 1
+  fi
+
+  git ls-files --others --exclude-standard | mapfile -t untracked
+  if ((${#untracked[@]} > 0)); then
+    printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
+    printf '  %s\n' "${untracked[@]}" >&2
+    exit 1
+  fi
+
+  git diff --binary HEAD -- >"$patch_file"
 )
 
-if $check; then
-  clone_status=$(git -C "$work_dir/repo" status --short)
-  [[ -n $clone_status ]] || exit 0
-
-  printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
-  git -C "$work_dir/repo" diff -- >&2
-  exit 1
-fi
-
-git -C "$work_dir/repo" ls-files --others --exclude-standard | mapfile -t untracked
-if ((${#untracked[@]} > 0)); then
-  printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
-  printf '  %s\n' "${untracked[@]}" >&2
-  exit 1
-fi
-
-patch_file=$work_dir/update.patch
-git -C "$work_dir/repo" diff --binary HEAD -- >"$patch_file"
-if [[ ! -s $patch_file ]]; then
+if $check || [[ ! -s $patch_file ]]; then
   exit 0
 fi
 

@@ -72,6 +72,14 @@ setup() {
   [ "$(<managed-pin)" = changed ]
 }
 
+@test "check mode isolates the clone from caller Git paths" {
+  export UPDATE_PINS_TEST_TOUCH=alpha
+  run env GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" "$UPDATE_PINS_TEST_BIN" --check alpha
+  [ "$status" -eq 1 ]
+  [[ "$output" == *" M managed-pin"* ]]
+  [ "$(<managed-pin)" = baseline ]
+}
+
 @test "normal mode discards changes when a later target fails" {
   export UPDATE_PINS_TEST_TOUCH=alpha
   export UPDATE_PINS_TEST_FAIL=beta
