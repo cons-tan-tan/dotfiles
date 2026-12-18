@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME" rev-parse --show-toplevel)}
+source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
   BASH_BIN=$(command -v bash)
@@ -11,11 +12,9 @@ setup() {
   LICENSE_GENERATOR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts/generate-gha-diag-node-licenses.mjs"
   mkdir -p "$REPO_ROOT" "$MOCK_BIN"
 
-  cat >"$MOCK_BIN/git" <<EOF
-#!$BASH_BIN
+  write_bash_stub "$MOCK_BIN/git" <<EOF
 printf '%s\n' '$REPO_ROOT'
 EOF
-  chmod +x "$MOCK_BIN/git"
 }
 
 make_license_fixture() {
@@ -301,11 +300,9 @@ JS
   cp "$FIXTURE_BUNDLE" "$archive_root/package/dist/cli.bundle.cjs"
   printf '%s\n' 'MIT License for actions/languageservices' >"$archive_root/package/LICENSE"
   tar -czf "$ARCHIVE" -C "$archive_root" package
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/openssl"
-  cat >>"$MOCK_BIN/openssl" <<'SH'
+  write_bash_stub "$MOCK_BIN/openssl" <<'SH'
 printf '%s' 'fixture-sha512-digest'
 SH
-  chmod +x "$MOCK_BIN/openssl"
   TEST_INTEGRITY="sha512-$("$MOCK_BIN/openssl" dgst -sha512 -binary "$ARCHIVE" | base64 --wrap=0)"
 
   cat >"$FIXTURE_METAFILE" <<'JSON'
@@ -469,8 +466,7 @@ copyFileSync(process.env.FIXTURE_BUNDLE, output);
 copyFileSync(process.env.FIXTURE_METAFILE, metafile);
 JS
 
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/git"
-  cat >>"$MOCK_BIN/git" <<'SH'
+  write_bash_stub "$MOCK_BIN/git" <<'SH'
 set -euo pipefail
 if [[ ${1-} == rev-parse && ${2-} == --show-toplevel ]]; then
   printf '%s\n' "$REPO_ROOT"
@@ -486,8 +482,7 @@ else
   exit 1
 fi
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/pnpm"
-  cat >>"$MOCK_BIN/pnpm" <<'SH'
+  write_bash_stub "$MOCK_BIN/pnpm" <<'SH'
 set -euo pipefail
 case ${2-} in
   '@actions/languageserver@latest') file=languageserver.json ;;
@@ -498,8 +493,7 @@ case ${2-} in
 esac
 cp "$METADATA_FIXTURE/$file" /dev/stdout
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/npm"
-  cat >>"$MOCK_BIN/npm" <<'SH'
+  write_bash_stub "$MOCK_BIN/npm" <<'SH'
 set -euo pipefail
 [[ $HOME == */home && $npm_config_cache == "${HOME%/*}/npm-cache" ]]
 [[ $npm_config_userconfig == /dev/null && ${!#} == --registry=https://registry.npmjs.org/ ]]
@@ -525,17 +519,10 @@ case ${1-} in
   *) printf 'unexpected npm invocation: %s\n' "$*" >&2; exit 1 ;;
 esac
 SH
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/nix"
-  cat >>"$MOCK_BIN/nix" <<'SH'
+  write_bash_stub "$MOCK_BIN/nix" <<'SH'
 set -euo pipefail
 jq -n --arg storePath "$ARCHIVE" '{storePath: $storePath}'
 SH
-  chmod +x \
-    "$MOCK_BIN/git" \
-    "$MOCK_BIN/pnpm" \
-    "$MOCK_BIN/npm" \
-    "$MOCK_BIN/nix" \
-    "$MOCK_BIN/openssl"
 
   printf '%s\n' '{"version":"1.2.3"}' \
     >"$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
@@ -643,15 +630,13 @@ run_updater() {
   printf '%s\n' '{"version":"1.2.3"}' >"${output_files[4]}"
   sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/before-failure"
 
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/mv"
-  cat >>"$MOCK_BIN/mv" <<'SH'
+  write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
 if [[ ${GHA_DIAG_FAIL_COMMIT-} == true && ${1-} == *.update.* && ${1-} != *.backup && ${2-} == */vendor/LICENSE ]]; then
   exit 75
 fi
 exec "$REAL_MV" "$@"
 SH
-  chmod +x "$MOCK_BIN/mv"
 
   run_updater GHA_DIAG_FAIL_COMMIT=true REAL_MV="$real_mv"
 
@@ -669,8 +654,7 @@ SH
   local real_mv
   real_mv=$(command -v mv)
 
-  printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/mv"
-  cat >>"$MOCK_BIN/mv" <<'SH'
+  write_bash_stub "$MOCK_BIN/mv" <<'SH'
 set -euo pipefail
 if [[ ${GHA_DIAG_SIGNAL_AFTER_RENAME-} == true && ${1-} == *.update.* && ${1-} != *.backup && ${2-} == */vendor/cli.bundle.cjs ]]; then
   "$REAL_MV" "$@"
@@ -679,7 +663,6 @@ if [[ ${GHA_DIAG_SIGNAL_AFTER_RENAME-} == true && ${1-} == *.update.* && ${1-} !
 fi
 exec "$REAL_MV" "$@"
 SH
-  chmod +x "$MOCK_BIN/mv"
 
   run_updater GHA_DIAG_SIGNAL_AFTER_RENAME=true REAL_MV="$real_mv"
 
@@ -694,8 +677,7 @@ SH
 }
 
 @test "updater rejects a non-semver language server release" {
-  cat >"$MOCK_BIN/pnpm" <<EOF
-#!$BASH_BIN
+  write_bash_stub "$MOCK_BIN/pnpm" <<'EOF'
 cat <<'JSON'
 {
   "name": "@actions/languageserver",
@@ -719,7 +701,6 @@ cat <<'JSON'
 }
 JSON
 EOF
-  chmod +x "$MOCK_BIN/pnpm"
 
   run env PATH="$MOCK_BIN:$PATH" bash "$UPDATE_SCRIPT"
 
