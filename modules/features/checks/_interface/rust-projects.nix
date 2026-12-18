@@ -27,6 +27,8 @@ let
       name,
       root,
       package ? pkgs.callPackage root { },
+      checkPrefix ? name,
+      extraBuilds ? [ ],
       clippyPackage ? package,
       ciTargets ? ciCheck.targets.both "rust-and-bats",
       enabled ? true,
@@ -47,15 +49,15 @@ let
         path = "${directory}/Cargo.lock";
         ignoredAdvisories = [ ];
       };
-      buildVariants = [
+      buildVariants = extraBuilds ++ [
         {
-          checkName = "${name}-rust";
+          checkName = "${checkPrefix}-rust";
           inherit package;
         }
       ];
       clippyVariants = [
         {
-          checkName = name;
+          checkName = checkPrefix;
           package = clippyPackage;
           inherit clippyFlags;
         }

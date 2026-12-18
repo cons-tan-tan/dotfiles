@@ -1,34 +1,23 @@
-{ ciCheck, pkgs }:
-let
-  package = pkgs.dotfilesPackages.wsl-dpapi;
-  nativeTests = package.tests;
-in
 {
+  ciCheck,
+  mkProject,
+  pkgs,
+}:
+let
+  windows = pkgs.dotfilesPackages.wsl-dpapi;
+in
+mkProject {
   name = "wsl-dpapi";
-  manifest = "modules/features/security/dpapi/_packages/wsl-dpapi/Cargo.toml";
+  root = ../_packages/wsl-dpapi;
   ciTargets = ciCheck.targets.linux "rust-and-bats";
   enabled = pkgs.stdenv.hostPlatform.isLinux;
-  advisoryOnly = false;
-  lock = {
-    owner = "wsl-dpapi";
-    path = "modules/features/security/dpapi/_packages/wsl-dpapi/Cargo.lock";
-    ignoredAdvisories = [ ];
-  };
-  buildVariants = [
+  checkPrefix = "wsl-dpapi-native-tests";
+  package = windows.tests;
+  clippyFlags = [ "--all-targets" ];
+  extraBuilds = [
     {
       checkName = "wsl-dpapi-windows-rust";
-      inherit package;
-    }
-    {
-      checkName = "wsl-dpapi-native-tests-rust";
-      package = nativeTests;
-    }
-  ];
-  clippyVariants = [
-    {
-      checkName = "wsl-dpapi-native-tests";
-      package = nativeTests;
-      clippyFlags = [ "--all-targets" ];
+      package = windows;
     }
   ];
 }
