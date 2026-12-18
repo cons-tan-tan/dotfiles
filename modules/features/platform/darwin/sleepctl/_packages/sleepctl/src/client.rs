@@ -105,19 +105,17 @@ impl LeaseClient {
         result
     }
 
+    fn send_release(&self) -> io::Result<()> {
+        send_lease_request(
+            &self.writer,
+            Request::Release {
+                lease_id: self.lease_id.clone(),
+            },
+        )
+    }
+
     fn release_inner(&self) -> io::Result<()> {
-        {
-            let mut writer = self
-                .writer
-                .lock()
-                .map_err(|_| io::Error::other("daemon writer lock is poisoned"))?;
-            write_frame(
-                &mut *writer,
-                &Envelope::new(Request::Release {
-                    lease_id: self.lease_id.clone(),
-                }),
-            )?;
-        }
+        self.send_release()?;
         loop {
             match self.receiver.recv_timeout(REQUEST_TIMEOUT) {
                 Ok(Ok(ServerMessage::Reply(Reply::Released))) => return Ok(()),
@@ -195,18 +193,18 @@ impl LeaseClient {
 
 impl Drop for LeaseClient {
     fn drop(&mut self) {
-        if self.active.swap(false, Ordering::Relaxed)
-            && let Ok(mut writer) = self.writer.lock()
-        {
-            let _ = write_frame(
-                &mut *writer,
-                &Envelope::new(Request::Release {
-                    lease_id: self.lease_id.clone(),
-                }),
-            );
+        if self.active.swap(false, Ordering::Relaxed) {
+            let _ = self.send_release();
         }
         self.shutdown();
     }
+}
+
+fn send_lease_request(writer: &Mutex<UnixStream>, request: Request) -> io::Result<()> {
+    let mut writer = writer
+        .lock()
+        .map_err(|_| io::Error::other("daemon writer lock is poisoned"))?;
+    write_frame(&mut *writer, &Envelope::new(request))
 }
 
 fn start_heartbeats(writer: Arc<Mutex<UnixStream>>, lease_id: String, active: Arc<AtomicBool>) {
@@ -216,18 +214,10 @@ fn start_heartbeats(writer: Arc<Mutex<UnixStream>>, lease_id: String, active: Ar
             if !active.load(Ordering::Relaxed) {
                 break;
             }
-            let result = writer
-                .lock()
-                .map_err(|_| io::Error::other("daemon writer lock is poisoned"))
-                .and_then(|mut writer| {
-                    write_frame(
-                        &mut *writer,
-                        &Envelope::new(Request::Heartbeat {
-                            lease_id: lease_id.clone(),
-                        }),
-                    )
-                });
-            if result.is_err() {
+            let heartbeat = Request::Heartbeat {
+                lease_id: lease_id.clone(),
+            };
+            if send_lease_request(&writer, heartbeat).is_err() {
                 active.store(false, Ordering::Relaxed);
                 break;
             }
@@ -284,17 +274,49 @@ mod tests {
         )
     }
 
-    #[test]
-    fn release_waits_for_the_verified_release_acknowledgement() {
-        let (lease, mut peer) = lease_client([ServerMessage::Reply(Reply::Released)]);
-
-        lease.release().unwrap();
-
+    fn assert_single_release(mut peer: UnixStream) {
         assert_eq!(
             require_version(read_frame::<Envelope<Request>>(&mut peer).unwrap()).unwrap(),
             Request::Release {
                 lease_id: "lease-1".into(),
             }
+        );
+        assert_eq!(
+            read_frame::<Envelope<Request>>(&mut peer)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
+
+    #[test]
+    fn release_waits_for_the_verified_release_acknowledgement() {
+        let (lease, peer) = lease_client([
+            ServerMessage::Reply(Reply::HeartbeatAck),
+            ServerMessage::Reply(Reply::Released),
+        ]);
+        lease.active.store(true, Ordering::Relaxed);
+
+        lease.release().unwrap();
+        drop(lease);
+        assert_single_release(peer);
+    }
+
+    #[test]
+    fn dropping_an_active_lease_sends_release_without_waiting_for_a_reply() {
+        let (lease, peer) = lease_client([]);
+        lease.active.store(true, Ordering::Relaxed);
+
+        drop(lease);
+        assert_single_release(peer);
+    }
+
+    #[test]
+    fn heartbeat_acknowledgements_do_not_confirm_release() {
+        let (lease, _peer) = lease_client([ServerMessage::Reply(Reply::HeartbeatAck)]);
+        assert_eq!(
+            lease.release().unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
         );
     }
 
