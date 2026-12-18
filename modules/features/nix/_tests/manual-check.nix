@@ -175,24 +175,24 @@ let
     "nix-collect-garbage --help"
   ];
 
-  renderDenyChecks =
-    reason: commands:
-    lib.concatMapStringsSep "\n" (
-      command:
-      lib.escapeShellArgs [
-        "check_deny"
-        reason
-        command
-      ]
-    ) commands;
-  renderReasonedDenyChecks = lib.concatMapStringsSep "\n" (
-    entry:
+  withReason =
+    reason:
+    map (command: {
+      inherit command reason;
+    });
+  deniedCommands =
+    withReason exactDenyReason exactDeniedCommands
+    ++ withReason semanticDenyReason semanticDeniedCommands
+    ++ withReason rejectedReason rejectedCommands
+    ++ reasonedDeniedCommands;
+  denyChecks = lib.concatMapStringsSep "\n" (
+    { command, reason }:
     lib.escapeShellArgs [
       "check_deny"
-      entry.reason
-      entry.command
+      command
+      reason
     ]
-  );
+  ) deniedCommands;
 in
 {
   owner = "Nix command policy integration checks";
@@ -202,51 +202,12 @@ in
       (
         pkgs.runCommand "nix-command-policy-integration"
           {
-            nativeBuildInputs = [
-              pkgs.jq
-              guardHook.guard
-            ];
+            nativeBuildInputs = [ pkgs.jq ];
           }
           ''
-            run_guard() {
-              jq --null-input --compact-output \
-                --arg cwd "$TMPDIR" \
-                --arg command "$1" \
-                '{
-                  cwd: $cwd,
-                  hook_event_name: "PreToolUse",
-                  tool_name: "Bash",
-                  tool_input: {command: $command}
-                }' \
-                | agent-command-guard --policy ${guardHook.policyFile}
-            }
+            ${import ../../agents/base/_interface/guard-checks.nix guardHook}
 
-            check_deny() {
-              expected_reason="$1"
-              command="$2"
-              output="$(run_guard "$command")"
-              decision="$(printf '%s' "$output" \
-                | jq -r '.hookSpecificOutput.permissionDecision')"
-              reason="$(printf '%s' "$output" \
-                | jq -r '.hookSpecificOutput.permissionDecisionReason')"
-              test "$decision" = deny
-              case "$reason" in
-                *"$expected_reason"*) ;;
-                *)
-                  printf 'unexpected deny reason for %s: %s\n' "$command" "$reason" >&2
-                  return 1
-                  ;;
-              esac
-            }
-
-            check_safe() {
-              test "$(run_guard "$1")" = '{}'
-            }
-
-            ${renderDenyChecks exactDenyReason exactDeniedCommands}
-            ${renderDenyChecks semanticDenyReason semanticDeniedCommands}
-            ${renderDenyChecks rejectedReason rejectedCommands}
-            ${renderReasonedDenyChecks reasonedDeniedCommands}
+            ${denyChecks}
             ${lib.concatMapStringsSep "\n" (command: "check_safe ${lib.escapeShellArg command}") safeCommands}
 
             touch "$out"

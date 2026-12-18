@@ -95,44 +95,17 @@ in
           fi
           rg '^fs:truncate_zero$' "$rules"
 
-          run_guard() {
-            jq --null-input --compact-output \
-              --arg cwd "$TMPDIR" \
-              --arg command "$1" \
-              '{
-                cwd: $cwd,
-                hook_event_name: "PreToolUse",
-                tool_name: "Bash",
-                tool_input: {command: $command}
-              }' \
-              | agent-command-guard --policy ${guardHook.policyFile}
-          }
-
-          check_safe() {
-            output="$(run_guard "$1")"
-            test "$output" = '{}'
-          }
-
-          check_deny() {
-            output="$(run_guard "$1")"
-            test "$(printf '%s' "$output" \
-              | jq -r '.hookSpecificOutput.permissionDecision')" = deny
-            if [[ -n ''${2:-} ]]; then
-              printf '%s' "$output" \
-                | jq -e --arg expected "$2" \
-                  '.hookSpecificOutput.permissionDecisionReason | contains($expected)' \
-                >/dev/null
-            fi
-          }
+          ${import ../_interface/guard-checks.nix guardHook}
 
           check_context() {
+            local output
             output="$(run_guard "$1")"
-            printf '%s' "$output" \
-              | jq -e --arg expected "$2" \
-                '.hookSpecificOutput.additionalContext == $expected
-                 and (.hookSpecificOutput.permissionDecision == null)
-                 and (.hookSpecificOutput.permissionDecisionReason == null)' \
-                >/dev/null
+            jq -se --arg expected "$2" '
+              length == 1 and (.[0].hookSpecificOutput |
+                .additionalContext == $expected
+                and .permissionDecision == null
+                and .permissionDecisionReason == null)
+            ' <<<"$output" >/dev/null
           }
 
           check_deny ${lib.escapeShellArg "rm -rf target"} ${lib.escapeShellArg "Recursive forced deletion"}
