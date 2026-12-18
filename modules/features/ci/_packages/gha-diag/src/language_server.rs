@@ -725,25 +725,42 @@ mod tests {
     }
 
     #[test]
-    fn repeated_reads_must_describe_the_same_yaml_contents() {
+    fn repeated_reads_reply_with_null_before_reporting_changed_yaml() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let file = root.join("action.YML");
         let uri = Url::from_file_path(&file).unwrap();
-        let mut dependencies = BTreeMap::new();
+        let timeout = Duration::from_secs(5);
+        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
+        let runtime = inspect_node(node.as_deref(), &root, timeout).unwrap();
+        let echo = root.join("echo.cjs");
+        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
+        let mut client = Client::spawn(&runtime, &echo, &root, &root, timeout, 128).unwrap();
+        let request = json!({
+            "jsonrpc": "2.0", "id": "read", "method": "actions/readFile",
+            "params": {"path": uri.as_str()}
+        });
+
         fs::write(&file, "name: first").unwrap();
         for _ in 0..2 {
-            let text = read_dependency(&root, uri.as_str(), &mut dependencies).unwrap();
-            assert_eq!(text.as_deref(), Some("name: first"));
+            assert!(client.handle_request(&request).unwrap());
+            assert_eq!(
+                client.next_message(client.deadline().unwrap()).unwrap(),
+                json!({"jsonrpc": "2.0", "id": "read", "result": "name: first"})
+            );
         }
         fs::write(&file, "name: other").unwrap();
-        let error = read_dependency(&root, uri.as_str(), &mut dependencies).unwrap_err();
+        let error = client.handle_request(&request).unwrap_err();
+        assert_eq!(
+            client.next_message(client.deadline().unwrap()).unwrap(),
+            json!({"jsonrpc": "2.0", "id": "read", "result": null})
+        );
         assert_eq!(
             error,
             "read dependency changed while diagnostics were running: action.YML"
         );
         assert_eq!(
-            dependencies,
+            client.read_dependencies,
             BTreeMap::from([("action.YML".to_owned(), sha256(b"name: first"))])
         );
     }
