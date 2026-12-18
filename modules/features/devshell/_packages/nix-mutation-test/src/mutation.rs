@@ -20,7 +20,7 @@ pub fn discover(
     }
 
     let syntax = parse.syntax();
-    let source_hash = hash(source.as_bytes());
+    let source_hash = hash(source);
     let ignored_lines = ignored_marker_lines(&syntax, source);
     let mut candidates = Vec::new();
     let mut push_candidate = |kind: MutationKind, token: rnix::SyntaxToken, replacement: &str| {
@@ -34,7 +34,7 @@ pub fn discover(
         let mutation = kind.name();
         let id_material = format!("{file}\0{mutation}\0{start}\0{end}\0{source_hash}");
         candidates.push(Candidate {
-            id: hash(id_material.as_bytes())[..16].to_owned(),
+            id: hash(&id_material)[..16].to_owned(),
             file: file.to_owned(),
             mutation: mutation.to_owned(),
             operator: kind.group(),
@@ -273,8 +273,8 @@ fn position_at(source: &str, offset: usize) -> Position {
     }
 }
 
-fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+pub(crate) fn hash(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
 }
 
 #[cfg(test)]
