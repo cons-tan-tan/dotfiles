@@ -89,10 +89,10 @@ let
     else
       suite args;
 
-  validateFailureSuite =
+  validatedFailureNames =
     path: cases:
     let
-      names = if builtins.isAttrs cases then builtins.attrNames cases else [ ];
+      names = builtins.attrNames cases;
       invalidNames = builtins.filter (name: builtins.match "^[a-z][A-Za-z0-9]*$" name == null) names;
       invalidCases = builtins.filter (
         name:
@@ -125,7 +125,7 @@ let
     else if invalidFragments != [ ] then
       throw "${toString path} contains invalid diagnostic fragments for cases: ${builtins.toJSON invalidFragments}"
     else
-      null;
+      names;
 
   mkFailureCheck =
     {
@@ -135,7 +135,7 @@ let
     }:
     let
       cases = loadFailureSuite path;
-      validation = validateFailureSuite path cases;
+      caseNames = validatedFailureNames path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
       nixpkgsArgument = "${pkgs.path}";
       repoRootArgument = "${repoRoot}";
@@ -189,11 +189,11 @@ let
             exit 1
           fi
         ''
-      ) (builtins.attrNames cases);
+      ) caseNames;
     in
     {
       inherit name;
-      value = builtins.seq validation (
+      value = builtins.seq caseNames (
         pkgs.runCommand name { } ''
           set -euo pipefail
           export HOME="$TMPDIR/home"
