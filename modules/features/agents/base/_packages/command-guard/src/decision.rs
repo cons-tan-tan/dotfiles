@@ -337,11 +337,9 @@ fn assess_simple(
         "env" => {
             if let Some((inner, directory)) = unwrap_env(args)? {
                 let child_cwd = match directory {
-                    Some(directory) if Path::new(&directory).is_absolute() => {
-                        Some(directory.into())
-                    }
-                    Some(directory) => cwd.map(|cwd| cwd.join(directory)),
-                    None => cwd.map(Path::to_path_buf),
+                    Some(path) if path.is_absolute() => Some(Cow::Borrowed(path)),
+                    Some(path) => cwd.map(|cwd| Cow::Owned(cwd.join(path))),
+                    None => cwd.map(Cow::Borrowed),
                 };
                 assess_inner(&inner, child_cwd.as_deref(), ExecutionContext::External)?;
             }
@@ -1033,7 +1031,7 @@ fn allexport_error() -> GuardError {
     )
 }
 
-fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>> {
+fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<&Path>)>> {
     let mut index = 0;
     let mut directory = None;
     while let Some(word) = words.get(index) {
@@ -1048,7 +1046,7 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
             ));
         }
         if matches!(value, "-C" | "--chdir") {
-            directory = Some(require_static_value(words, index + 1, "env directory")?.to_owned());
+            directory = Some(require_static_value(words, index + 1, "env directory")?);
             index += 2;
             continue;
         }
@@ -1056,7 +1054,7 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
             .strip_prefix("--chdir=")
             .or_else(|| value.strip_prefix("-C"))
         {
-            directory = Some(value.to_owned());
+            directory = Some(value);
             index += 1;
             continue;
         }
@@ -1085,7 +1083,7 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
         }
         break;
     }
-    Ok(synthetic_from(&words[index..]).map(|command| (command, directory)))
+    Ok(synthetic_from(&words[index..]).map(|command| (command, directory.map(Path::new))))
 }
 
 fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
