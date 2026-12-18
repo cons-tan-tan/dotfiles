@@ -42,6 +42,7 @@ run_hestia_matrix_optimization() {
   MATRIX_OUTPUT="$BATS_TEST_TMPDIR/optimized-matrix-output"
   MATRIX_SUMMARY="$BATS_TEST_TMPDIR/matrix-summary"
   : >"$MATRIX_OUTPUT"
+  : >"$MATRIX_SUMMARY"
   mkdir -p "$stub_dir"
 
   write_bash_stub "$stub_dir/nix" <<'SH'
@@ -154,13 +155,7 @@ SH
   run_hestia_matrix_optimization "$matrix" 1
   [ "$status" -eq 0 ]
   [[ $output == *"Hestia matrix optimization skipped"* ]]
-  run jq -e --argjson original "$matrix" '
-    (([.include[].installables] | sort)
-      == ([$original.include[].installables] | sort))
-    and (([.include[].name] | sort)
-      == ([$original.include[].name] | sort))
-  ' <<<"$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")"
-  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
   [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
 }
 
