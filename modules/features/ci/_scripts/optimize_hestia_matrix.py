@@ -66,9 +66,7 @@ def parse_int(name: str, default: str, *, minimum: int, maximum: int) -> int:
 
 def installables(row: dict[str, object]) -> list[str]:
     raw = row["installables"]
-    if not isinstance(raw, str):
-        raise ValueError(f"invalid Hestia installables for {row.get('name')}")
-    values = shlex.split(raw)
+    values = shlex.split(raw) if isinstance(raw, str) else []
     if not values or not all(INSTALLABLE_PATTERN.fullmatch(value) for value in values):
         raise ValueError(f"invalid Hestia installables for {row.get('name')}")
     return values
