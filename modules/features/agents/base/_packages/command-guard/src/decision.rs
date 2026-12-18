@@ -843,27 +843,22 @@ fn add_semantic_findings(
     validated: &ValidatedPolicy,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    let matched = validated
+    let empty_arities = BTreeMap::new();
+    let known_arities = grammar.map_or(&empty_arities, |grammar| &grammar.options);
+    for rule in validated
         .policy
         .semantic
         .iter()
         .filter(|rule| prefix_matches(words, &rule.command_prefix))
-        .collect::<Vec<_>>();
-    if matched.is_empty() {
-        return Ok(());
-    }
-    for rule in matched {
+    {
         let deny_options = rule
             .deny
             .iter()
             .flat_map(|deny| deny.option_groups.iter().flatten())
             .cloned()
             .collect::<BTreeSet<_>>();
-        let default_scan_words = &command.words[rule.command_prefix.len()..];
-        let empty_arities = BTreeMap::new();
-        let known_arities = grammar.map_or(&empty_arities, |grammar| &grammar.options);
         let scan = option_scan::scan_with_arities(
-            scan_words.unwrap_or(default_scan_words),
+            scan_words.unwrap_or_else(|| &command.words[rule.command_prefix.len()..]),
             &rule.option_syntax,
             &deny_options,
             known_arities,
