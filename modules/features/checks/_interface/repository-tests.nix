@@ -28,6 +28,7 @@ let
     homeManager = inputs.home-manager;
     llmAgents = inputs.llm-agents;
     repositoryFiles = files;
+    testAppRoute = import ../../apps/_interface/test-app-route.nix { inherit flake system; };
   };
   eval = import ./eval {
     inventory = evalInventory;

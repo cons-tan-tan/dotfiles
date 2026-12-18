@@ -2,6 +2,7 @@
   flake,
   inputs,
   pkgs,
+  testAppRoute,
 }:
 let
   system = pkgs.stdenv.hostPlatform.system;
@@ -47,14 +48,5 @@ in
     };
   };
 
-  testFmtAppAndValidationUseFormattingOwner = {
-    expr = {
-      program = flake.apps.${system}.fmt.program;
-      validation = toString flake.checks.${system}.app-scripts.entries.fmt;
-    };
-    expected = {
-      program = expectedAppSet.apps.fmt.program;
-      validation = toString expectedAppSet.validationsByName.fmt;
-    };
-  };
+  testFmtAppAndValidationUseFormattingOwner = testAppRoute expectedAppSet "fmt";
 }

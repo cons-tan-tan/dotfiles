@@ -1,25 +1,11 @@
 {
-  configurationTargets,
-  flake,
   pkgs,
-  ...
+  testAppRoute,
+  username,
 }:
 let
-  system = pkgs.stdenv.hostPlatform.system;
-  targets = configurationTargets.${system};
-  expected = import ../_interface/app-set.nix {
-    inherit pkgs;
-    username = targets.username;
-  };
+  owner = import ../_interface/app-set.nix { inherit pkgs username; };
 in
 {
-  testPublicApplyNixSettingsAppUsesOwnerDeclaration = {
-    expr = flake.apps.${system}.apply-nix-settings.program;
-    expected = expected.apps.apply-nix-settings.program;
-  };
-
-  testPublicApplyNixSettingsValidationUsesOwnerDeclaration = {
-    expr = toString flake.checks.${system}.app-scripts.entries.apply-nix-settings;
-    expected = toString expected.validationsByName.apply-nix-settings;
-  };
+  testPublicApplyNixSettingsUsesOwnerDeclaration = testAppRoute owner "apply-nix-settings";
 }
