@@ -287,25 +287,43 @@ class PlanCollectionTests(unittest.TestCase):
                     )
                 self.assertEqual(closure.call_count, expected_queries)
 
-    def test_forwards_deadline_timeouts_to_both_subprocesses(self):
+    def test_dry_run_plans_all_roots_without_building(self):
+        first, second, extra = drv(1, "first"), drv(2, "second"), drv(3, "extra")
+        rows = [row("second", 2, extra_roots=(extra,)), row("first", 1)]
+        result = subprocess.CompletedProcess([], 0, stderr=f"  {first}\n")
+        with patch("optimize_hestia_matrix.subprocess.run", return_value=result) as run:
+            missing = collect_missing_plan(rows, 1.5)
+        self.assertEqual(missing, frozenset({first}))
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "nix",
+                "build",
+                "--dry-run",
+                "--json",
+                "--no-link",
+                "--log-format",
+                "raw",
+                first + "^*",
+                second + "^*",
+                extra + "^*",
+            ],
+        )
+        self.assertEqual(run.call_args.kwargs["timeout"], 1.5)
+        self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+
+    def test_requisites_query_returns_only_derivations(self):
         roots = [drv(1, "first"), drv(2, "second")]
         result = subprocess.CompletedProcess(
-            [],
-            0,
-            stdout="\n".join(roots + ["/nix/store/source"]),
-            stderr=f"  {roots[0]}\n",
+            [], 0, stdout="\n".join(roots + ["/nix/store/source"])
         )
         with patch("optimize_hestia_matrix.subprocess.run", return_value=result) as run:
-            missing = collect_missing_plan([row("first", 1)], 1.5)
-            self.assertEqual(missing, frozenset({roots[0]}))
-            self.assertEqual(run.call_args.kwargs["timeout"], 1.5)
-            self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
             closure = query_requisites(roots, 0.5)
-            self.assertEqual(closure, frozenset(roots))
-            self.assertEqual(
-                run.call_args.args[0], ["nix-store", "--query", "--requisites", *roots]
-            )
-            self.assertEqual(run.call_args.kwargs["timeout"], 0.5)
+        self.assertEqual(closure, frozenset(roots))
+        self.assertEqual(
+            run.call_args.args[0], ["nix-store", "--query", "--requisites", *roots]
+        )
+        self.assertEqual(run.call_args.kwargs["timeout"], 0.5)
 
 
 class MatrixBoundaryTests(unittest.TestCase):
