@@ -4,8 +4,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/git/ghq-sync/_packages/fetch-all/ghq-fetch-all.sh"
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/git/ghq-sync/_packages/fetch-all/ghq-fetch-all.sh"
   export TEST_TMPDIR="$BATS_TEST_TMPDIR"
   export PATH="$TEST_TMPDIR/bin:$PATH"
   export GHQ_REPOSITORIES_FILE="$TEST_TMPDIR/repositories"

@@ -4,8 +4,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
   export TEST_TMPDIR="$BATS_TEST_TMPDIR"
 
   write_bash_stub "$TEST_TMPDIR/pi" <<'SH'

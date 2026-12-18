@@ -4,8 +4,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  REPO_ROOT="$DOTFILES_TEST_REPO_ROOT"
-  SCRIPT="$REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
+  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
   TRACE_FILE="$BATS_TEST_TMPDIR/trace"
   ARGS_FILE="$BATS_TEST_TMPDIR/args"
   HERDR_STUB="$BATS_TEST_TMPDIR/herdr"
