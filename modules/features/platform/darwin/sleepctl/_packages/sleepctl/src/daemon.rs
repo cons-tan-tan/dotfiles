@@ -114,6 +114,23 @@ impl RuntimeState {
             lease_epoch: 0,
         }
     }
+
+    fn take_expired(&mut self, now_ms: u64) -> Vec<(Lease, ClientSink)> {
+        let previous_len = self.leases.len();
+        let expired = self
+            .leases
+            .take_expired(now_ms)
+            .filter_map(|lease| {
+                self.connections
+                    .remove(&lease.id)
+                    .map(|connection| (lease, connection.sink))
+            })
+            .collect();
+        if self.leases.len() != previous_len {
+            self.lease_epoch = self.lease_epoch.wrapping_add(1);
+        }
+        expired
+    }
 }
 
 trait Clock: Send + Sync {
@@ -501,37 +518,24 @@ impl Manager {
         }
 
         let expiry_now_ms = self.now_ms();
-        let expired_details = state
-            .leases
-            .values()
-            .filter(|lease| {
-                expiry_now_ms >= lease.deadline_ms || expiry_now_ms >= lease.heartbeat_deadline_ms
-            })
-            .map(|lease| (lease.id.clone(), expiry_now_ms >= lease.deadline_ms))
-            .collect::<Vec<_>>();
-        let expired = state.leases.expire(expiry_now_ms);
-        if !expired.is_empty() {
-            state.lease_epoch = state.lease_epoch.wrapping_add(1);
-        }
+        let expired = state.take_expired(expiry_now_ms);
         let became_empty = had_leases && state.leases.is_empty();
-        let writers = take_connections(&mut state.connections, &expired);
         drop(state);
 
-        let expired_by_id = expired_details.into_iter().collect::<BTreeMap<_, _>>();
         let restore_result = if became_empty { self.restore() } else { Ok(()) };
-        for (id, writer) in writers {
-            let deadline = expired_by_id.get(&id).copied().unwrap_or(false);
+        for (lease, sink) in expired {
+            let lease_id = lease.id;
             let event = if restore_result.is_err() {
                 Event::Trip {
-                    lease_id: id,
+                    lease_id,
                     reason: TripReason::PowerRestoreFailed,
                 }
-            } else if deadline {
-                Event::LeaseExpired { lease_id: id }
+            } else if expiry_now_ms >= lease.deadline_ms {
+                Event::LeaseExpired { lease_id }
             } else {
-                Event::LeaseRevoked { lease_id: id }
+                Event::LeaseRevoked { lease_id }
             };
-            let _ = send_server_message(&writer, ServerMessage::Event(event));
+            let _ = sink.send(ServerMessage::Event(event));
         }
         restore_result.map(|()| false)
     }
@@ -1863,6 +1867,37 @@ mod tests {
             read_server_message(&mut client),
             ServerMessage::Event(Event::LeaseRevoked { lease_id })
         );
+    }
+
+    #[test]
+    fn simultaneous_timeouts_preserve_their_causes_and_the_renewed_lease() {
+        let power = Arc::new(FakePower::new(false, false));
+        let clock = Arc::new(ManualClock::default());
+        let manager = manager_with_clock(power.clone(), nominal_thermal(), clock.clone());
+        let (sink, mut expiring) = sink_pair();
+        let deadline = manager.acquire(HEARTBEAT_TIMEOUT_MS, sink).unwrap();
+        let (sink, mut silent) = sink_pair();
+        let lost = manager.acquire(60_000, sink).unwrap();
+        let (sink, _connected) = sink_pair();
+        let live = manager.acquire(60_000, sink).unwrap();
+        assert_lease_accepted(&mut expiring, &deadline);
+        assert_lease_accepted(&mut silent, &lost);
+
+        clock.set(1);
+        manager.heartbeat(&live).unwrap();
+        clock.set(HEARTBEAT_TIMEOUT_MS);
+        manager.watchdog_tick().unwrap();
+        assert_eq!(
+            read_server_message(&mut expiring),
+            ServerMessage::Event(Event::LeaseExpired { lease_id: deadline })
+        );
+        assert_eq!(
+            read_server_message(&mut silent),
+            ServerMessage::Event(Event::LeaseRevoked { lease_id: lost })
+        );
+        assert_eq!(power.restore_calls.load(Ordering::SeqCst), 0);
+        manager.release(&live).unwrap();
+        assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

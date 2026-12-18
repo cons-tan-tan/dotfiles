@@ -220,18 +220,15 @@ impl LeaseBook {
     }
 
     pub fn expire(&mut self, now_ms: u64) -> Vec<String> {
-        let expired = self
-            .leases
-            .iter()
-            .filter(|(_, lease)| {
+        self.take_expired(now_ms).map(|lease| lease.id).collect()
+    }
+
+    pub(crate) fn take_expired(&mut self, now_ms: u64) -> impl Iterator<Item = Lease> {
+        self.leases
+            .extract_if(.., move |_, lease| {
                 now_ms >= lease.deadline_ms || now_ms >= lease.heartbeat_deadline_ms
             })
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in &expired {
-            self.leases.remove(id);
-        }
-        expired
+            .map(|(_, lease)| lease)
     }
 
     pub fn revoke_all(&mut self) -> Vec<String> {
