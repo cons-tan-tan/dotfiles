@@ -9,29 +9,30 @@ pin_path=modules/features/agents/codex/_packages/codex-app/pin.json
 appcast=$(jq -er '.appcast | select(startswith("https://"))' "$pin_path")
 appcast_metadata=$(nix store prefetch-file --json "$appcast")
 appcast_path=$(jq -er .storePath <<<"$appcast_metadata")
-xpath='//item[(not(sparkle:hardwareRequirements) or normalize-space(sparkle:hardwareRequirements)="arm64") and enclosure[contains(@url,"darwin-arm64")]][1]'
-version=$(xmlstarlet sel \
-  -N sparkle=http://www.andymatuschak.org/xml-namespaces/sparkle \
-  -t -v "${xpath}/sparkle:shortVersionString" "$appcast_path")
-if [[ -z $version ]]; then
-  version=$(xmlstarlet sel \
+
+appcast_value() {
+  xmlstarlet sel \
     -N sparkle=http://www.andymatuschak.org/xml-namespaces/sparkle \
-    -t -v "${xpath}/title" "$appcast_path")
+    -t -v "$1" "$appcast_path"
+}
+
+enclosure='enclosure[contains(@url,"darwin-arm64")]'
+item="//item[(not(sparkle:hardwareRequirements) or normalize-space(sparkle:hardwareRequirements)='arm64') and $enclosure][1]"
+version=$(appcast_value "$item/sparkle:shortVersionString")
+if [[ -z $version ]]; then
+  version=$(appcast_value "$item/title")
 fi
 [[ ${#version} -le 128 && $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
   printf 'codex-app: invalid appcast version\n' >&2
   exit 1
 }
-url_count=$(xmlstarlet sel \
-  -N sparkle=http://www.andymatuschak.org/xml-namespaces/sparkle \
-  -t -v "count(${xpath}/enclosure[contains(@url,'darwin-arm64')]/@url)" "$appcast_path")
+url_path="$item/$enclosure/@url"
+url_count=$(appcast_value "count($url_path)")
 [[ $url_count == 1 ]] || {
   printf 'codex-app: expected one darwin arm64 enclosure\n' >&2
   exit 1
 }
-url=$(xmlstarlet sel \
-  -N sparkle=http://www.andymatuschak.org/xml-namespaces/sparkle \
-  -t -v "${xpath}/enclosure[contains(@url,'darwin-arm64')]/@url" "$appcast_path")
+url=$(appcast_value "$url_path")
 expected_url="https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-${version}.zip"
 [[ $url == "$expected_url" ]] || {
   printf 'codex-app: unexpected appcast download URL\n' >&2
