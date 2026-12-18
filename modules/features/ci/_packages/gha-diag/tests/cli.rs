@@ -572,6 +572,18 @@ fn rejects_an_empty_repository_unless_explicitly_allowed() {
     );
     assert_eq!(report["readDependencies"].as_array().map(Vec::len), Some(0));
 
+    let quiet = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
+        .current_dir(repository.path())
+        .arg("--quiet")
+        .output()
+        .expect("run quiet gha-diag");
+    assert_eq!(quiet.status.code(), Some(2));
+    assert!(quiet.stdout.is_empty());
+    assert_eq!(
+        quiet.stderr,
+        b"gha-diag: no GitHub Actions files were discovered\n"
+    );
+
     let allowed = Command::new(env!("CARGO_BIN_EXE_gha-diag"))
         .current_dir(repository.path())
         .arg("--allow-empty")

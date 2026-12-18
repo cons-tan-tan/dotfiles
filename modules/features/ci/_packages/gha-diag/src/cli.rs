@@ -66,8 +66,12 @@ struct Options {
     version: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default)]
 struct CheckOutcome {
+    files: Vec<CheckedFileEvidence>,
+    read_dependencies: Vec<FileEvidence>,
+    diagnostics: Vec<Diagnostic>,
+    runtime: Option<NodeRuntime>,
     exit_code: u8,
     blocking_diagnostics: usize,
 }
@@ -93,23 +97,39 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         return Ok(0);
     }
 
+    let outcome = check_files(&options)?;
+    let exit_code = outcome.exit_code;
+    if options.format == Format::Json {
+        let report = build_report(outcome, &options);
+        let json = if report.runtime.is_some() {
+            serde_json::to_string_pretty(&report)
+        } else {
+            // Empty reports have historically used the sorted keys of a JSON object.
+            serde_json::to_value(report).and_then(|value| serde_json::to_string_pretty(&value))
+        };
+        println!(
+            "{}",
+            json.map_err(|error| format!("cannot serialize report: {error}"))?
+        );
+    } else {
+        print_text_report(&outcome, &options);
+        if outcome.files.is_empty() && !options.allow_empty {
+            eprintln!("gha-diag: no GitHub Actions files were discovered");
+        }
+    }
+    Ok(exit_code)
+}
+
+fn check_files(options: &Options) -> Result<CheckOutcome, String> {
     let root = std::env::current_dir()
         .and_then(|path| path.canonicalize())
         .map_err(|error| format!("cannot resolve current directory: {error}"))?;
     let files = resolve_inputs(&root, &options.files)?;
     if files.is_empty() {
-        let exit_code = if options.allow_empty { 0 } else { 2 };
-        if options.format == Format::Json {
-            println!("{}", empty_report(&options, exit_code)?);
-        } else {
-            if !options.quiet {
-                print_empty_text(&options, exit_code);
-            }
-            if !options.allow_empty {
-                eprintln!("gha-diag: no GitHub Actions files were discovered");
-            }
-        }
-        return Ok(exit_code);
+        return Ok(CheckOutcome {
+            exit_code: if options.allow_empty { 0 } else { 2 },
+            ..CheckOutcome::default()
+        });
     }
 
     let temporary = tempfile::tempdir()
@@ -188,70 +208,20 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         .iter()
         .filter(|diagnostic| diagnostic.severity <= options.fail_on)
         .count();
-    let outcome = CheckOutcome {
-        exit_code: if blocking_diagnostics > 0 { 1 } else { 0 },
+    Ok(CheckOutcome {
+        files: evidence,
+        read_dependencies,
+        diagnostics,
+        runtime: Some(runtime),
+        exit_code: u8::from(blocking_diagnostics > 0),
         blocking_diagnostics,
-    };
-
-    if options.format == Format::Json {
-        let report = build_report(
-            evidence,
-            read_dependencies,
-            diagnostics,
-            Some(runtime),
-            outcome,
-            &options,
-        );
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report)
-                .map_err(|error| format!("cannot serialize report: {error}"))?
-        );
-    } else {
-        print_text_report(
-            &evidence,
-            &read_dependencies,
-            &diagnostics,
-            &runtime.version,
-            runtime.permission_model_restricts_network,
-            outcome,
-            &options,
-        );
-    }
-    Ok(outcome.exit_code)
+    })
 }
 
-fn print_empty_text(options: &Options, exit_code: u8) {
-    println!("Checked GitHub Actions files:");
-    println!("  (none)");
-    println!();
-    if options.verbose {
-        print_execution_evidence(options, None, false);
-    } else {
-        print_validator_summary(options, false);
-    }
-    println!(
-        "Result: {} (exit_code={exit_code}, blocking_diagnostics=0)",
-        text_conclusion(exit_code)
-    );
-    if options.verbose {
-        println!(
-            "Summary: files=0 workflows=0 actions=0 passed=0 failed=0 with_diagnostics=0 diagnostics=0 errors=0 warnings=0 information=0 hints=0 dependencies=0"
-        );
-    } else {
-        println!("Summary: files=0 workflows=0 actions=0 diagnostics=0");
-    }
-}
-
-fn print_text_report(
-    files: &[CheckedFileEvidence],
-    read_dependencies: &[FileEvidence],
-    diagnostics: &[Diagnostic],
-    node_version: &str,
-    network_restricted: bool,
-    outcome: CheckOutcome,
-    options: &Options,
-) {
+fn print_text_report(outcome: &CheckOutcome, options: &Options) {
+    let files = &outcome.files;
+    let diagnostics = &outcome.diagnostics;
+    let read_dependencies = &outcome.read_dependencies;
     if options.quiet {
         for diagnostic in diagnostics {
             println!("{}", format_text(diagnostic));
@@ -260,6 +230,9 @@ fn print_text_report(
     }
 
     println!("Checked GitHub Actions files:");
+    if files.is_empty() {
+        println!("  (none)");
+    }
 
     let mut passed = 0;
     let mut failed = 0;
@@ -328,9 +301,9 @@ fn print_text_report(
     let actions = files.len() - workflows;
     println!();
     if options.verbose {
-        print_execution_evidence(options, Some(node_version), network_restricted);
+        print_execution_evidence(options, outcome.runtime.as_ref());
     } else {
-        print_validator_summary(options, true);
+        print_validator_summary(options, outcome.runtime.is_some());
     }
     println!(
         "Result: {} (exit_code={}, blocking_diagnostics={})",
@@ -367,11 +340,7 @@ fn print_validator_summary(options: &Options, executed: bool) {
     );
 }
 
-fn print_execution_evidence(
-    options: &Options,
-    node_version: Option<&str>,
-    network_restricted: bool,
-) {
+fn print_execution_evidence(options: &Options, runtime: Option<&NodeRuntime>) {
     let metadata = language_server_metadata();
     println!("Execution evidence:");
     println!("  Tool: gha-diag {VERSION}");
@@ -382,10 +351,11 @@ fn print_execution_evidence(
     print_experimental_feature_evidence(options, "  ");
     println!("  Failure threshold: {}", options.fail_on.as_str());
     println!("  Empty input allowed: {}", options.allow_empty);
-    match node_version {
-        Some(version) => println!(
-            "  Runtime: Node.js {} (permission_model=enabled, network_restricted={network_restricted})",
-            sanitize_log_text(version)
+    match runtime {
+        Some(node) => println!(
+            "  Runtime: Node.js {} (permission_model=enabled, network_restricted={})",
+            sanitize_log_text(&node.version),
+            node.permission_model_restricts_network
         ),
         None => println!("  Runtime: not started (no files discovered)"),
     }
@@ -541,18 +511,6 @@ fn print_features(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn empty_report(options: &Options, exit_code: u8) -> Result<String, String> {
-    let outcome = CheckOutcome {
-        exit_code,
-        blocking_diagnostics: 0,
-    };
-    let report = build_report(vec![], vec![], vec![], None, outcome, options);
-    // Empty reports have historically used the sorted keys of a JSON object.
-    serde_json::to_value(report)
-        .and_then(|value| serde_json::to_string_pretty(&value))
-        .map_err(|error| format!("cannot serialize report: {error}"))
-}
-
 fn verify_embedded_language_server() -> Result<(), String> {
     let metadata = language_server_metadata();
     if metadata
@@ -588,16 +546,9 @@ fn valid_experimental_feature_name(feature: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-fn build_report(
-    files: Vec<CheckedFileEvidence>,
-    read_dependencies: Vec<FileEvidence>,
-    diagnostics: Vec<Diagnostic>,
-    runtime: Option<NodeRuntime>,
-    outcome: CheckOutcome,
-    options: &Options,
-) -> Report {
+fn build_report(outcome: CheckOutcome, options: &Options) -> Report {
     let metadata = language_server_metadata();
-    let (runtime, hardening, limitations) = match runtime {
+    let (runtime, hardening, limitations) = match outcome.runtime {
         Some(node) => (
             Some(Runtime {
                 implementation: "node",
@@ -672,9 +623,9 @@ fn build_report(
         conclusion: report_conclusion(outcome.exit_code),
         exit_code: outcome.exit_code,
         blocking_diagnostics: outcome.blocking_diagnostics,
-        files,
-        read_dependencies,
-        diagnostics,
+        files: outcome.files,
+        read_dependencies: outcome.read_dependencies,
+        diagnostics: outcome.diagnostics,
         limitations,
     }
 }
