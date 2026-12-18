@@ -60,15 +60,15 @@ in
   classify =
     files:
     let
-      failureTestFiles = builtins.filter (path: lib.hasSuffix failureTestSuffix (baseNameOf path)) files;
-      moduleSuiteFiles = builtins.filter (path: lib.hasSuffix moduleSuiteSuffix (baseNameOf path)) files;
-      testFiles = builtins.filter (
-        path:
-        lib.hasSuffix testSuffix (baseNameOf path) && !lib.hasSuffix failureTestSuffix (baseNameOf path)
-      ) files;
+      hasSuffix = suffix: path: lib.hasSuffix suffix (baseNameOf path);
+      tests = builtins.partition (hasSuffix failureTestSuffix) (
+        builtins.filter (hasSuffix testSuffix) files
+      );
     in
     {
-      inherit moduleSuiteFiles failureTestFiles testFiles;
+      testFiles = tests.wrong;
+      failureTestFiles = tests.right;
+      moduleSuiteFiles = builtins.filter (hasSuffix moduleSuiteSuffix) files;
     };
 
   checkName = path: "${testStem path}-tests";
