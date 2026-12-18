@@ -251,9 +251,10 @@ async function collect(sourceRoot, bundle, metafile) {
   }
 
   const comments = bundledCommentPackages(bundle);
-  const metafilePaths = [...sourcePackages.keys()].sort(compareAscii);
-  const commentPaths = [...comments.keys()].sort(compareAscii);
-  if (JSON.stringify(metafilePaths) !== JSON.stringify(commentPaths)) {
+  if (
+    comments.size !== sourcePackages.size ||
+    [...sourcePackages.keys()].some((lockPath) => !comments.has(lockPath))
+  ) {
     throw new Error("esbuild metafile and bundled source comments disagree");
   }
   for (const [lockPath, owner] of sourcePackages) {
@@ -305,8 +306,8 @@ async function collect(sourceRoot, bundle, metafile) {
       inputCount: owner.inputCount,
       files: await licenseFiles(sourceRoot, owner.packageRoot),
     };
-    const previous = packages.get(key);
-    if (previous && JSON.stringify(previous) !== JSON.stringify(item)) {
+    // Each owner already represents a distinct lock path.
+    if (packages.has(key)) {
       throw new Error(`inconsistent duplicate package metadata: ${key}`);
     }
     packages.set(key, item);
@@ -391,9 +392,6 @@ async function main() {
   }
   const metafile = JSON.parse(metafileRaw.toString("utf8"));
   const evidence = await collect(sourceRoot, rebuiltBundle.toString("utf8"), metafile);
-  if (evidence.packages.length === 0) {
-    throw new Error("no production dependencies were discovered");
-  }
   const rendered = render(evidence.packages, revision);
   if (Buffer.byteLength(rendered) > MAX_OUTPUT_BYTES) {
     throw new Error(`generated notice exceeds ${MAX_OUTPUT_BYTES} bytes`);
