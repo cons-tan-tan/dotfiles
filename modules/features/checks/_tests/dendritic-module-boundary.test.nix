@@ -24,15 +24,6 @@ let
     in
     builtins.isFunction value || (builtins.isAttrs value && builtins.attrNames value != [ ]);
   architectureSourceFiles = [ (repoRoot + "/flake.nix") ] ++ allNixFiles;
-  matchingFilesBy =
-    files: predicate:
-    builtins.concatMap (
-      path:
-      let
-        contents = builtins.readFile path;
-      in
-      lib.optional (predicate contents) (relativePath path)
-    ) files;
   sanitizeNixSource =
     source:
     let
@@ -76,13 +67,14 @@ let
           else
             emit blank { }
         else if accumulator.state == "indented-string" then
-          if token.character == "'" && token.nextCharacter == "'" && !escapedIndentedCharacter then
-            emit blank {
-              state = "normal";
-              skip = 1;
-            }
-          else if token.character == "'" && token.nextCharacter == "'" && escapedIndentedCharacter then
-            emit blank { skip = 2; }
+          if token.character == "'" && token.nextCharacter == "'" then
+            if escapedIndentedCharacter then
+              emit blank { skip = 2; }
+            else
+              emit blank {
+                state = "normal";
+                skip = 1;
+              }
           else
             emit blank { }
         else if token.character == "#" then
@@ -133,9 +125,16 @@ let
           ]
           (sanitizeNixSource contents);
     in
-    builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
-    != null;
-  broadUnfreePolicyFiles = matchingFilesBy productionArchitectureSourceFiles hasBroadUnfreePolicy;
+    # Sanitizing only blanks characters, so an absent key cannot appear later.
+    lib.hasInfix "allowUnfree" contents
+    &&
+      builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
+      != null;
+  broadUnfreePolicyFiles = map relativePath (
+    builtins.filter (
+      path: hasBroadUnfreePolicy (builtins.readFile path)
+    ) productionArchitectureSourceFiles
+  );
 in
 {
   testBatsSourcesStayWithFeatureOwner = {
@@ -187,6 +186,9 @@ in
       ("option = \"allow" + "Unfree = true;\";")
       ("/* allow" + "Unfree = true; */")
       ("allow" + "UnfreePredicate = package: package.pname == \"example\";")
+      "unrelated = true;"
+      "script = ''allowUnfree = true;'';"
+      "script = ''example''; allowUnfree /* policy */ = true;"
     ];
     expected = [
       true
@@ -198,6 +200,9 @@ in
       false
       false
       false
+      false
+      false
+      true
     ];
   };
 }
