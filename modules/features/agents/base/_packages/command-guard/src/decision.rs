@@ -1179,8 +1179,6 @@ fn allexport_error() -> GuardError {
 }
 
 fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>> {
-    let value_options = BTreeSet::from(["-u", "--unset"]);
-    let flag_options = BTreeSet::from(["-i", "--ignore-environment", "-0", "--null", "--debug"]);
     let mut index = 0;
     let mut directory = None;
     while let Some(word) = words.get(index) {
@@ -1207,11 +1205,15 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
             index += 1;
             continue;
         }
-        if flag_options.contains(value) || value.starts_with("--unset=") {
+        if matches!(
+            value,
+            "-i" | "--ignore-environment" | "-0" | "--null" | "--debug"
+        ) || value.starts_with("--unset=")
+        {
             index += 1;
             continue;
         }
-        if value_options.contains(value) {
+        if matches!(value, "-u" | "--unset") {
             require_static_value(words, index + 1, "env option value")?;
             index += 2;
             continue;
@@ -1232,7 +1234,7 @@ fn unwrap_env(words: &[Word]) -> Result<Option<(SimpleCommand, Option<String>)>>
 }
 
 fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
-    let long_value_options = BTreeSet::from([
+    const LONG_VALUE_OPTIONS: &[&str] = &[
         "--user",
         "--group",
         "--host",
@@ -1243,89 +1245,49 @@ fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
         "--chdir",
         "--role",
         "--type",
-    ]);
-    let terminal_action_options = BTreeSet::from([
-        "-V",
-        "--version",
-        "--help",
-        "-l",
-        "--list",
-        "-v",
-        "--validate",
-        "-K",
-        "--remove-timestamp",
-    ]);
-    let command_modifier_options = BTreeSet::from(["-k", "--reset-timestamp"]);
-    let long_flags = BTreeSet::from([
-        "--non-interactive",
-        "--preserve-env",
-        "--set-home",
-        "--stdin",
-        "--background",
-        "--preserve-groups",
-        "--login",
-        "--shell",
-    ]);
+    ];
     let mut index = 0;
     let mut shell_mode = false;
     while let Some(word) = words.get(index) {
         let value = static_word(word, "sudo option or executable")?;
-        if value == "--" {
-            index += 1;
-            break;
-        }
-        if terminal_action_options.contains(value) {
-            return Ok(SudoInvocation::None);
-        }
-        if command_modifier_options.contains(value) {
-            index += 1;
-            continue;
-        }
-        if long_value_options.contains(value) {
-            require_static_value(words, index + 1, "sudo option value")?;
-            index += 2;
-            continue;
-        }
-        if value == "--preserve-env" || value.starts_with("--preserve-env=") {
-            index += 1;
-            continue;
-        }
-        if let Some((name, _)) = value.split_once('=')
-            && long_value_options.contains(name)
-        {
-            index += 1;
-            continue;
-        }
-        if long_flags.contains(value) {
-            shell_mode |= matches!(value, "--login" | "--shell");
-            index += 1;
-            continue;
-        }
-        if is_assignment(value) {
-            reject_shell_init_assignment(value, "sudo")?;
-            index += 1;
-            continue;
-        }
-        if value.starts_with("--") {
-            return Err(GuardError::Policy(format!(
-                "unsupported sudo option {value}"
-            )));
-        }
-        if value.starts_with('-') {
-            let effects = sudo_short_option_effects(value)?;
-            if effects.no_execution {
+        match value {
+            "--" => {
+                index += 1;
+                break;
+            }
+            "--version" | "--help" | "--list" | "--validate" | "--remove-timestamp" => {
                 return Ok(SudoInvocation::None);
             }
-            shell_mode |= effects.shell_mode;
-            if effects.consumes_next {
+            "--login" | "--shell" => shell_mode = true,
+            "--non-interactive" | "--preserve-env" | "--set-home" | "--stdin" | "--background"
+            | "--preserve-groups" | "--reset-timestamp" => {}
+            _ if LONG_VALUE_OPTIONS.contains(&value) => {
                 require_static_value(words, index + 1, "sudo option value")?;
-                index += 2;
-            } else {
                 index += 1;
             }
-            continue;
+            _ if value.split_once('=').is_some_and(|(name, _)| {
+                name == "--preserve-env" || LONG_VALUE_OPTIONS.contains(&name)
+            }) => {}
+            _ if is_assignment(value) => reject_shell_init_assignment(value, "sudo")?,
+            _ if value.starts_with("--") => {
+                return Err(GuardError::Policy(format!(
+                    "unsupported sudo option {value}"
+                )));
+            }
+            _ if value.starts_with('-') => {
+                let effects = sudo_short_option_effects(value)?;
+                if effects.no_execution {
+                    return Ok(SudoInvocation::None);
+                }
+                shell_mode |= effects.shell_mode;
+                if effects.consumes_next {
+                    require_static_value(words, index + 1, "sudo option value")?;
+                    index += 1;
+                }
+            }
+            _ => break,
         }
-        break;
+        index += 1;
     }
     let remaining = &words[index..];
     if shell_mode {
@@ -1373,10 +1335,10 @@ fn sudo_short_option_effects(value: &str) -> Result<SudoShortEffects> {
         .strip_prefix('-')
         .filter(|value| !value.is_empty())
         .ok_or_else(|| GuardError::Policy("invalid sudo short option".to_owned()))?;
-    let mut characters = options.char_indices().peekable();
+    let mut characters = options.chars().peekable();
     let mut no_execution = false;
     let mut shell_mode = false;
-    while let Some((_, option)) = characters.next() {
+    while let Some(option) = characters.next() {
         if matches!(option, 'K' | 'V' | 'l' | 'v') {
             no_execution = true;
             continue;
@@ -1818,24 +1780,15 @@ fn decode_static_fd_template(mut value: &str) -> Option<String> {
 }
 
 fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
-    let long_value_options = BTreeSet::from([
+    const LONG_VALUE_OPTIONS: &[&str] = &[
         "--arg-file",
         "--delimiter",
         "--max-args",
         "--max-chars",
         "--max-procs",
         "--process-slot-var",
-    ]);
-    let long_optional_value_options = BTreeSet::from(["--eof", "--max-lines", "--replace"]);
-    let long_flags = BTreeSet::from([
-        "--exit",
-        "--interactive",
-        "--no-run-if-empty",
-        "--null",
-        "--open-tty",
-        "--show-limits",
-        "--verbose",
-    ]);
+    ];
+    const LONG_OPTIONAL_VALUE_OPTIONS: &[&str] = &["--eof", "--max-lines"];
     let mut index = 0;
     let mut replacement = None;
     while let Some(word) = words.get(index) {
@@ -1883,17 +1836,27 @@ fn unwrap_xargs(words: &[Word]) -> Result<Option<SimpleCommand>> {
                     .to_owned(),
             ));
         }
-        if long_flags.contains(value) || long_optional_value_options.contains(value) {
+        if matches!(
+            value,
+            "--exit"
+                | "--interactive"
+                | "--no-run-if-empty"
+                | "--null"
+                | "--open-tty"
+                | "--show-limits"
+                | "--verbose"
+        ) || LONG_OPTIONAL_VALUE_OPTIONS.contains(&value)
+        {
             index += 1;
             continue;
         }
-        if long_value_options.contains(value) {
+        if LONG_VALUE_OPTIONS.contains(&value) {
             require_static_value(words, index + 1, "xargs option value")?;
             index += 2;
             continue;
         }
         if let Some((name, _)) = value.split_once('=')
-            && (long_value_options.contains(name) || long_optional_value_options.contains(name))
+            && (LONG_VALUE_OPTIONS.contains(&name) || LONG_OPTIONAL_VALUE_OPTIONS.contains(&name))
         {
             index += 1;
             continue;
@@ -1937,8 +1900,8 @@ fn xargs_short_option_consumes_next(value: &str) -> Result<bool> {
         .strip_prefix('-')
         .filter(|value| !value.is_empty())
         .ok_or_else(|| GuardError::Policy("invalid xargs short option".to_owned()))?;
-    let mut characters = options.char_indices().peekable();
-    while let Some((_, option)) = characters.next() {
+    let mut characters = options.chars().peekable();
+    while let Some(option) = characters.next() {
         if matches!(option, '0' | 'p' | 'r' | 't' | 'x') {
             continue;
         }
