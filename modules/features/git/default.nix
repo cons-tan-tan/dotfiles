@@ -1,9 +1,18 @@
 let
-  gitSettings =
-    { lib, pkgs }:
-    rec {
-      signingKey = "6250E02A31E09AFE";
+  openpgpSigning = {
+    format = "openpgp";
+    key = "6250E02A31E09AFE";
+    signByDefault = true;
+  };
 
+  gitConfig =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
       commitTemplate = pkgs.writeText "git-commit-template" ''
 
         # prefix(optional scope): description
@@ -56,114 +65,83 @@ let
         ".apdisk"
       ];
 
-      mkSettings =
-        {
-          forWindows ? false,
-          windowsUsername ? null,
-        }:
-        {
-          user = {
-            name = "cons-tan-tan";
-            email = "132136681+cons-tan-tan@users.noreply.github.com";
-          };
-          core = {
-            editor = if forWindows then "zed --wait" else lib.getExe pkgs.neovim;
-            autocrlf = if forWindows then "true" else "input";
-          };
-          init.defaultBranch = "main";
-          commit = {
-            cleanup = "strip";
-            template =
-              if forWindows then
-                "C:/Users/${windowsUsername}/.gitconfig.d/commit-template"
-              else
-                "${commitTemplate}";
-          };
-          gpg = lib.optionalAttrs forWindows {
-            program = "C:/Program Files/GnuPG/bin/gpg.exe";
-          };
-          wt.basedir = ".worktrees";
-          url."https://github.com/".insteadOf = [
-            "git@github.com:"
-            "ssh://git@github.com/"
+      settings = {
+        user = {
+          name = "cons-tan-tan";
+          email = "132136681+cons-tan-tan@users.noreply.github.com";
+        };
+        core = {
+          editor = lib.getExe pkgs.neovim;
+          autocrlf = "input";
+        };
+        init.defaultBranch = "main";
+        commit = {
+          cleanup = "strip";
+          template = toString commitTemplate;
+        };
+        gpg = { };
+        wt.basedir = ".worktrees";
+        url."https://github.com/".insteadOf = [
+          "git@github.com:"
+          "ssh://git@github.com/"
+        ];
+      };
+
+      # Integrated WSL adds SSH signing to programs.git.settings. Windows uses Gpg4win.
+      windowsSettings = lib.recursiveUpdate settings {
+        user.signingkey = openpgpSigning.key;
+        core = {
+          editor = "zed --wait";
+          autocrlf = "true";
+        };
+        commit = {
+          template = "C:/Users/${config.dotfiles.platform.windows.username}/.gitconfig.d/commit-template";
+          gpgsign = openpgpSigning.signByDefault;
+        };
+        tag.gpgsign = openpgpSigning.signByDefault;
+        gpg = {
+          program = "C:/Program Files/GnuPG/bin/gpg.exe";
+          inherit (openpgpSigning) format;
+        };
+      };
+      gitIni = pkgs.writeText "windows-gitconfig" (lib.generators.toGitINI windowsSettings);
+      gitIgnore = pkgs.writeText "windows-gitignore-global" (lib.concatStringsSep "\n" ignores);
+    in
+    {
+      home.packages = [ pkgs.git-cliff ];
+      programs.git = {
+        enable = true;
+        inherit settings ignores;
+      };
+
+      dotfiles.windows.deployments = lib.mkIf config.dotfiles.platform.windows.enable {
+        git = {
+          directories = [
+            ".gitconfig.d"
+            ".config/git"
+          ];
+          files = [
+            {
+              source = toString gitIni;
+              destination = ".gitconfig";
+            }
+            {
+              source = toString commitTemplate;
+              destination = ".gitconfig.d/commit-template";
+            }
+            {
+              source = toString gitIgnore;
+              destination = ".config/git/ignore";
+            }
           ];
         };
+      };
     };
 in
 {
   flake.modules.homeManager.git = {
     key = "modules/features/git/default.nix#homeManager.git";
-    imports = [
-      (
-        { lib, pkgs, ... }:
-        let
-          gitLib = gitSettings { inherit lib pkgs; };
-        in
-        {
-          home.packages = [ pkgs.git-cliff ];
-
-          programs.git = {
-            enable = true;
-            settings = gitLib.mkSettings { };
-            inherit (gitLib) ignores;
-          };
-        }
-      )
-
-      ({ config, lib, ... }: {
-        config = lib.mkIf config.dotfiles.platform.windows.enable (
-          let
-            pkgs = config._module.args.pkgs;
-            gitLib = gitSettings { inherit lib pkgs; };
-            windowsCfg = gitLib.mkSettings {
-              forWindows = true;
-              windowsUsername = config.dotfiles.platform.windows.username;
-            };
-            gitIni = pkgs.writeText "windows-gitconfig" (
-              lib.generators.toGitINI (
-                windowsCfg
-                // {
-                  user = windowsCfg.user // {
-                    signingkey = gitLib.signingKey;
-                  };
-                  commit = windowsCfg.commit // {
-                    gpgsign = true;
-                  };
-                  tag.gpgsign = true;
-                  gpg = windowsCfg.gpg // {
-                    format = "openpgp";
-                  };
-                }
-              )
-            );
-            gitIgnore = pkgs.writeText "windows-gitignore-global" (lib.concatStringsSep "\n" gitLib.ignores);
-          in
-          {
-            dotfiles.windows.deployments.git = {
-              directories = [
-                ".gitconfig.d"
-                ".config/git"
-              ];
-              files = [
-                {
-                  source = toString gitIni;
-                  destination = ".gitconfig";
-                }
-                {
-                  source = toString gitLib.commitTemplate;
-                  destination = ".gitconfig.d/commit-template";
-                }
-                {
-                  source = toString gitIgnore;
-                  destination = ".config/git/ignore";
-                }
-              ];
-            };
-          }
-        );
-      })
-
-    ];
+    imports = [ gitConfig ];
     dotfiles.cliTools = [
       {
         id = "git";
@@ -186,15 +164,8 @@ in
     ];
   };
 
-  flake.modules.homeManager.git-signing-openpgp =
-    { lib, pkgs, ... }:
-    {
-      key = "modules/features/git/default.nix#homeManager.git-signing-openpgp";
-
-      programs.git.signing = {
-        format = "openpgp";
-        key = (gitSettings { inherit lib pkgs; }).signingKey;
-        signByDefault = true;
-      };
-    };
+  flake.modules.homeManager.git-signing-openpgp = {
+    key = "modules/features/git/default.nix#homeManager.git-signing-openpgp";
+    programs.git.signing = openpgpSigning;
+  };
 }
