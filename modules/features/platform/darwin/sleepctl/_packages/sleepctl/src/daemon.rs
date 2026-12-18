@@ -1441,14 +1441,13 @@ mod tests {
         }
     }
 
+    const ACQUIRE: Request = Request::Acquire {
+        duration_ms: 60_000,
+    };
+
     #[track_caller]
     fn acquire_lease(client: &mut UnixStream) -> String {
-        match send_request(
-            client,
-            Request::Acquire {
-                duration_ms: 60_000,
-            },
-        ) {
+        match send_request(client, ACQUIRE) {
             Reply::LeaseAccepted { lease_id } => lease_id,
             reply => panic!("expected lease acceptance, got {reply:?}"),
         }
@@ -1939,6 +1938,47 @@ mod tests {
             worker.join().unwrap().unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn connections_can_only_renew_and_release_their_own_lease() {
+        let power = Arc::new(FakePower::new(false, false));
+        let manager = Arc::new(Manager::new(power.clone(), nominal_thermal()).unwrap());
+        let (mut owner, first) = start_handler(manager.clone());
+        let (mut other, second) = start_handler(manager);
+        let lease_id = acquire_lease(&mut owner);
+        let other_id = acquire_lease(&mut other);
+
+        assert!(matches!(
+            send_request(&mut owner, ACQUIRE),
+            Reply::Error { code, .. } if code == "duplicate_acquire"
+        ));
+        for request in [
+            Request::Heartbeat {
+                lease_id: lease_id.clone(),
+            },
+            Request::Release {
+                lease_id: lease_id.clone(),
+            },
+        ] {
+            assert!(matches!(
+                send_request(&mut other, request),
+                Reply::Error { code, .. } if code == "lease_not_owned"
+            ));
+        }
+        assert_eq!(
+            send_request(&mut owner, Request::Heartbeat { lease_id }),
+            Reply::HeartbeatAck
+        );
+        assert_eq!(
+            send_request(&mut other, Request::Release { lease_id: other_id }),
+            Reply::Released
+        );
+        assert!(power.disabled.load(Ordering::SeqCst));
+        drop((owner, other));
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        assert!(!power.disabled.load(Ordering::SeqCst));
     }
 
     #[test]
