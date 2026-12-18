@@ -6,18 +6,13 @@
   platforms,
 }:
 let
-  # Run Herdr's native installer in the sandbox and copy out the generated
-  # artifact. extraInstall handles targets with an additional file.
+  # Let Herdr generate its native hooks in a throwaway home.
   mkIntegration =
     {
       target,
       description,
       homeDir,
-      outDir ? null,
-      srcPath,
-      destPath,
-      mode,
-      extraInstall ? "",
+      files,
     }:
     runCommand "herdr-${target}-integration-${version}"
       {
@@ -30,10 +25,11 @@ let
       }
       ''
         home="$NIX_BUILD_TOP/home"
-        mkdir -p "$home/${homeDir}" ${lib.optionalString (outDir != null) ''"$out/${outDir}"''}
+        mkdir -p "$home/${homeDir}"
         HOME="$home" XDG_CONFIG_HOME="$home/.config" ${herdr}/bin/herdr integration install ${target} >/dev/null
-        install -Dm${mode} "$home/${srcPath}" "$out/${destPath}"
-        ${extraInstall}
+        ${lib.concatMapAttrsStringSep "\n" (path: mode: ''
+          install -Dm${mode} "$home/${homeDir}/${path}" "$out/${path}"
+        '') files}
       '';
 in
 {
@@ -41,29 +37,23 @@ in
     target = "claude";
     description = "Herdr Claude Code native session restore integration hook";
     homeDir = ".claude";
-    outDir = "hooks";
-    srcPath = ".claude/hooks/herdr-agent-state.sh";
-    destPath = "hooks/herdr-agent-state.sh";
-    mode = "755";
-    extraInstall = ''cp "$home/.claude/settings.json" "$out/settings.json"'';
+    files = {
+      "hooks/herdr-agent-state.sh" = "755";
+      "settings.json" = "644";
+    };
   };
 
   codex = mkIntegration {
     target = "codex";
     description = "Herdr Codex native session restore integration hook";
     homeDir = ".codex";
-    srcPath = ".codex/herdr-agent-state.sh";
-    destPath = "herdr-agent-state.sh";
-    mode = "755";
+    files."herdr-agent-state.sh" = "755";
   };
 
   pi = mkIntegration {
     target = "pi";
     description = "Herdr Pi native agent state extension";
-    homeDir = ".pi/agent/extensions";
-    outDir = "extensions";
-    srcPath = ".pi/agent/extensions/herdr-agent-state.ts";
-    destPath = "extensions/herdr-agent-state.ts";
-    mode = "644";
+    homeDir = ".pi/agent";
+    files."extensions/herdr-agent-state.ts" = "644";
   };
 }
