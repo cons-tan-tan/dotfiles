@@ -288,7 +288,7 @@ fn assess_simple(
             "the executable name is dynamic".to_owned(),
         ));
     };
-    let basename = executable_basename(executable);
+    let basename = shell::executable_basename(executable);
 
     let scoped_functions = scopes
         .immediate
@@ -714,7 +714,7 @@ fn normalize_pipeline_command(
         return Ok(None);
     };
     let executable = static_word(first, "pipeline executable")?;
-    let basename = executable_basename(executable);
+    let basename = shell::executable_basename(executable);
     if context == ExecutionContext::Shell
         && resolve_shell_function(command, executable, functions).is_some()
     {
@@ -805,7 +805,7 @@ fn normalized_words(command: &SimpleCommand) -> Result<Vec<Option<String>>> {
         .iter()
         .enumerate()
         .map(|(index, word)| match word.static_value() {
-            Some(value) if index == 0 => Ok(Some(executable_basename(value).to_owned())),
+            Some(value) if index == 0 => Ok(Some(shell::executable_basename(value).to_owned())),
             Some(value) => Ok(Some(value.to_owned())),
             None if index == 0 => Err(GuardError::Policy(
                 "the executable name is dynamic".to_owned(),
@@ -951,10 +951,6 @@ fn render_findings(findings: &[Finding], kind: FindingKind) -> String {
             .collect::<Vec<_>>()
             .join(" "),
     )
-}
-
-fn executable_basename(executable: &str) -> &str {
-    executable.rsplit('/').next().unwrap_or(executable)
 }
 
 fn synthetic_from(words: &[Word]) -> Option<SimpleCommand> {

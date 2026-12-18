@@ -55,6 +55,10 @@ impl Word {
         }
     }
 
+    fn projected_value(&self) -> &str {
+        self.static_value().unwrap_or("__AGENT_DYNAMIC_WORD__")
+    }
+
     pub fn may_split(&self) -> bool {
         self.expansion_cardinality == ExpansionCardinality::MaySplit
     }
@@ -72,12 +76,7 @@ impl Redirect {
         let mut projection = Projection::default();
         projection.push_piece(&self.operator, OriginRole::Operator, false);
         if let Some(destination) = &self.destination {
-            projection.push_token(
-                destination
-                    .static_value()
-                    .unwrap_or("__AGENT_DYNAMIC_WORD__"),
-                OriginRole::Argument,
-            );
+            projection.push_token(destination.projected_value(), OriginRole::Argument);
         }
         projection
     }
@@ -98,6 +97,10 @@ pub struct SimpleCommand {
     pub source: Range<usize>,
 }
 
+pub(crate) fn executable_basename(executable: &str) -> &str {
+    executable.rsplit('/').next().unwrap_or(executable)
+}
+
 impl SimpleCommand {
     pub fn synthetic(words: impl IntoIterator<Item = String>) -> Self {
         Self {
@@ -113,53 +116,32 @@ impl SimpleCommand {
 
     pub fn projection(&self) -> Projection {
         let mut projection = Projection::default();
-        // Mirror Shellfirm's private PATH_COMMANDS so origin checks use normalized paths.
-        let normalize_paths =
-            self.words
-                .first()
-                .and_then(Word::static_value)
-                .is_some_and(|executable| {
-                    matches!(
-                        executable.rsplit('/').next().unwrap_or(executable),
-                        "rm" | "rmdir"
-                            | "chmod"
-                            | "chown"
-                            | "chgrp"
-                            | "mv"
-                            | "find"
-                            | "shred"
-                            | "unlink"
-                            | "srm"
-                    )
-                });
-        for (index, word) in self.words.iter().enumerate() {
-            let value = word.static_value().unwrap_or("__AGENT_DYNAMIC_WORD__");
-            // Shellfirm's rules match executable basenames, including absolute paths.
-            let value = if index == 0 {
-                value.rsplit('/').next().unwrap_or(value)
-            } else {
-                value
-            };
-            let normalized =
-                (normalize_paths && index > 0).then(|| shellfirm::parser::normalize_path(value));
-            projection.push_token(
-                normalized.as_deref().unwrap_or(value),
-                if index == 0 {
-                    OriginRole::Executable
-                } else {
-                    OriginRole::Argument
-                },
+        if let Some((executable, args)) = self.words.split_first() {
+            let basename = executable_basename(executable.projected_value());
+            projection.push_token(basename, OriginRole::Executable);
+            // Mirror Shellfirm's private PATH_COMMANDS so origin checks use normalized paths.
+            let normalize_paths = matches!(
+                basename,
+                "rm" | "rmdir"
+                    | "chmod"
+                    | "chown"
+                    | "chgrp"
+                    | "mv"
+                    | "find"
+                    | "shred"
+                    | "unlink"
+                    | "srm"
             );
+            for word in args {
+                let value = word.projected_value();
+                let normalized = normalize_paths.then(|| shellfirm::parser::normalize_path(value));
+                projection.push_token(normalized.as_deref().unwrap_or(value), OriginRole::Argument);
+            }
         }
         for redirect in &self.redirects {
             projection.push_piece(&redirect.operator, OriginRole::Operator, true);
             if let Some(destination) = &redirect.destination {
-                projection.push_token(
-                    destination
-                        .static_value()
-                        .unwrap_or("__AGENT_DYNAMIC_WORD__"),
-                    OriginRole::Argument,
-                );
+                projection.push_token(destination.projected_value(), OriginRole::Argument);
             }
         }
         projection

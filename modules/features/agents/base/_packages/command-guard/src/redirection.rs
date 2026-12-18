@@ -2,7 +2,7 @@ use std::{fs, io::ErrorKind, path::Path};
 
 use crate::{
     error::{GuardError, Result},
-    shell::{ParsedShell, Redirect, Word},
+    shell::{self, ParsedShell, Redirect, Word},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,8 +71,7 @@ fn explicitly_empties_file(words: &[Word], depth: usize, max_decode_depth: usize
     let Some(executable) = executable.static_value() else {
         return Ok(false);
     };
-    let basename = executable.rsplit('/').next().unwrap_or(executable);
-    match basename {
+    match shell::executable_basename(executable) {
         // The shell builtins intentionally produce no output regardless of arguments.
         ":" | "true" | "false" => Ok(true),
         "command" => command_builtin_empties_file(args, depth + 1, max_decode_depth),
