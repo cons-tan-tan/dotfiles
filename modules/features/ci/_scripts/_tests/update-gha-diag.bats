@@ -535,6 +535,20 @@ SH
     >"$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
 }
 
+run_updater() {
+  run env \
+    PATH="$MOCK_BIN:$PATH" \
+    REPO_ROOT="$REPO_ROOT" \
+    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
+    TOOL_FIXTURE="$TOOL_FIXTURE" \
+    METADATA_FIXTURE="$METADATA_FIXTURE" \
+    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
+    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
+    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
+    ARCHIVE="$ARCHIVE" \
+    "$@" "$BASH_BIN" "$UPDATE_SCRIPT"
+}
+
 @test "updater regenerates verified notices idempotently" {
   make_update_fixture
   local output_files=(
@@ -544,19 +558,8 @@ SH
     "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/third-party-licenses.json"
     "$REPO_ROOT/modules/features/ci/_packages/gha-diag/language-server.json"
   )
-  local test_path="$MOCK_BIN:$PATH"
 
-  run env \
-    PATH="$test_path" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -eq 0 ]
   [ "$(jq -r '.version' "${output_files[4]}")" = "$TEST_VERSION" ]
@@ -567,17 +570,7 @@ SH
   [ "$(jq -r '.schemaVersion' "${output_files[3]}")" = 'gha-diag-node-licenses-v2' ]
   sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/first-hashes"
 
-  run env \
-    PATH="$test_path" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -eq 0 ]
   sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/second-hashes"
@@ -590,17 +583,7 @@ SH
     >"$BATS_TEST_TMPDIR/archive/package/dist/cli.bundle.cjs"
   tar -czf "$ARCHIVE" -C "$BATS_TEST_TMPDIR/archive" package
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"language server bundle exceeds the 16 MiB extraction limit"* ]]
@@ -637,19 +620,7 @@ exec "$REAL_MV" "$@"
 SH
   chmod +x "$MOCK_BIN/mv"
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    GHA_DIAG_FAIL_COMMIT=true \
-    REAL_MV="$real_mv" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater GHA_DIAG_FAIL_COMMIT=true REAL_MV="$real_mv"
 
   [ "$status" -eq 75 ]
   sha256sum "${output_files[@]}" >"$BATS_TEST_TMPDIR/after-failure"
@@ -677,19 +648,7 @@ exec "$REAL_MV" "$@"
 SH
   chmod +x "$MOCK_BIN/mv"
 
-  run env \
-    PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
-    TOOL_FIXTURE="$TOOL_FIXTURE" \
-    METADATA_FIXTURE="$METADATA_FIXTURE" \
-    TEST_GIT_HEAD="$TEST_GIT_HEAD" \
-    FIXTURE_BUNDLE="$FIXTURE_BUNDLE" \
-    FIXTURE_METAFILE="$FIXTURE_METAFILE" \
-    ARCHIVE="$ARCHIVE" \
-    GHA_DIAG_SIGNAL_AFTER_RENAME=true \
-    REAL_MV="$real_mv" \
-    "$BASH_BIN" "$UPDATE_SCRIPT"
+  run_updater GHA_DIAG_SIGNAL_AFTER_RENAME=true REAL_MV="$real_mv"
 
   [ "$status" -eq 143 ]
   cmp "$FIXTURE_BUNDLE" "$package_dir/vendor/cli.bundle.cjs"
