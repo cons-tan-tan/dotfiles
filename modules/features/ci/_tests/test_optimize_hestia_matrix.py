@@ -336,6 +336,23 @@ class MatrixBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "representative is not scheduled"):
             matrix_assignments([unscheduled])
 
+    def run_optimizer(self, original, **overrides):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
+            env = {
+                "HESTIA_MATRIX": json.dumps(original),
+                "HESTIA_ANY_JOBS": "true" if original["include"] else "false",
+                "SYSTEM": "x86_64-linux",
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                **overrides,
+            }
+            with patch.dict(os.environ, env, clear=True):
+                main()
+            matrix = json.loads(output.read_text().removeprefix("matrix="))
+            return matrix, summary.read_text()
+
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}
         failures = [
@@ -346,67 +363,30 @@ class MatrixBoundaryTests(unittest.TestCase):
         for failure in failures:
             with (
                 self.subTest(failure=failure),
-                tempfile.TemporaryDirectory() as directory,
+                patch(
+                    "optimize_hestia_matrix.collect_group_plans", side_effect=failure
+                ),
+                patch("sys.stdout", new=StringIO()),
             ):
-                output = Path(directory) / "output"
-                summary = Path(directory) / "summary"
-                with (
-                    patch.dict(
-                        os.environ,
-                        {
-                            "HESTIA_MATRIX": json.dumps(original),
-                            "HESTIA_ANY_JOBS": "true",
-                            "SYSTEM": "x86_64-linux",
-                            "GITHUB_OUTPUT": str(output),
-                            "GITHUB_STEP_SUMMARY": str(summary),
-                        },
-                        clear=True,
-                    ),
-                    patch(
-                        "optimize_hestia_matrix.collect_group_plans",
-                        side_effect=failure,
-                    ),
-                    patch("sys.stdout", new=StringIO()),
-                ):
-                    main()
-                self.assertEqual(
-                    json.loads(output.read_text().removeprefix("matrix=")), original
-                )
-                self.assertIn("Status: fallback", summary.read_text())
+                matrix, summary = self.run_optimizer(original)
+                self.assertEqual(matrix, original)
+                self.assertIn("Status: fallback", summary)
 
     def test_summary_measures_collection_and_grouping(self):
         original = {"include": [row("first", 1), row("second", 2)]}
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "output"
-            summary = Path(directory) / "summary"
-            with (
-                patch.dict(
-                    os.environ,
-                    {
-                        "HESTIA_MATRIX": json.dumps(original),
-                        "HESTIA_ANY_JOBS": "true",
-                        "SYSTEM": "x86_64-linux",
-                        "GITHUB_OUTPUT": str(output),
-                        "GITHUB_STEP_SUMMARY": str(summary),
-                        "MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS": "1",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "optimize_hestia_matrix.collect_group_plans",
-                    return_value=[frozenset({"shared"})] * 2,
-                ) as collect,
-                patch(
-                    "optimize_hestia_matrix.time.monotonic", side_effect=[10.0, 10.125]
-                ),
-            ):
-                main()
-            self.assertEqual(collect.call_args.kwargs["min_shared_derivations"], 1)
-            self.assertEqual(
-                len(json.loads(output.read_text().removeprefix("matrix="))["include"]),
-                1,
+        with (
+            patch(
+                "optimize_hestia_matrix.collect_group_plans",
+                return_value=[frozenset({"shared"})] * 2,
+            ) as collect,
+            patch("optimize_hestia_matrix.time.monotonic", side_effect=[10.0, 10.125]),
+        ):
+            matrix, summary = self.run_optimizer(
+                original, MATRIX_OPTIMIZER_MIN_SHARED_DERIVATIONS="1"
             )
-            self.assertIn("Planning and grouping: 125 ms", summary.read_text())
+        self.assertEqual(collect.call_args.kwargs["min_shared_derivations"], 1)
+        self.assertEqual(len(matrix["include"]), 1)
+        self.assertIn("Planning and grouping: 125 ms", summary)
 
 
 if __name__ == "__main__":
