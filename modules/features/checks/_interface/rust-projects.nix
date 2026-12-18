@@ -27,6 +27,7 @@ let
       name,
       root,
       package ? pkgs.callPackage root { },
+      clippyPackage ? package,
       ciTargets ? ciCheck.targets.both "rust-and-bats",
       enabled ? true,
       clippyFlags ? [
@@ -55,7 +56,8 @@ let
       clippyVariants = [
         {
           checkName = name;
-          inherit package clippyFlags;
+          package = clippyPackage;
+          inherit clippyFlags;
         }
       ];
     };
