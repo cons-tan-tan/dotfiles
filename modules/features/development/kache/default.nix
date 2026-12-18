@@ -27,7 +27,7 @@
       };
 
       # The Cargo shim holds the target lock even when every crate is fresh.
-      home.file."${shims}/cargo".source = "${kache}/bin/kache";
+      home.file."${shims}/cargo".source = exe;
       home.file."${shims}/.kache-shims".text = "";
       home.sessionPath = [ "${config.home.homeDirectory}/${shims}" ];
 
