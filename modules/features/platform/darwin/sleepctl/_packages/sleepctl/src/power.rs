@@ -168,12 +168,7 @@ impl<R: CommandRunner> PowerController for SystemPowerController<R> {
     }
 
     fn sleep_disabled(&self) -> io::Result<bool> {
-        let output = checked_fixed_output(
-            &self.runner,
-            IOREG,
-            &["-r", "-k", "SleepDisabled", "-d", "4"],
-        )?;
-        parse_sleep_disabled(&String::from_utf8_lossy(&output.stdout))
+        read_ioreg_boolean(&self.runner, "SleepDisabled")
     }
 
     fn set_sleep_disabled(&self, disabled: bool) -> io::Result<()> {
@@ -197,12 +192,7 @@ impl<R: CommandRunner> PowerController for SystemPowerController<R> {
     }
 
     fn lid_closed(&self) -> io::Result<bool> {
-        let output = checked_fixed_output(
-            &self.runner,
-            IOREG,
-            &["-r", "-k", "AppleClamshellState", "-d", "4"],
-        )?;
-        parse_lid_closed(&String::from_utf8_lossy(&output.stdout))
+        read_ioreg_boolean(&self.runner, "AppleClamshellState")
     }
 
     fn sleep_now(&self) -> io::Result<()> {
@@ -361,43 +351,26 @@ fn effective_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-pub(crate) fn parse_sleep_disabled(output: &str) -> io::Result<bool> {
-    let lines = output
-        .lines()
-        .filter(|line| line.contains("\"SleepDisabled\""))
-        .collect::<Vec<_>>();
-    match lines.as_slice() {
-        [line] => parse_ioreg_boolean(line, "SleepDisabled"),
-        [] => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "ioreg did not report SleepDisabled",
-        )),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "ioreg reported multiple SleepDisabled values",
-        )),
-    }
+fn read_ioreg_boolean(runner: &impl CommandRunner, key: &str) -> io::Result<bool> {
+    let output = checked_fixed_output(runner, IOREG, &["-r", "-k", key, "-d", "4"])?;
+    parse_ioreg_boolean(&String::from_utf8_lossy(&output.stdout), key)
 }
 
-pub(crate) fn parse_lid_closed(output: &str) -> io::Result<bool> {
-    let lines = output
-        .lines()
-        .filter(|line| line.contains("\"AppleClamshellState\""))
-        .collect::<Vec<_>>();
-    match lines.as_slice() {
-        [line] => parse_ioreg_boolean(line, "AppleClamshellState"),
-        [] => Err(io::Error::new(
+fn parse_ioreg_boolean(output: &str, key: &str) -> io::Result<bool> {
+    let quoted_key = format!("\"{key}\"");
+    let mut lines = output.lines().filter(|line| line.contains(&quoted_key));
+    let line = lines.next().ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::InvalidData,
-            "ioreg did not report AppleClamshellState",
-        )),
-        _ => Err(io::Error::new(
+            format!("ioreg did not report {key}"),
+        )
+    })?;
+    if lines.next().is_some() {
+        return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "ioreg reported multiple AppleClamshellState values",
-        )),
+            format!("ioreg reported multiple {key} values"),
+        ));
     }
-}
-
-fn parse_ioreg_boolean(line: &str, key: &str) -> io::Result<bool> {
     let value = line
         .split_once('=')
         .map(|(_, value)| value.trim())
@@ -484,20 +457,29 @@ mod tests {
 
     #[test]
     fn parses_ioreg_booleans() {
-        assert!(!parse_sleep_disabled(r#"  |   "SleepDisabled" = No"#).unwrap());
-        assert!(parse_sleep_disabled(r#"  |   "SleepDisabled" = Yes"#).unwrap());
-        assert!(parse_lid_closed(r#"  |   "AppleClamshellState" = Yes"#).unwrap());
+        for key in ["SleepDisabled", "AppleClamshellState"] {
+            for (value, expected) in [("Yes", true), ("No", false), ("1", true), ("0", false)] {
+                let output = format!("  |   \"{key}\" = {value}\n");
+                assert_eq!(parse_ioreg_boolean(&output, key).unwrap(), expected);
+            }
+        }
     }
 
     #[test]
-    fn rejects_missing_and_duplicate_sleep_state() {
-        assert!(parse_sleep_disabled("").is_err());
-        assert!(parse_sleep_disabled("\"SleepDisabled\" = No\n\"SleepDisabled\" = No\n").is_err());
-        assert!(parse_sleep_disabled("\"SleepDisabled\" = 10\n").is_err());
-        assert!(
-            parse_lid_closed("\"AppleClamshellState\" = No\n\"AppleClamshellState\" = Yes\n")
-                .is_err()
-        );
+    fn rejects_missing_invalid_and_duplicate_ioreg_values() {
+        for key in ["SleepDisabled", "AppleClamshellState"] {
+            assert!(parse_ioreg_boolean("", key).is_err());
+            assert!(parse_ioreg_boolean(&format!("\"{key}\" = 10"), key).is_err());
+            for first in ["No", "Yes", "invalid"] {
+                let output = format!("\"{key}\" = {first}\n\"{key}\" = No\n");
+                let error = parse_ioreg_boolean(&output, key).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(
+                    error.to_string(),
+                    format!("ioreg reported multiple {key} values")
+                );
+            }
+        }
     }
 
     #[test]
