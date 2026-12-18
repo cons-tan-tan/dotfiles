@@ -51,23 +51,12 @@ let
       };
   };
 
-  isValidTargets =
-    checkTargets:
-    builtins.isAttrs checkTargets
-    && builtins.attrNames checkTargets == systemNames
-    && builtins.any (system: checkTargets.${system} != null) systemNames
-    && builtins.all (
-      system:
-      let
-        group = checkTargets.${system};
-      in
-      group == null || (builtins.isString group && builtins.elem group groups)
-    ) systemNames;
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
 
-  validateTargets =
+  targetError =
     checkTargets:
     let
-      targetSystems = if builtins.isAttrs checkTargets then builtins.attrNames checkTargets else [ ];
+      targetSystems = builtins.attrNames checkTargets;
       invalidGroups = builtins.filter (
         system:
         let
@@ -77,120 +66,133 @@ let
       ) targetSystems;
     in
     if !builtins.isAttrs checkTargets then
-      throw "CI check targets must be an attribute set"
+      "CI check targets must be an attribute set"
     else if targetSystems != systemNames then
-      throw "CI check targets must classify every build system: ${builtins.toJSON systemNames}"
+      "CI check targets must classify every build system: ${builtins.toJSON systemNames}"
     else if builtins.all (system: checkTargets.${system} == null) systemNames then
-      throw "CI check targets must select at least one build system"
+      "CI check targets must select at least one build system"
     else if invalidGroups != [ ] then
-      throw "CI check targets contain invalid groups for systems: ${builtins.toJSON invalidGroups}"
+      "CI check targets contain invalid groups for systems: ${builtins.toJSON invalidGroups}"
     else
-      true; # Only strictness is observed by annotate; nix-mutation-test: ignore
+      null;
 
-  evaluationComplete =
-    check:
+  isValidTargets = checkTargets: targetError checkTargets == null;
+  validateTargets =
+    checkTargets:
+    let
+      error = targetError checkTargets;
+    in
+    if error == null then checkTargets else throw error;
+
+  withExecutionMetadata =
+    check: metadata:
     let
       oldMeta = check.meta or { };
-      oldDotfilesMeta = oldMeta.dotfiles or { };
-      oldCiMeta = oldDotfilesMeta.ci or { };
+      dotfiles = oldMeta.dotfiles or { };
     in
-    if
-      (oldMeta ? hestia && oldMeta.hestia ? group) || oldDotfilesMeta ? hestia || oldCiMeta ? execution
-    then
+    if oldMeta ? hestia.group || dotfiles ? hestia || dotfiles ? ci.execution then
       throw "CI check already has CI or canonical Hestia metadata"
     else
-      check
-      // {
-        meta = oldMeta // {
-          dotfiles = oldDotfilesMeta // {
-            ci = oldCiMeta // {
-              execution = "evaluation-complete";
-            };
-          };
-        };
-      };
-
-  evaluationCompleteSet = lib.mapAttrs (_: evaluationComplete);
-
-  composeEvaluationCompleteProducers =
-    producers:
-    let
-      indexedProducers = lib.imap0 (index: producer: { inherit index producer; }) producers;
-      invalidProducerIndexes = map (entry: entry.index) (
-        builtins.filter (
-          entry:
-          let
-            inherit (entry) producer;
-          in
-          !builtins.isAttrs producer
-          ||
-            builtins.attrNames producer != [
-              "checks"
-              "owner"
-            ]
-          || !builtins.isString producer.owner
-          || producer.owner == ""
-          || !builtins.isAttrs producer.checks
-        ) indexedProducers
-      );
-      entries = lib.concatMap (
-        producer:
-        map (name: {
-          inherit name;
-          inherit (producer) owner;
-        }) (builtins.attrNames producer.checks)
-      ) producers;
-      names = map (entry: entry.name) entries;
-      duplicateNames = builtins.filter (
-        name: builtins.length (builtins.filter (candidate: candidate == name) names) > 1
-      ) (lib.unique names);
-      collisions = map (name: {
-        inherit name;
-        owners = map (entry: entry.owner) (builtins.filter (entry: entry.name == name) entries);
-      }) duplicateNames;
-      validation =
-        if invalidProducerIndexes != [ ] then
-          throw "invalid evaluation-complete check producers: ${builtins.toJSON invalidProducerIndexes}"
-        else if collisions != [ ] then
-          throw "evaluation-complete check producer collisions: ${builtins.toJSON collisions}"
-        else
-          null;
-      values = builtins.seq validation (
-        lib.foldl' (result: producer: result // producer.checks) { } producers
-      );
-    in
-    {
-      checkNames = builtins.seq validation names;
-      inherit values;
-      checks = evaluationCompleteSet values;
-    };
-
-  annotate =
-    checkTargets: check:
-    let
-      oldMeta = check.meta or { };
-      oldDotfilesMeta = oldMeta.dotfiles or { };
-      oldCiMeta = oldDotfilesMeta.ci or { };
-      validation = validateTargets checkTargets;
-    in
-    if
-      (oldMeta ? hestia && oldMeta.hestia ? group) || oldDotfilesMeta ? hestia || oldCiMeta ? execution
-    then
-      throw "CI check already has CI or canonical Hestia metadata"
-    else
-      builtins.seq validation (
+      builtins.seq metadata (
         check
         // {
           meta = oldMeta // {
-            dotfiles = oldDotfilesMeta // {
-              hestia.targets = checkTargets;
-            };
+            dotfiles = dotfiles // metadata;
           };
         }
       );
 
+  evaluationComplete =
+    check:
+    withExecutionMetadata check {
+      ci = (check.meta.dotfiles.ci or { }) // {
+        execution = "evaluation-complete";
+      };
+    };
+
+  evaluationCompleteSet = lib.mapAttrs (_: evaluationComplete);
+
+  annotate =
+    checkTargets: check:
+    withExecutionMetadata check (
+      builtins.seq (validateTargets checkTargets) {
+        hestia.targets = checkTargets;
+      }
+    );
+
+  # Inspect only names and owners. Listing jobs must not force check values.
+  composeProducers =
+    {
+      producers,
+      withRoutes,
+      reservedCheckNames ? [ ],
+    }:
+    let
+      fields = [
+        "checks"
+        "owner"
+      ]
+      ++ lib.optional withRoutes "routes";
+      validProducer =
+        producer:
+        builtins.isAttrs producer
+        && builtins.attrNames producer == fields
+        && builtins.isString producer.owner
+        && producer.owner != ""
+        && builtins.isAttrs producer.checks
+        && (
+          !withRoutes
+          || (
+            builtins.isAttrs producer.routes
+            && builtins.attrNames producer.checks == builtins.attrNames producer.routes
+          )
+        );
+      invalid = builtins.concatLists (
+        lib.imap0 (index: producer: lib.optional (!validProducer producer) index) producers
+      );
+      names = lib.concatMap (producer: builtins.attrNames producer.checks) producers;
+      ownersByName = lib.zipAttrs (
+        map (producer: lib.mapAttrs (_: _: producer.owner) producer.checks) producers
+        ++ map (name: { ${name} = "reserved"; }) reservedCheckNames
+      );
+      collisions = map (name: {
+        inherit name;
+        owners = ownersByName.${name};
+      }) (duplicates (names ++ reservedCheckNames));
+      producerKind = if withRoutes then "CI build" else "evaluation-complete";
+      ownerKind = if withRoutes then "check owner" else "evaluation-complete check producer";
+      validation =
+        if invalid != [ ] then
+          throw "invalid ${producerKind} check producers: ${builtins.toJSON invalid}"
+        else if collisions != [ ] then
+          throw "${ownerKind} collisions: ${builtins.toJSON collisions}"
+        else
+          null;
+      merge =
+        field: builtins.seq validation (lib.mergeAttrsList (map (producer: producer.${field}) producers));
+    in
+    {
+      checkNames = builtins.seq validation names;
+      checks = merge "checks";
+    }
+    // lib.optionalAttrs withRoutes { routes = merge "routes"; };
+
+  composeEvaluationCompleteProducers =
+    producers:
+    let
+      result = composeProducers {
+        inherit producers;
+        withRoutes = false;
+      };
+    in
+    {
+      inherit (result) checkNames;
+      values = result.checks;
+      checks = evaluationCompleteSet result.checks;
+    };
+
   buildEntry = checkTargets: value: {
-    targets = builtins.seq (validateTargets checkTargets) checkTargets;
+    targets = validateTargets checkTargets;
     inherit value;
   };
 
@@ -237,63 +239,9 @@ let
       producers,
       reservedCheckNames ? [ ],
     }:
-    let
-      indexedProducers = lib.imap0 (index: producer: { inherit index producer; }) producers;
-      invalidProducerIndexes = map (entry: entry.index) (
-        builtins.filter (
-          entry:
-          let
-            inherit (entry) producer;
-          in
-          !builtins.isAttrs producer
-          ||
-            builtins.attrNames producer != [
-              "checks"
-              "owner"
-              "routes"
-            ]
-          || !builtins.isString producer.owner
-          || producer.owner == ""
-          || !builtins.isAttrs producer.checks
-          || !builtins.isAttrs producer.routes
-          || builtins.attrNames producer.checks != builtins.attrNames producer.routes
-        ) indexedProducers
-      );
-      producerEntries = lib.concatMap (
-        producer:
-        map (name: {
-          inherit name;
-          inherit (producer) owner;
-        }) (builtins.attrNames producer.routes)
-      ) producers;
-      reservedEntries = map (name: {
-        inherit name;
-        owner = "reserved";
-      }) reservedCheckNames;
-      entries = producerEntries ++ reservedEntries;
-      names = map (entry: entry.name) entries;
-      duplicateNames = builtins.filter (
-        name: builtins.length (builtins.filter (candidate: candidate == name) names) > 1
-      ) (lib.unique names);
-      collisions = map (name: {
-        inherit name;
-        owners = map (entry: entry.owner) (builtins.filter (entry: entry.name == name) entries);
-      }) duplicateNames;
-      validation =
-        if invalidProducerIndexes != [ ] then
-          throw "invalid CI build check producers: ${builtins.toJSON invalidProducerIndexes}"
-        else if collisions != [ ] then
-          throw "check owner collisions: ${builtins.toJSON collisions}"
-        else
-          null;
-      mergeField =
-        field:
-        builtins.seq validation (lib.foldl' (result: producer: result // producer.${field}) { } producers);
-    in
-    {
-      checkNames = builtins.seq validation (map (entry: entry.name) producerEntries);
-      checks = mergeField "checks";
-      routes = mergeField "routes";
+    composeProducers {
+      inherit producers reservedCheckNames;
+      withRoutes = true;
     };
 
   composeRouteProducers =
@@ -510,9 +458,7 @@ let
         let
           checkNames = checkNamesBySystem.${system};
           declaredNames = evaluationCompleteCheckNamesBySystem.${system};
-          duplicateNames = builtins.filter (
-            name: builtins.length (builtins.filter (candidate: candidate == name) declaredNames) > 1
-          ) (lib.unique declaredNames);
+          duplicateNames = duplicates declaredNames;
           unknown = builtins.filter (name: !(builtins.elem name checkNames)) declaredNames;
         in
         if duplicateNames != [ ] || unknown != [ ] then
