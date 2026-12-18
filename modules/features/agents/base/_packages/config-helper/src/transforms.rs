@@ -120,8 +120,8 @@ pub fn codex_rekey_hook_state(state: &Value, hooks_path: &str) -> Result<Value> 
 pub fn codex_apply_hook_manifest(hooks: &Value, specs: &[HookSpec]) -> Result<Value> {
     validate_specs(specs)?;
     specs.iter().try_fold(hooks.clone(), |hooks, spec| {
-        codex_append_command_hook(
-            &hooks,
+        append_command_hook(
+            hooks,
             hooks_event_name(&spec.event_name)?,
             spec.matcher.as_deref(),
             &spec.command,
@@ -147,32 +147,39 @@ pub fn codex_append_command_hook(
             "managed Codex hook command and timeout are required",
         ));
     }
+    append_command_hook(hooks.clone(), event, matcher, command, timeout)
+}
+
+fn append_command_hook(
+    hooks: Value,
+    event: &str,
+    matcher: Option<&str>,
+    command: &str,
+    timeout: u64,
+) -> Result<Value> {
     let mut output = match hooks {
-        Value::Object(output) => output.clone(),
+        Value::Object(output) => output,
         Value::Null => Map::new(),
         _ => return Err(shape_error("Codex hooks must be an object or null")),
     };
     let hooks = object_field_or_default(&mut output, "hooks", "Codex hooks table")?;
-    let mut entries = match hooks.get(event) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => Vec::new(),
-        Some(Value::Array(entries)) => entries.clone(),
-        Some(_) => return Err(shape_error(format!("Codex {event} hooks must be an array"))),
-    };
+    let entries = hooks.entry(event).or_insert(Value::Null);
+    if matches!(entries, Value::Null | Value::Bool(false)) {
+        *entries = Value::Array(Vec::new());
+    }
+    let entries = entries
+        .as_array_mut()
+        .ok_or_else(|| shape_error(format!("Codex {event} hooks must be an array")))?;
 
-    let mut command_hook = Map::new();
-    command_hook.insert("command".to_owned(), Value::String(command.to_owned()));
-    command_hook.insert("timeout".to_owned(), Value::Number(Number::from(timeout)));
-    command_hook.insert("type".to_owned(), Value::String("command".to_owned()));
     let mut group = Map::new();
     if let Some(matcher) = matcher {
         group.insert("matcher".to_owned(), Value::String(matcher.to_owned()));
     }
     group.insert(
         "hooks".to_owned(),
-        Value::Array(vec![Value::Object(command_hook)]),
+        serde_json::json!([{"command": command, "timeout": timeout, "type": "command"}]),
     );
     entries.push(Value::Object(group));
-    hooks.insert(event.to_owned(), Value::Array(entries));
 
     Ok(Value::Object(output))
 }
@@ -556,6 +563,34 @@ not_a_number = nan
                 }]
             })
         );
+    }
+
+    #[test]
+    fn appends_matching_hooks_in_manifest_order_without_mutating_the_input() {
+        let spec = HookSpec {
+            event_name: "preToolUse".to_owned(),
+            handler_type: "command".to_owned(),
+            matcher: Some("Bash".to_owned()),
+            command: "first".to_owned(),
+            timeout_sec: 10,
+        };
+        let input = json!({"hooks": {"PreToolUse": [{"existing": true}], "SessionStart": 42}});
+        let second = HookSpec {
+            command: "second".to_owned(),
+            ..spec.clone()
+        };
+        let output = codex_apply_hook_manifest(&input, &[spec.clone(), second]).unwrap();
+        let entries = &output["hooks"]["PreToolUse"];
+        assert_eq!(entries[0], json!({"existing": true}));
+        assert_eq!(entries[1]["hooks"][0]["command"], "first");
+        assert_eq!(entries[2]["hooks"][0]["command"], "second");
+
+        let invalid = HookSpec {
+            event_name: "sessionStart".to_owned(),
+            ..spec.clone()
+        };
+        assert!(codex_apply_hook_manifest(&input, &[spec, invalid]).is_err());
+        assert_eq!(input["hooks"]["PreToolUse"], json!([{"existing": true}]));
     }
 
     #[test]
