@@ -131,12 +131,8 @@ YAML
   grep -Fxq fourth.yaml "$visited"
 }
 
-@test "universal policy only accepts self-repository local references" {
-  local fixture_dir="$BATS_TEST_TMPDIR/self-references"
-  local reference
-  mkdir -p "$fixture_dir"
-
-  cat >"$fixture_dir/workflow.yaml" <<'YAML'
+workflow_with_local_action() {
+  cat <<YAML
 on: push
 permissions:
   contents: read
@@ -150,17 +146,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up local action
-        uses: $/.github/actions/setup-hestia
+        uses: $1
 YAML
+}
 
+@test "universal policy only accepts self-repository local references" {
+  local fixture_dir="$BATS_TEST_TMPDIR/self-references"
+  local reference
+  mkdir -p "$fixture_dir"
+
+  workflow_with_local_action '$/.github/actions/setup-hestia' >"$fixture_dir/workflow.yaml"
   check_universal_workflow_policy "$fixture_dir"
 
   for reference in \
     './.github/actions/setup-hestia' \
     '$/.github/actions/../setup-hestia'; do
-    env SELF_REFERENCE="$reference" yq -i '
-      .jobs.check.steps[] |= select(.uses == "$/.github/actions/setup-hestia").uses = strenv(SELF_REFERENCE)
-    ' "$fixture_dir/workflow.yaml"
+    workflow_with_local_action "$reference" >"$fixture_dir/workflow.yaml"
     run check_universal_workflow_policy "$fixture_dir"
     [ "$status" -ne 0 ]
   done
