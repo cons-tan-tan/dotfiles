@@ -18,8 +18,8 @@ appcast_value() {
 
 enclosure='enclosure[contains(@url,"darwin-arm64")]'
 item="//item[(not(sparkle:hardwareRequirements) or normalize-space(sparkle:hardwareRequirements)='arm64') and $enclosure][1]"
-version=$(appcast_value "$item/sparkle:shortVersionString")
-if [[ -z $version ]]; then
+# xmlstarlet exits nonzero when the selected element is missing.
+if ! version=$(appcast_value "$item/sparkle:shortVersionString") || [[ -z $version ]]; then
   version=$(appcast_value "$item/title")
 fi
 [[ ${#version} -le 128 && $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || {

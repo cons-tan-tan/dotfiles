@@ -71,3 +71,22 @@ run_updater() {
   [[ "$output" == *"expected one darwin arm64 enclosure"* ]]
   [ "$(<"$pin")" = "$original" ]
 }
+
+@test "Codex app updater uses the title when the short version is missing" {
+  run_updater \
+    '<item><title>2.0.0</title>' \
+    "<enclosure url=\"$url\"/></item>"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .version "$pin")" = 2.0.0 ]
+}
+
+@test "Codex app updater rejects a malformed short version even with a valid title" {
+  local original
+  original=$(<"$pin")
+  run_updater \
+    '<item><title>2.0.0</title><sparkle:shortVersionString>invalid</sparkle:shortVersionString>' \
+    "<enclosure url=\"$url\"/></item>"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid appcast version"* ]]
+  [ "$(<"$pin")" = "$original" ]
+}
