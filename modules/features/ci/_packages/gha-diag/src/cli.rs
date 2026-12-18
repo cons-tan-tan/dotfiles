@@ -1,5 +1,5 @@
 use crate::discovery::{DocumentKind, resolve_inputs};
-use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, inspect_node};
+use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect_node};
 use crate::report::{
     BundleReproduction, CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence,
     Hardening, LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, RegistryVerification,
@@ -9,7 +9,7 @@ use crate::report::{
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -197,12 +197,8 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u8, String> 
         let report = build_report(
             evidence,
             read_dependencies,
-            diagnostics.clone(),
-            &runtime.executable,
-            runtime.version,
-            runtime.permission_model_restricts_network,
-            options.timeout_seconds,
-            options.max_memory_mib,
+            diagnostics,
+            Some(runtime),
             outcome,
             &options,
         );
@@ -546,59 +542,14 @@ fn print_features(options: &Options) -> Result<(), String> {
 }
 
 fn empty_report(options: &Options, exit_code: u8) -> Result<String, String> {
-    let metadata = language_server_metadata();
-    let enabled_features = enabled_experimental_features(options);
-    let disabled_features = disabled_experimental_features(options);
-    let report = serde_json::json!({
-        "schemaVersion": "gha-diag-report-v1",
-        "tool": { "name": "gha-diag", "version": VERSION },
-        "languageServer": {
-            "package": metadata.package,
-            "version": metadata.version,
-            "source": "bundled-release",
-            "integrity": metadata.integrity,
-            "gitHead": metadata.git_head,
-            "publishedAt": metadata.published_at,
-            "attestation": metadata.attestation,
-            "provenancePredicateType": metadata.provenance_predicate_type,
-            "registrySignatureKeyId": metadata.registry_signature_key_id,
-            "upstreamPackageLockSha256": metadata.upstream_package_lock_sha256,
-            "registryVerification": {
-                "sourceDependencies": metadata.registry_verification.source_dependencies,
-                "reproductionDependencies": metadata.registry_verification.reproduction_dependencies
-            },
-            "bundleReproduction": {
-                "byteForByte": metadata.bundle_reproduction.byte_for_byte,
-                "esbuildVersion": metadata.bundle_reproduction.esbuild_version
-            },
-            "bundleSha256": sha256(LANGUAGE_SERVER_BUNDLE),
-            "licenseEvidence": {
-                "nodeNoticeSha256": metadata.node_licenses_sha256,
-                "nodeInventorySha256": metadata.node_licenses_inventory_sha256
-            },
-            "positionEncoding": "utf-16",
-            "experimentalFeatures": enabled_features,
-            "experimentalFeaturePolicy": {
-                "mode": experimental_feature_mode(options),
-                "available": metadata.experimental_features,
-                "disabled": disabled_features
-            }
-        },
-        "runtime": null,
-        "hardening": null,
-        "failureThreshold": options.fail_on,
-        "emptyInputAllowed": options.allow_empty,
-        "conclusion": report_conclusion(exit_code),
-        "exitCode": exit_code,
-        "blockingDiagnostics": 0,
-        "files": [],
-        "readDependencies": [],
-        "diagnostics": [],
-        "limitations": [
-            "No GitHub Actions files were discovered, so the language server was not executed."
-        ]
-    });
-    serde_json::to_string_pretty(&report)
+    let outcome = CheckOutcome {
+        exit_code,
+        blocking_diagnostics: 0,
+    };
+    let report = build_report(vec![], vec![], vec![], None, outcome, options);
+    // Empty reports have historically used the sorted keys of a JSON object.
+    serde_json::to_value(report)
+        .and_then(|value| serde_json::to_string_pretty(&value))
         .map_err(|error| format!("cannot serialize report: {error}"))
 }
 
@@ -637,20 +588,45 @@ fn valid_experimental_feature_name(feature: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_report(
     files: Vec<CheckedFileEvidence>,
     read_dependencies: Vec<FileEvidence>,
-    diagnostics: Vec<crate::report::Diagnostic>,
-    executable: &Path,
-    node_version: String,
-    network_restricted: bool,
-    timeout_seconds: u64,
-    max_memory_mib: u64,
+    diagnostics: Vec<Diagnostic>,
+    runtime: Option<NodeRuntime>,
     outcome: CheckOutcome,
     options: &Options,
 ) -> Report {
     let metadata = language_server_metadata();
+    let (runtime, hardening, limitations) = match runtime {
+        Some(node) => (
+            Some(Runtime {
+                implementation: "node",
+                version: node.version,
+                executable: node.executable.to_string_lossy().into_owned(),
+            }),
+            Some(Hardening {
+                environment_allowlist: true,
+                synthetic_home: true,
+                node_permission_model: true,
+                node_permission_model_restricts_network: node.permission_model_restricts_network,
+                lsp_operation_timeout_seconds: options.timeout_seconds,
+                max_old_space_size_mib: options.max_memory_mib,
+                max_lsp_message_bytes: MAX_LSP_MESSAGE_BYTES,
+            }),
+            vec![
+                "This report records static diagnostics from the bundled GitHub Actions language server; it does not prove that a workflow or action will run successfully.",
+                "Runner images, shell commands, remote actions, permissions, secrets, and external services are not fully validated.",
+                "Node.js Permission Model is defense in depth and is not a security boundary for malicious code.",
+            ],
+        ),
+        None => (
+            None,
+            None,
+            vec![
+                "No GitHub Actions files were discovered, so the language server was not executed.",
+            ],
+        ),
+    };
     Report {
         schema_version: "gha-diag-report-v1",
         tool: Tool {
@@ -689,20 +665,8 @@ fn build_report(
                 disabled: disabled_experimental_features(options),
             },
         },
-        runtime: Runtime {
-            implementation: "node",
-            version: node_version,
-            executable: executable.to_string_lossy().into_owned(),
-        },
-        hardening: Hardening {
-            environment_allowlist: true,
-            synthetic_home: true,
-            node_permission_model: true,
-            node_permission_model_restricts_network: network_restricted,
-            lsp_operation_timeout_seconds: timeout_seconds,
-            max_old_space_size_mib: max_memory_mib,
-            max_lsp_message_bytes: MAX_LSP_MESSAGE_BYTES,
-        },
+        runtime,
+        hardening,
         failure_threshold: options.fail_on,
         empty_input_allowed: options.allow_empty,
         conclusion: report_conclusion(outcome.exit_code),
@@ -711,11 +675,7 @@ fn build_report(
         files,
         read_dependencies,
         diagnostics,
-        limitations: vec![
-            "This report records static diagnostics from the bundled GitHub Actions language server; it does not prove that a workflow or action will run successfully.",
-            "Runner images, shell commands, remote actions, permissions, secrets, and external services are not fully validated.",
-            "Node.js Permission Model is defense in depth and is not a security boundary for malicious code.",
-        ],
+        limitations,
     }
 }
 
