@@ -501,8 +501,14 @@ SH
   printf '#!%s\n' "$BASH_BIN" >"$MOCK_BIN/npm"
   cat >>"$MOCK_BIN/npm" <<'SH'
 set -euo pipefail
+[[ $HOME == */home && $npm_config_cache == "${HOME%/*}/npm-cache" ]]
+[[ $npm_config_userconfig == /dev/null && ${!#} == --registry=https://registry.npmjs.org/ ]]
 case ${1-} in
-  ci | audit) exit 0 ;;
+  ci) exit 0 ;;
+  audit)
+    [[ $2 == signatures && $3 == --prefix ]]
+    printf '%s\n' "${4##*/}" >>"$TOOL_FIXTURE/audits"
+    ;;
   install)
     prefix=
     while (($#)); do
@@ -562,6 +568,7 @@ run_updater() {
   run_updater
 
   [ "$status" -eq 0 ]
+  [ "$(<"$TOOL_FIXTURE/audits")" = $'languageservices\nreproduction-tool' ]
   [ "$(jq -r '.version' "${output_files[4]}")" = "$TEST_VERSION" ]
   [ "$(jq -r '.bundleReproduction.byteForByte' "${output_files[4]}")" = true ]
   [ "$(jq -r '.registryVerification.sourceDependencies' "${output_files[4]}")" = true ]

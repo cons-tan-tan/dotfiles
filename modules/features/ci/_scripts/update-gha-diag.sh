@@ -122,24 +122,17 @@ GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
 test "$(git -C "$source_checkout" rev-parse HEAD)" = "$git_head"
 test "$(jq -er .version "$source_checkout/languageserver/package.json")" = "$version"
 
+isolated_npm() {
+  HOME="$temporary/home" \
+    npm_config_cache="$temporary/npm-cache" \
+    npm_config_userconfig=/dev/null \
+    npm "$@" --registry="$registry"
+}
+
 package_lock_sha256=$(sha256sum "$source_checkout/package-lock.json" | cut -d ' ' -f 1)
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm ci \
-  --prefix "$source_checkout" \
-  --ignore-scripts \
-  --omit=dev \
-  --no-audit \
-  --no-fund \
-  --registry="$registry"
+isolated_npm ci --prefix "$source_checkout" --ignore-scripts --omit=dev --no-audit --no-fund
 test "$(sha256sum "$source_checkout/package-lock.json" | cut -d ' ' -f 1)" = "$package_lock_sha256"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm audit signatures \
-  --prefix "$source_checkout" \
-  --registry="$registry"
+isolated_npm audit signatures --prefix "$source_checkout"
 
 prefetched=$(nix store prefetch-file --json "$tarball")
 archive=$(jq -er .storePath <<<"$prefetched")
@@ -240,21 +233,8 @@ jq -n \
       esbuild: $esbuild_version
     }
   }' >"$reproduction_tool/package.json"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm install \
-  --prefix "$reproduction_tool" \
-  --ignore-scripts \
-  --no-audit \
-  --no-fund \
-  --registry="$registry"
-HOME="$temporary/home" \
-  npm_config_cache="$temporary/npm-cache" \
-  npm_config_userconfig=/dev/null \
-  npm audit signatures \
-  --prefix "$reproduction_tool" \
-  --registry="$registry"
+isolated_npm install --prefix "$reproduction_tool" --ignore-scripts --no-audit --no-fund
+isolated_npm audit signatures --prefix "$reproduction_tool"
 
 if ! jq -e \
   --arg version "$version" \
