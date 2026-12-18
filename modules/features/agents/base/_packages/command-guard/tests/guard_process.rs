@@ -841,12 +841,51 @@ fn ambiguous_function_state_cannot_hide_an_external_command() {
 }
 
 #[test]
+fn shell_functions_use_the_definitions_visible_at_the_call_site() {
+    let fixture = Fixture::new();
+    assert_safe(&fixture.run("f() { danger; }; g() { builtin eval f; }; f() { true; }; g"));
+    for command in [
+        "f() { true; }; g() { command eval f; }; f() { danger; }; g",
+        "f() { danger; }; eval 'f | cat'; f() { true; }",
+        "danger() { true; }; sh -c danger",
+    ] {
+        assert_denied(&fixture.run(command), "exact test command");
+    }
+}
+
+#[test]
+fn eval_and_trap_reject_definitions_before_checking_nested_depth() {
+    let mut policy = policy_json();
+    policy["unknown"]["maxDecodeDepth"] = json!(1);
+    let fixture = Fixture::with_policy(policy);
+    assert_denied(
+        &fixture.run("builtin eval 'f() { true; }'"),
+        "function definitions inside eval",
+    );
+    assert_denied(
+        &fixture.run("builtin trap 'f() { true; }' EXIT"),
+        "function definitions inside traps",
+    );
+    for command in ["builtin eval ':'", "builtin trap ':' EXIT"] {
+        assert_denied(&fixture.run(command), "maxDecodeDepth");
+    }
+}
+
+#[test]
 fn branching_trap_analysis_has_a_shared_work_limit() {
     let fixture = Fixture::new();
     let functions = (0..32)
         .map(|index| format!("f{index}() {{ :; }}; "))
         .collect::<String>();
     assert_safe(&fixture.run(&format!("{functions}trap ':' EXIT")));
+
+    // One outer source plus 31 actions in 33 scopes consumes all 1024 entries.
+    let at_limit = format!("{functions}{}", "trap ':' EXIT; ".repeat(31));
+    assert_safe(&fixture.run(&at_limit));
+    assert_denied(
+        &fixture.run(&format!("{at_limit}eval :")),
+        "analysis budget",
+    );
 
     // Depth alone does not bound repeated evaluation of every possible function scope.
     let mut action = ":".to_owned();
