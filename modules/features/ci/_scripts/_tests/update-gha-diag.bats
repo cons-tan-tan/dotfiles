@@ -570,7 +570,7 @@ SH
 }
 
 run_updater() {
-  run env \
+  run env -u GHA_DIAG_EXPERIMENTAL_FEATURE_EXTRACTOR \
     PATH="$MOCK_BIN:$PATH" \
     REPO_ROOT="$REPO_ROOT" \
     SOURCE_FIXTURE="$SOURCE_FIXTURE" \
