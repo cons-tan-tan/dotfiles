@@ -2,7 +2,6 @@
   config,
   lib,
   pkgs,
-  ...
 }:
 let
   subjectUsername = config.wsl.defaultUser;

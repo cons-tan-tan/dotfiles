@@ -1,12 +1,11 @@
 {
   config,
-  entityContext,
   fastNixGc,
   lib,
   pkgs,
+  username,
 }:
 let
-  username = entityContext.username;
   home = config.home-manager.users.${username};
   cleanupPolicy = import ../_data/cleanup-policy.nix;
   growthChecker = pkgs.callPackage ../_packages/store-growth-checker {

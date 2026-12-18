@@ -48,7 +48,6 @@ in
               name = "platform";
               path = import ../platform/wsl/_tests/nixos-contract.nix {
                 inherit lib pkgs;
-                entityContext = targets;
                 config = nixos;
               };
             }
@@ -56,7 +55,7 @@ in
               name = "nh-cleanup";
               path = import ../nix/lifecycle/_tests/nixos-cleanup-contract.nix {
                 inherit lib pkgs;
-                entityContext = targets;
+                inherit (targets) username;
                 fastNixGc = inputs.fast-nix-gc.packages.${system}.default;
                 config = nixos;
               };
