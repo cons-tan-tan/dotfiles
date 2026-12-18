@@ -466,12 +466,8 @@ mod tests {
     use super::*;
     use crate::policy::{CommandGrammarStage, SelectorKind, UnknownBehavior};
 
-    fn word(value: &str) -> Word {
-        Word::synthetic(value)
-    }
-
-    fn fixture_grammar() -> CommandGrammar {
-        CommandGrammar {
+    fn positional_grammar() -> BTreeMap<String, CommandGrammar> {
+        let grammar = CommandGrammar {
             executable_aliases: BTreeMap::new(),
             options: BTreeMap::from([
                 ("--flag".into(), 0),
@@ -501,19 +497,42 @@ mod tests {
                     unknown_selector: UnknownBehavior::Deny,
                 },
             ],
-        }
+        };
+        BTreeMap::from([("tool".into(), grammar)])
+    }
+
+    fn option_grammar(
+        unknown_option: UnknownBehavior,
+        unknown_selector: UnknownBehavior,
+    ) -> BTreeMap<String, CommandGrammar> {
+        let grammar = CommandGrammar {
+            executable_aliases: BTreeMap::new(),
+            options: BTreeMap::new(),
+            terminal_options: vec![],
+            stages: vec![CommandGrammarStage {
+                at: vec![],
+                selector: SelectorKind::Option,
+                aliases: BTreeMap::from([
+                    ("--read".into(), "read".into()),
+                    ("-r".into(), "read".into()),
+                ]),
+                unknown_option,
+                unknown_selector,
+            }],
+        };
+        BTreeMap::from([("legacy".into(), grammar)])
     }
 
     #[test]
     fn positional_stages_skip_options_by_arity() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
+        let grammars = positional_grammar();
         for args in [
             vec!["tool", "--flag", "group", "mutate"],
             vec!["tool", "--two", "group", "mutate", "group", "mutate"],
             vec!["tool", "group", "--one=raw", "mutate"],
             vec!["tool", "-x", "group", "--target", "tmp", "mutate"],
         ] {
-            let words = args.into_iter().map(word).collect::<Vec<_>>();
+            let words = args.into_iter().map(Word::synthetic).collect::<Vec<_>>();
             assert!(matches!(
                 classify("tool", &words, &grammars).unwrap(),
                 Classification::Canonical { words, .. }
@@ -528,29 +547,21 @@ mod tests {
 
     #[test]
     fn terminal_options_do_not_match_when_consumed_as_values() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let terminal = ["tool", "group", "mutate", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let grammars = positional_grammar();
+        let terminal = ["tool", "group", "mutate", "--help"].map(Word::synthetic);
         assert_eq!(
             classify("tool", &terminal, &grammars).unwrap(),
             Classification::Terminal
         );
 
-        let value = ["tool", "--two", "name", "--help", "group", "read"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let value = ["tool", "--two", "name", "--help", "group", "read"].map(Word::synthetic);
         assert!(matches!(
             classify("tool", &value, &grammars).unwrap(),
             Classification::Canonical { .. }
         ));
 
-        let terminal_as_value = ["tool", "group", "mutate", "--output", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let terminal_as_value =
+            ["tool", "group", "mutate", "--output", "--help"].map(Word::synthetic);
         assert!(matches!(
             classify("tool", &terminal_as_value, &grammars).unwrap(),
             Classification::Canonical { .. }
@@ -559,11 +570,9 @@ mod tests {
 
     #[test]
     fn ambiguous_terminal_options_fail_closed_on_guarded_branches() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let unknown_option = ["tool", "group", "mutate", "--future-output", "--help"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
+        let grammars = positional_grammar();
+        let unknown_option =
+            ["tool", "group", "mutate", "--future-output", "--help"].map(Word::synthetic);
         assert!(classify("tool", &unknown_option, &grammars).is_err());
 
         let parsed = crate::shell::parse(r#"tool group mutate target "$OPTION" --help"#).unwrap();
@@ -572,75 +581,57 @@ mod tests {
 
     #[test]
     fn dynamic_option_selector_is_rejected() {
-        let grammars = BTreeMap::from([(
-            "legacy".into(),
-            CommandGrammar {
-                executable_aliases: BTreeMap::new(),
-                options: BTreeMap::new(),
-                terminal_options: vec![],
-                stages: vec![CommandGrammarStage {
-                    at: vec![],
-                    selector: SelectorKind::Option,
-                    aliases: BTreeMap::from([("--read".into(), "read".into())]),
-                    unknown_option: UnknownBehavior::Deny,
-                    unknown_selector: UnknownBehavior::Ignore,
-                }],
-            },
-        )]);
+        let grammars = option_grammar(UnknownBehavior::Deny, UnknownBehavior::Ignore);
         let parsed = crate::shell::parse(r#"legacy "$OPERATION" target"#).unwrap();
         assert_eq!(parsed.commands[0].words[1].static_value(), None);
-        assert!(classify("legacy", &parsed.commands[0].words, &grammars).is_err());
+        assert!(matches!(
+            classify("legacy", &parsed.commands[0].words, &grammars),
+            Err(GuardError::Policy(reason)) if reason.contains("selector is dynamic")
+        ));
     }
 
     #[test]
     fn unknown_options_only_fail_a_relevant_positional_branch() {
-        let grammars = BTreeMap::from([("tool".into(), fixture_grammar())]);
-        let unrelated = ["tool", "--future-option", "other"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            classify("tool", &unrelated, &grammars).unwrap(),
-            Classification::NotApplicable
-        );
+        let grammars = positional_grammar();
+        for option in ["--future-option", "-f"] {
+            let unrelated = ["tool", option, "other"].map(Word::synthetic);
+            assert_eq!(
+                classify("tool", &unrelated, &grammars).unwrap(),
+                Classification::NotApplicable
+            );
 
-        let guarded = ["tool", "--future-option", "group", "mutate"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(classify("tool", &guarded, &grammars).is_err());
+            let guarded = ["tool", option, "group", "mutate"].map(Word::synthetic);
+            assert!(matches!(
+                classify("tool", &guarded, &grammars),
+                Err(GuardError::Policy(reason)) if reason.contains(option)
+            ));
+        }
     }
 
     #[test]
     fn option_selectors_can_ignore_modifiers_but_reject_unknown_operations() {
-        let grammars = BTreeMap::from([(
-            "legacy".into(),
-            CommandGrammar {
-                executable_aliases: BTreeMap::new(),
-                options: BTreeMap::new(),
-                terminal_options: vec![],
-                stages: vec![CommandGrammarStage {
-                    at: vec![],
-                    selector: SelectorKind::Option,
-                    aliases: BTreeMap::from([("--read".into(), "read".into())]),
-                    unknown_option: UnknownBehavior::Ignore,
-                    unknown_selector: UnknownBehavior::Deny,
-                }],
-            },
-        )]);
-        let query = ["legacy", "--read", "--modifier", "path"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(matches!(
-            classify("legacy", &query, &grammars).unwrap(),
-            Classification::Canonical { .. }
-        ));
+        let grammars = option_grammar(UnknownBehavior::Ignore, UnknownBehavior::Deny);
+        for (args, index) in [
+            (["legacy", "--read", "--modifier", "path"], 1),
+            (["legacy", "--modifier", "--read", "path"], 2),
+            (["legacy", "-vr", "-q", "path"], 1),
+        ] {
+            let query = args.map(Word::synthetic);
+            assert_eq!(
+                classify("legacy", &query, &grammars).unwrap(),
+                Classification::Canonical {
+                    words: vec![Some("legacy".into()), Some("read".into())],
+                    selector_indices: vec![index],
+                }
+            );
+        }
 
-        let future_operation = ["legacy", "--future-operation", "path"]
-            .into_iter()
-            .map(word)
-            .collect::<Vec<_>>();
-        assert!(classify("legacy", &future_operation, &grammars).is_err());
+        for option in ["--future-operation", "-f"] {
+            let future = ["legacy", option, "path"].map(Word::synthetic);
+            assert!(matches!(
+                classify("legacy", &future, &grammars),
+                Err(GuardError::Policy(reason)) if reason.contains(option)
+            ));
+        }
     }
 }
