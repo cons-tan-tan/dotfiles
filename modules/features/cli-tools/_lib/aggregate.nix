@@ -114,18 +114,12 @@ let
   dependencyGraph = lib.listToAttrs (
     map (entry: lib.nameValuePair entry.id (dependenciesFor entry)) wingetEntries
   );
-  hasCycleFrom =
-    start:
-    let
-      visit =
-        path: node:
-        if builtins.elem node path then
-          true
-        else
-          builtins.any (visit (path ++ [ node ])) (dependencyGraph.${node} or [ ]);
-    in
-    visit [ ] start;
-  cyclicIds = builtins.filter hasCycleFrom (builtins.attrNames dependencyGraph);
+  # Removing tools whose dependencies have been resolved leaves cycles
+  # and every tool that depends on a cycle, as required by the diagnostic.
+  removeResolved =
+    graph:
+    lib.filterAttrs (_: dependencies: builtins.any (id: builtins.hasAttr id graph) dependencies) graph;
+  blockedIds = builtins.attrNames (lib.converge removeResolved dependencyGraph);
 in
 assert lib.assertMsg (
   duplicateIds == [ ]
@@ -138,8 +132,8 @@ assert lib.assertMsg (
   selfDependencies == [ ]
 ) "cli-tools contains self-referencing WinGet dependencies";
 assert lib.assertMsg (
-  cyclicIds == [ ]
-) "cli-tools contains a WinGet dependency cycle: ${lib.concatStringsSep ", " cyclicIds}";
+  blockedIds == [ ]
+) "cli-tools contains a WinGet dependency cycle: ${lib.concatStringsSep ", " blockedIds}";
 {
   inherit checked;
   nixHomePackages = map (entry: pkgs.${entry.nix.nixpkgsAttr}) (
