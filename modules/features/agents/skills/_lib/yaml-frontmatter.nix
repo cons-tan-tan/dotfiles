@@ -220,14 +220,20 @@ rec {
 
   # top-level frontmatter のうち許可した field とその継続行だけを残す。
   # 未知の YAML 構文を field の継続として扱わないことで fail closed にする。
-  filterFrontmatterFields =
+  selectFrontmatterFields =
     allowedFields: original:
     let
-      s = parseFrontmatter original;
-      filterState =
+      source = parseFrontmatter original;
+      scan =
         state: line:
         let
           name = fieldName line;
+          trimmed = trimLeft line;
+          supported =
+            name != null
+            || trimmed == ""
+            || lib.hasPrefix "#" trimmed
+            || (state.fields != [ ] && isContinuation line);
           keep =
             if name != null then
               builtins.elem name allowedFields
@@ -237,49 +243,32 @@ rec {
         {
           inherit keep;
           lines = state.lines ++ lib.optional keep line;
+          fields = state.fields ++ lib.optional (name != null) name;
+          invalidLines = state.invalidLines ++ lib.optional (!supported) line;
         };
-      filtered = lib.foldl' filterState {
+      result = lib.foldl' scan {
         keep = false;
         lines = [ ];
-      } s.lines;
+        fields = [ ];
+        invalidLines = [ ];
+      } source.lines;
     in
-    if s.frontmatter == "" then
-      original
-    else
-      renderFrontmatter (lib.concatStringsSep "\n" filtered.lines) + s.body;
+    {
+      inherit (source) frontmatter;
+      fields =
+        assert lib.assertMsg (result.invalidLines == [ ])
+          "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " result.invalidLines}";
+        lib.unique result.fields;
+      filtered =
+        if source.frontmatter == "" then
+          original
+        else
+          renderFrontmatter (lib.concatStringsSep "\n" result.lines) + source.body;
+    };
 
-  frontmatterFieldNames =
-    original:
-    let
-      parsed =
-        lib.foldl'
-          (
-            state: line:
-            let
-              name = fieldName line;
-              trimmed = trimLeft line;
-            in
-            if name != null then
-              state // { fields = state.fields ++ [ name ]; }
-            else if
-              trimmed == "" || lib.hasPrefix "#" trimmed || (state.fields != [ ] && isContinuation line)
-            then
-              state
-            else
-              state
-              // {
-                invalidLines = state.invalidLines ++ [ line ];
-              }
-          )
-          {
-            fields = [ ];
-            invalidLines = [ ];
-          }
-          (parseFrontmatter original).lines;
-    in
-    assert lib.assertMsg (parsed.invalidLines == [ ])
-      "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " parsed.invalidLines}";
-    lib.unique parsed.fields;
+  filterFrontmatterFields =
+    allowedFields: original: (selectFrontmatterFields allowedFields original).filtered;
+  frontmatterFieldNames = original: (selectFrontmatterFields [ ] original).fields;
 
   findFieldsInLines =
     key: lines:

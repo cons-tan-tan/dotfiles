@@ -4,13 +4,12 @@
 let
   yaml = import ./yaml-frontmatter.nix { inherit lib; };
   inherit (yaml)
-    filterFrontmatterFields
     findFieldsInLines
-    frontmatterFieldNames
     frontmatterStringValue
     isFrontmatterFieldName
     normalizeDescription
     parseFrontmatter
+    selectFrontmatterFields
     setFrontmatterField
     splitFrontmatter
     utf8CodePointLength
@@ -202,8 +201,7 @@ rec {
       context = "skill ${name} customization";
       checkedCustomization = validateCustomization context customization;
       frontmatter = checkedCustomization.frontmatter;
-      source = splitFrontmatter original;
-      sourceFields = frontmatterFieldNames original;
+      source = selectFrontmatterFields effectiveInheritedFields original;
       explicitInheritedFields = frontmatter.inheritFields;
       explicitExcludedFields = frontmatter.excludeFields;
       explicitlyClassifiedFields = lib.unique (
@@ -211,18 +209,17 @@ rec {
       );
       unclassifiedFields = lib.filter (
         field: !builtins.elem field explicitlyClassifiedFields
-      ) sourceFields;
-      declaredFieldsNotInSource = lib.filter (field: !builtins.elem field sourceFields) (
+      ) source.fields;
+      declaredFieldsNotInSource = lib.filter (field: !builtins.elem field source.fields) (
         lib.unique (explicitInheritedFields ++ explicitExcludedFields)
       );
       conflictingFieldDecisions = lib.intersectLists explicitInheritedFields explicitExcludedFields;
       inheritedFields = lib.unique (defaultInheritedFields ++ frontmatter.inheritFields);
       effectiveInheritedFields = lib.subtractLists frontmatter.excludeFields inheritedFields;
-      filtered = filterFrontmatterFields effectiveInheritedFields original;
       customized = applyCustomization {
         inherit name root;
         customization = checkedCustomization;
-      } filtered;
+      } source.filtered;
       transformedSkillMd =
         if checkedCustomization.disableAutomaticInvocation then
           disableModelInvocation customized
