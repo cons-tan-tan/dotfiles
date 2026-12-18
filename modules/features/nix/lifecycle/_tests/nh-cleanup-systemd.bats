@@ -142,6 +142,19 @@ invoke_installer() {
   [ "$enable_line" -lt "$restart_line" ]
 }
 
+@test "a service installation failure leaves the matching timer untouched" {
+  mkdir -p "$INSTALL_TARGET/nh-clean.service"
+  printf 'old timer\n' >"$INSTALL_TARGET/nh-clean.timer"
+
+  run invoke_installer
+
+  [ "$status" -ne 0 ]
+  [ "$(<"$INSTALL_TARGET/nh-clean.timer")" = "old timer" ]
+  grep -Fqx 'systemctl start nh-clean.timer' "$SYSTEMCTL_LOG"
+  run grep -F 'systemctl daemon-reload' "$SYSTEMCTL_LOG"
+  [ "$status" -eq 1 ]
+}
+
 @test "installer failure preserves the old GC root and restores quiesced timers" {
   local old_unit_tree="$BATS_TEST_TMPDIR/old-unit-tree"
   mkdir -p "$old_unit_tree" "$(dirname "$INSTALL_GCROOT")"

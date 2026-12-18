@@ -61,7 +61,7 @@ nh_cleanup_restore_timers() {
 
 nh_cleanup_main() {
   local timers=(nh-clean.timer nh-clean-result-roots.timer)
-  local timer
+  local timer unit
 
   if [[ ${allow_unprivileged:-false} != true ]] && ((EUID != 0)); then
     echo "install-nh-cleanup-systemd must run as root" >&2
@@ -101,8 +101,9 @@ nh_cleanup_main() {
   # successfully reloaded. A failed update leaves both generations safe.
   ln -sfnT "$unit_tree" "$next_gcroot"
   for timer in "${timers[@]}"; do
-    install -D -m 0644 -t "$target_directory" \
-      "$source_directory/${timer%.timer}.service" "$source_directory/$timer"
+    for unit in "${timer%.timer}.service" "$timer"; do
+      install -D -m 0644 -t "$target_directory" "$source_directory/$unit"
+    done
   done
   "${systemctl_command:-systemctl}" daemon-reload
   "${systemctl_command:-systemctl}" enable "${timers[@]}"
