@@ -1,4 +1,12 @@
-_: {
+{ lib, ... }:
+let
+  userLimits = {
+    MemoryHigh = "24G";
+    MemoryMax = "28G";
+    MemorySwapMax = "4G";
+  };
+in
+{
   flake.modules.nixos.platform-wsl = {
     key = "modules/features/platform/wsl/memory.nix#nixos.platform-wsl";
     # Kill the pressured cgroup before the WSL VM exhausts its memory limit.
@@ -8,11 +16,8 @@ _: {
       settings.OOM.SwapUsedLimit = "80%";
     };
     systemd.slices."-".sliceConfig.ManagedOOMSwap = "kill";
-    systemd.slices.user.sliceConfig = {
+    systemd.slices.user.sliceConfig = userLimits // {
       MemoryAccounting = true;
-      MemoryHigh = "24G";
-      MemoryMax = "28G";
-      MemorySwapMax = "4G";
     };
 
     # WSL API processes stay under init.scope rather than user.slice.
@@ -22,10 +27,8 @@ _: {
         [Scope]
         OOMPolicy=continue
         ManagedOOMPreference=omit
-        MemoryHigh=24G
-        MemoryMax=28G
-        MemorySwapMax=4G
-      '';
+      ''
+      + lib.generators.toKeyValue { } userLimits;
     };
 
     # Builders run below nix-daemon and need a separate service boundary.
