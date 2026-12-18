@@ -1017,25 +1017,22 @@ fn selector_catalog_is_pinned_and_strict_namespaces_are_excluded() {
 }
 
 #[test]
-fn validation_mode_rejects_unknown_selectors() {
-    let fixture = Fixture::new();
-    let mut invalid = policy_json();
-    invalid["shellfirm"]["categories"]["not-a-category"] = json!(true);
-    fs::write(
-        &fixture.policy,
-        serde_json::to_vec_pretty(&invalid).unwrap(),
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_agent-command-guard"))
-        .args([
-            "--validate-policy",
-            "--policy",
-            fixture.policy.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not-a-category"));
+fn validation_mode_checks_structure_before_shellfirm_selectors() {
+    for (version, expected) in [(3, "not-a-category"), (4, "unsupported schemaVersion 4")] {
+        let mut invalid = policy_json();
+        invalid["schemaVersion"] = json!(version);
+        invalid["shellfirm"]["categories"]["not-a-category"] = json!(true);
+        let fixture = Fixture::with_policy(invalid);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_agent-command-guard"))
+            .args(["--validate-policy", "--policy"])
+            .arg(&fixture.policy)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+        assert_denied(&fixture.run("true"), expected);
+    }
 }
 
 #[test]
