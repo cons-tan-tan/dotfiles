@@ -218,15 +218,12 @@ YAML
   run yq -e '
     ([.. | select(kind == "map") | .run // ""] | map(select(length > 0))) as $runs
     | ([.. | select(kind == "map") | .uses // ""] | map(select(length > 0))) as $uses
+    | [$runs[] | select(contains("nix flake check --no-build --option system"))] as $evaluations
     | [
         (.jobs.fmt == null),
         (.jobs.reuse == null),
-        (([$runs[] | select(
-          contains("nix flake check --no-build --option system")
-        )] | length) == 1),
-        (([$runs[] | select(
-          contains("nix flake check --no-build --option system")
-        )][0] | split("\n") | map(select(length > 0)) | .[-1])
+        (($evaluations | length) == 1),
+        (($evaluations[0] | split("\n") | map(select(length > 0)) | .[-1])
           == "nix flake check --no-build --option system \"$FLAKE_EVAL_SYSTEM\""),
         (([$runs[] | select(
           contains("nix flake check --no-build --all-systems")
@@ -255,33 +252,23 @@ YAML
 
 @test "Hestia setup action composes Nix and Hestia" {
   run yq -e '
-    .runs.using == "composite"
-    and .inputs."upstream-cache-filter".default == "true"
-    and .inputs."filter-drv-closures".default == "false"
-    and .inputs."wait-manifest-version".default == "0"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^nixbuild/nix-quick-install-action@")
-    )] | length) == 1
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )] | length) == 1
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with | (
-      .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
-    ))
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."upstream-cache-filter")
-      == "${{ inputs.upstream-cache-filter }}"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."filter-drv-closures")
-      == "${{ inputs.filter-drv-closures }}"
-    and ([.runs.steps[] | select(
-      (.uses // "") | test("^Mic92/hestia@")
-    )][0].with."wait-manifest-version")
-      == "${{ inputs.wait-manifest-version }}"
+    [.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@"))] as $hestia
+    | (
+      .runs.using == "composite"
+      and .inputs."upstream-cache-filter".default == "true"
+      and .inputs."filter-drv-closures".default == "false"
+      and .inputs."wait-manifest-version".default == "0"
+      and ([.runs.steps[] | select(
+        (.uses // "") | test("^nixbuild/nix-quick-install-action@")
+      )] | length) == 1
+      and ($hestia | length) == 1
+      and ($hestia[0].with | (
+        .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+      ))
+      and $hestia[0].with."upstream-cache-filter" == "${{ inputs.upstream-cache-filter }}"
+      and $hestia[0].with."filter-drv-closures" == "${{ inputs.filter-drv-closures }}"
+      and $hestia[0].with."wait-manifest-version" == "${{ inputs.wait-manifest-version }}"
+    )
   ' "$HESTIA_SETUP_ACTION"
   [ "$status" -eq 0 ]
 }
@@ -312,49 +299,41 @@ YAML
   [ "$status" -eq 0 ]
 
   run yq -e '
-    .on.workflow_call.inputs.system.required == true
-    and .on.workflow_call.inputs.system.type == "string"
-    and .jobs.evaluate.runs-on == "ubuntu-latest"
-    and .jobs.evaluate.needs == null
-    and .jobs.evaluate.outputs.matrix
-      == "${{ steps.matrix.outputs.matrix }}"
-    and .jobs.evaluate.outputs."any-jobs"
-      == "${{ steps.matrix.outputs.any-jobs }}"
-    and .jobs.evaluate.outputs."manifest-version"
-      == "${{ steps.matrix.outputs.manifest-version }}"
-    and ([.jobs.evaluate.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )] | length) == 1
-    and ([.jobs.evaluate.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].with."filter-drv-closures") == "true"
-    and ([.jobs.evaluate.steps[] | select(.id == "checkout")][0].background
-      == true)
-    and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")] | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].uses
-      | test("^Mic92/hestia/matrix@"))
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with.flake)
-      == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with."attr-prefix")
-      == "lib.hestiaJobs.ci.${{ inputs.system }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "hestia-matrix")][0].with."nix-eval-jobs"
-      == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")]
-      | length) == 1
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")][0].env.HESTIA_MATRIX)
-      == "${{ steps.hestia-matrix.outputs.matrix }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "optimized-matrix")][0].run)
-      == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].run)
-      == "python3 modules/features/ci/_scripts/validate_hestia_matrix.py"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].env.HESTIA_MATRIX)
-      == "${{ steps.optimized-matrix.outputs.matrix }}"
-    and ([.jobs.evaluate.steps[] | select(.id == "matrix")][0].env.HESTIA_ORIGINAL_MATRIX)
-      == "${{ steps.hestia-matrix.outputs.matrix }}"
+    [.jobs.evaluate.steps[] | select(.uses == "$/.github/actions/setup-hestia")] as $setup
+    | [.jobs.evaluate.steps[] | select(.id == "hestia-matrix")] as $evaluate
+    | [.jobs.evaluate.steps[] | select(.id == "matrix")] as $validate
+    | [.jobs.evaluate.steps[] | select(.id == "optimized-matrix")] as $optimize
+    | (
+      .on.workflow_call.inputs.system.required == true
+      and .on.workflow_call.inputs.system.type == "string"
+      and .jobs.evaluate.runs-on == "ubuntu-latest"
+      and .jobs.evaluate.needs == null
+      and .jobs.evaluate.outputs.matrix
+        == "${{ steps.matrix.outputs.matrix }}"
+      and .jobs.evaluate.outputs."any-jobs"
+        == "${{ steps.matrix.outputs.any-jobs }}"
+      and .jobs.evaluate.outputs."manifest-version"
+        == "${{ steps.matrix.outputs.manifest-version }}"
+      and ($setup | length) == 1
+      and $setup[0].with."filter-drv-closures" == "true"
+      and ([.jobs.evaluate.steps[] | select(.id == "checkout")][0].background
+        == true)
+      and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
+        | length) == 1
+      and ($evaluate | length) == 1
+      and ($evaluate[0].uses | test("^Mic92/hestia/matrix@"))
+      and $evaluate[0].with.flake == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
+      and $evaluate[0].with."attr-prefix" == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and ($evaluate[0].with."nix-eval-jobs"
+        == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
+      and ($validate | length) == 1
+      and ($optimize | length) == 1
+      and $optimize[0].env.HESTIA_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+      and $optimize[0].run == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
+      and $validate[0].run == "python3 modules/features/ci/_scripts/validate_hestia_matrix.py"
+      and $validate[0].env.HESTIA_MATRIX == "${{ steps.optimized-matrix.outputs.matrix }}"
+      and $validate[0].env.HESTIA_ORIGINAL_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+    )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]
 }
@@ -372,42 +351,36 @@ YAML
 
 @test "system lane waits for and builds its evaluated derivations" {
   run yq -e '
-    .jobs.build.needs == "evaluate"
-    and .jobs.build.if
-      == "needs.evaluate.result == '\''success'\'' && needs.evaluate.outputs.any-jobs == '\''true'\''"
-    and .jobs.build."runs-on" == "${{ matrix.os }}"
-    and .jobs.build.strategy."fail-fast" == false
-    and .jobs.build.strategy.matrix
-      == "${{ fromJSON(needs.evaluate.outputs.matrix) }}"
-    and ([.jobs.build.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].id) == "setup-hestia"
-    and ([.jobs.build.steps[] | select(
-      .uses == "$/.github/actions/setup-hestia"
-    )][0].with."wait-manifest-version")
-      == "${{ needs.evaluate.outputs.manifest-version }}"
-    and ([.jobs.build.steps[] | select(.id == "checkout")][0].background
-      == true)
-    and ([.jobs.build.steps[] | select(.wait == "checkout")]
-      | length) == 1
-    and ([.jobs.build.steps[] | select(
-      .run == "python3 modules/features/ci/_scripts/run_hestia_build.py"
-    )][0].env.INSTALLABLES)
-      == "${{ matrix.installables }}"
-    and ([.jobs.build.steps[] | select(
-      .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
-    )] | length) == 1
-    and ([.jobs.build.steps[] | select(
-      .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
-    )][0].env.NIX_EXTRA_SUBSTITUTERS)
-      == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
-    and ([.jobs.build.steps[] | select(
-      (.uses // "") | test("^actions/checkout@")
-    )][0].with."persist-credentials" == false)
-    and ([.jobs.build.steps[] | select(
-      (.uses // "") | test("^actions/checkout@")
-    )][0].with."sparse-checkout")
-      == "modules/features/ci/_scripts"
+    [.jobs.build.steps[] | select(.uses == "$/.github/actions/setup-hestia")] as $setup
+    | [.jobs.build.steps[] | select(
+        .run == "bash modules/features/ci/_scripts/verify_binary_substituters.sh"
+      )] as $verify
+    | [.jobs.build.steps[] | select((.uses // "") | test("^actions/checkout@"))] as $checkout
+    | (
+      .jobs.build.needs == "evaluate"
+      and .jobs.build.if
+        == "needs.evaluate.result == '\''success'\'' && needs.evaluate.outputs.any-jobs == '\''true'\''"
+      and .jobs.build."runs-on" == "${{ matrix.os }}"
+      and .jobs.build.strategy."fail-fast" == false
+      and .jobs.build.strategy.matrix
+        == "${{ fromJSON(needs.evaluate.outputs.matrix) }}"
+      and $setup[0].id == "setup-hestia"
+      and $setup[0].with."wait-manifest-version"
+        == "${{ needs.evaluate.outputs.manifest-version }}"
+      and ([.jobs.build.steps[] | select(.id == "checkout")][0].background
+        == true)
+      and ([.jobs.build.steps[] | select(.wait == "checkout")]
+        | length) == 1
+      and ([.jobs.build.steps[] | select(
+        .run == "python3 modules/features/ci/_scripts/run_hestia_build.py"
+      )][0].env.INSTALLABLES)
+        == "${{ matrix.installables }}"
+      and ($verify | length) == 1
+      and $verify[0].env.NIX_EXTRA_SUBSTITUTERS
+        == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
+      and ($checkout[0].with."persist-credentials" == false)
+      and $checkout[0].with."sparse-checkout" == "modules/features/ci/_scripts"
+    )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]
 }
