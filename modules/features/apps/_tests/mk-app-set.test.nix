@@ -48,6 +48,21 @@ in
     expected = true;
   };
 
+  testListingAppsLeavesDerivationContentsLazy = {
+    expr =
+      builtins.attrNames
+        (appSet.mkAppSet {
+          entries.lazy = {
+            description = "Lazy fixture";
+            script = {
+              type = "derivation";
+              outPath = throw "listing apps forced a script path";
+            };
+          };
+        }).apps;
+    expected = [ "lazy" ];
+  };
+
   testShellAppDerivesProgramAndDefaultValidation = {
     expr = {
       inherit (fixture.apps.fixture) type;

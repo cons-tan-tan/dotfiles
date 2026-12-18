@@ -62,7 +62,7 @@ let
     };
 
     shellAppWithEmptyDescription = {
-      expression = force (
+      expression = builtins.attrNames (
         (appSet.mkAppSet {
           entries.invalid = {
             description = "";

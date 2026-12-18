@@ -1,5 +1,6 @@
 {
   apps,
+  context ? "public",
   validations,
 }:
 let
@@ -7,7 +8,7 @@ let
   validationNames = builtins.attrNames validations;
 in
 if appNames != validationNames then
-  throw "public app and validation names must match exactly: apps=${builtins.toJSON appNames}, validations=${builtins.toJSON validationNames}"
+  throw "${context} app and validation names must match exactly: apps=${builtins.toJSON appNames}, validations=${builtins.toJSON validationNames}"
 else
   {
     inherit appNames validationNames;

@@ -20,7 +20,6 @@ let
         throw "shell app entry ${builtins.toJSON name} must contain a non-empty description and script derivation only"
       else
         {
-          kind = "shell";
           app = {
             type = "app";
             meta.description = entry.description;
@@ -42,29 +41,27 @@ let
       then
         throw "custom app entry ${builtins.toJSON name} must contain an app and exactly one validation derivation"
       else
-        {
-          kind = "custom";
-          inherit (entry) app validation;
-        }
+        entry
     else
       throw "app entry ${builtins.toJSON name} must be either a shell app or a custom app with validation";
 
-  exactNames =
-    context: apps: validationsByName:
-    let
-      appNames = builtins.attrNames apps;
-      validationNames = builtins.attrNames validationsByName;
-    in
-    if appNames == validationNames then
-      null
-    else
-      throw "${context} app and validation names must match exactly: apps=${builtins.toJSON appNames}, validations=${builtins.toJSON validationNames}";
+  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
+  validateNames = import ./validation-names.nix;
+  result = apps: validationsByName: {
+    inherit apps validationsByName;
+    validations = builtins.attrValues validationsByName;
+  };
 
-  duplicateNames =
-    names:
-    builtins.filter (name: builtins.length (builtins.filter (other: other == name) names) > 1) (
-      lib.unique names
-    );
+  namesForMerge =
+    appSet:
+    if !builtins.isAttrs appSet || !(appSet ? apps) || !(appSet ? validationsByName) then
+      throw "merged app sets must contain apps and validationsByName"
+    else
+      (validateNames {
+        context = "merged input app set";
+        inherit (appSet) apps;
+        validations = appSet.validationsByName;
+      }).appNames;
 in
 {
   mkAppSet =
@@ -76,48 +73,23 @@ in
     else
       let
         normalizedEntries = lib.mapAttrs normalizeEntry args.entries;
-        # Force every entry discriminator without recursively forcing derivations.
-        normalizedKinds = lib.mapAttrsToList (_: entry: entry.kind) normalizedEntries;
         apps = lib.mapAttrs (_: entry: entry.app) normalizedEntries;
         validationsByName = lib.mapAttrs (_: entry: entry.validation) normalizedEntries;
-        exact = exactNames "app set" apps validationsByName;
       in
-      builtins.deepSeq normalizedKinds (
-        builtins.seq exact {
-          inherit apps validationsByName;
-          validations = builtins.attrValues validationsByName;
-        }
-      );
+      # Validate every entry without forcing its derivation's contents.
+      assert builtins.all builtins.isAttrs (builtins.attrValues normalizedEntries);
+      result apps validationsByName;
 
   mergeAppSets =
     appSets:
     let
-      checkedAppSets = map (
-        appSet:
-        if !builtins.isAttrs appSet || !(appSet ? apps) || !(appSet ? validationsByName) then
-          throw "merged app sets must contain apps and validationsByName"
-        else
-          builtins.seq (exactNames "merged input app set" appSet.apps appSet.validationsByName) appSet
-      ) appSets;
-      checkedTokens = map (appSet: builtins.attrNames appSet.apps) checkedAppSets;
-      appNames = lib.concatMap (appSet: builtins.attrNames appSet.apps) checkedAppSets;
-      validationNames = lib.concatMap (
-        appSet: builtins.attrNames appSet.validationsByName
-      ) checkedAppSets;
-      duplicateAppNames = duplicateNames appNames;
-      duplicateValidationNames = duplicateNames validationNames;
-      apps = lib.foldl' (acc: appSet: acc // appSet.apps) { } checkedAppSets;
-      validationsByName = lib.foldl' (acc: appSet: acc // appSet.validationsByName) { } checkedAppSets;
-      exact = exactNames "merged app set" apps validationsByName;
+      # Each input has the same keys for both projections.
+      duplicates = duplicateNames (lib.concatMap namesForMerge appSets);
     in
-    builtins.deepSeq checkedTokens (
-      # exactNames guarantees that app and validation duplicates coincide.
-      if duplicateAppNames != [ ] then
-        throw "app and validation names must be unique across app sets: apps=${builtins.toJSON duplicateAppNames}, validations=${builtins.toJSON duplicateValidationNames}"
-      else
-        builtins.seq exact {
-          inherit apps validationsByName;
-          validations = builtins.attrValues validationsByName;
-        }
-    );
+    if duplicates != [ ] then
+      throw "app and validation names must be unique across app sets: apps=${builtins.toJSON duplicates}, validations=${builtins.toJSON duplicates}"
+    else
+      result (lib.mergeAttrsList (map (appSet: appSet.apps) appSets)) (
+        lib.mergeAttrsList (map (appSet: appSet.validationsByName) appSets)
+      );
 }
