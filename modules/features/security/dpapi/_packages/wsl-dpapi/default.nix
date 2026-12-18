@@ -4,19 +4,14 @@
   rustPlatform,
 }:
 let
-  source = lib.fileset.toSource {
+  crate = import ../../../../../_lib/rust-crate.nix {
+    inherit lib;
     root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./src
-    ];
   };
   common = {
-    pname = "wsl-dpapi";
-    version = "0.1.0";
-    src = source;
-    cargoLock.lockFile = ./Cargo.lock;
+    pname = crate.package.name;
+    inherit (crate.package) version;
+    inherit (crate) src cargoLock;
   };
   nativeTests = rustPlatform.buildRustPackage (
     common
