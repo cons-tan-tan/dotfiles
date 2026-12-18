@@ -83,93 +83,89 @@ let
     nix = nhCleanNixProbe;
     profileCleanup = profileCleanupProbe;
   };
-  argumentCheck = ciCheck.buildEntry (ciCheck.targets.both "package-smoke") (
-    pkgs.runCommand "nh-clean-user-arguments" { } ''
-      export NH_CLEAN_ARGUMENT_PROBE="$TMPDIR/called"
+  argumentCheck = pkgs.runCommand "nh-clean-user-arguments" { } ''
+    export NH_CLEAN_ARGUMENT_PROBE="$TMPDIR/called"
 
-      PATH=/nonexistent \
-        ${nhCleanUserArgumentContract}/bin/nh-clean-user --dry --no-gc
+    PATH=/nonexistent \
+      ${nhCleanUserArgumentContract}/bin/nh-clean-user --dry --no-gc
 
-      test -f "$NH_CLEAN_ARGUMENT_PROBE"
-      touch "$out"
-    ''
-  );
-  smokeCheck = ciCheck.buildEntry (ciCheck.targets.linux "package-smoke") (
-    pkgs.runCommand "nh-clean-user-smoke" { } ''
-      mkdir -p "$TMPDIR/home"
+    test -f "$NH_CLEAN_ARGUMENT_PROBE"
+    touch "$out"
+  '';
+  smokeCheck = pkgs.runCommand "nh-clean-user-smoke" { } ''
+    mkdir -p "$TMPDIR/home"
 
-      # The timer never inherits an interactive shell. Deliberately make
-      # PATH unusable and prove that the wrapper can still start nh and
-      # nh's nix subprocess from its runtime closure.
-      HOME="$TMPDIR/home" PATH=/nonexistent \
-        ${nhCleanUser}/bin/nh-clean-user --dry --no-gc \
-        >"$TMPDIR/output"
+    # The timer never inherits an interactive shell. Deliberately make
+    # PATH unusable and prove that the wrapper can still start nh and
+    # nh's nix subprocess from its runtime closure.
+    HOME="$TMPDIR/home" PATH=/nonexistent \
+      ${nhCleanUser}/bin/nh-clean-user --dry --no-gc \
+      >"$TMPDIR/output"
 
-      ${lib.getExe pkgs.gnugrep} --fixed-strings \
-        "Welcome to nh clean" "$TMPDIR/output" >/dev/null
-      touch "$out"
-    ''
-  );
-  storeCleanupCheck = ciCheck.buildEntry (ciCheck.targets.linux "package-smoke") (
-    pkgs.runCommand "nix-store-cleanup-contract" { } ''
-      ${lib.getExe fastNixGc} --help >"$TMPDIR/gc-help"
-      for argument in ${lib.escapeShellArgs cleanupPolicy.storeGc.arguments}; do
-        ${lib.getExe pkgs.gnugrep} --fixed-strings -- "$argument" "$TMPDIR/gc-help" >/dev/null
-      done
+    ${lib.getExe pkgs.gnugrep} --fixed-strings \
+      "Welcome to nh clean" "$TMPDIR/output" >/dev/null
+    touch "$out"
+  '';
+  storeCleanupCheck = pkgs.runCommand "nix-store-cleanup-contract" { } ''
+    ${lib.getExe fastNixGc} --help >"$TMPDIR/gc-help"
+    for argument in ${lib.escapeShellArgs cleanupPolicy.storeGc.arguments}; do
+      ${lib.getExe pkgs.gnugrep} --fixed-strings -- "$argument" "$TMPDIR/gc-help" >/dev/null
+    done
 
-      export NIX_STORE_CLEANUP_PROBE="$TMPDIR/calls"
-      readonly cleanup=${lib.escapeShellArg (lib.getExe storeCleanupContract)}
-      readonly cmp=${lib.escapeShellArg (lib.getExe' pkgs.diffutils "cmp")}
-      readonly expected="$TMPDIR/expected"
+    export NIX_STORE_CLEANUP_PROBE="$TMPDIR/calls"
+    readonly cleanup=${lib.escapeShellArg (lib.getExe storeCleanupContract)}
+    readonly cmp=${lib.escapeShellArg (lib.getExe' pkgs.diffutils "cmp")}
+    readonly expected="$TMPDIR/expected"
 
-      PATH=/nonexistent "$cleanup"
-      printf '%s\n' $'profile\t--no-gc' $'gc\t--no-vacuum' >"$expected"
-      "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
+    PATH=/nonexistent "$cleanup"
+    printf '%s\n' $'profile\t--no-gc' $'gc\t--no-vacuum' >"$expected"
+    "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
 
-      : >"$NIX_STORE_CLEANUP_PROBE"
-      if NIX_STORE_CLEANUP_PROFILE_STATUS=23 PATH=/nonexistent "$cleanup"; then
-        echo "profile cleanup failure was ignored" >&2
-        exit 1
-      else
-        status=$?
-      fi
-      test "$status" -eq 23
-      printf '%s\n' $'profile\t--no-gc' >"$expected"
-      "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
+    : >"$NIX_STORE_CLEANUP_PROBE"
+    if NIX_STORE_CLEANUP_PROFILE_STATUS=23 PATH=/nonexistent "$cleanup"; then
+      echo "profile cleanup failure was ignored" >&2
+      exit 1
+    else
+      status=$?
+    fi
+    test "$status" -eq 23
+    printf '%s\n' $'profile\t--no-gc' >"$expected"
+    "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
 
-      : >"$NIX_STORE_CLEANUP_PROBE"
-      if NIX_STORE_CLEANUP_GC_STATUS=24 PATH=/nonexistent "$cleanup"; then
-        echo "store GC failure was ignored" >&2
-        exit 1
-      else
-        status=$?
-      fi
-      test "$status" -eq 24
-      printf '%s\n' $'profile\t--no-gc' $'gc\t--no-vacuum' >"$expected"
-      "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
+    : >"$NIX_STORE_CLEANUP_PROBE"
+    if NIX_STORE_CLEANUP_GC_STATUS=24 PATH=/nonexistent "$cleanup"; then
+      echo "store GC failure was ignored" >&2
+      exit 1
+    else
+      status=$?
+    fi
+    test "$status" -eq 24
+    printf '%s\n' $'profile\t--no-gc' $'gc\t--no-vacuum' >"$expected"
+    "$cmp" "$expected" "$NIX_STORE_CLEANUP_PROBE"
 
-      : >"$NIX_STORE_CLEANUP_PROBE"
-      if PATH=/nonexistent "$cleanup" unexpected; then
-        echo "unexpected arguments were accepted" >&2
-        exit 1
-      else
-        status=$?
-      fi
-      test "$status" -eq 2
-      test ! -s "$NIX_STORE_CLEANUP_PROBE"
+    : >"$NIX_STORE_CLEANUP_PROBE"
+    if PATH=/nonexistent "$cleanup" unexpected; then
+      echo "unexpected arguments were accepted" >&2
+      exit 1
+    else
+      status=$?
+    fi
+    test "$status" -eq 2
+    test ! -s "$NIX_STORE_CLEANUP_PROBE"
 
-      touch "$out"
-    ''
-  );
+    touch "$out"
+  '';
 in
 {
   owner = "nh checks";
   artifacts = [ ];
-  buildEntries = lib.listToAttrs (
-    [ (lib.nameValuePair "nh-clean-user-arguments" argumentCheck) ]
-    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-      (lib.nameValuePair "nh-clean-user-smoke" smokeCheck)
-      (lib.nameValuePair "nix-store-cleanup-contract" storeCleanupCheck)
-    ]
+  buildEntries = {
+    nh-clean-user-arguments = ciCheck.buildEntry (ciCheck.targets.both "package-smoke") argumentCheck;
+  }
+  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+    ciCheck.buildEntrySet (ciCheck.targets.linux "package-smoke") {
+      nh-clean-user-smoke = smokeCheck;
+      nix-store-cleanup-contract = storeCleanupCheck;
+    }
   );
 }
