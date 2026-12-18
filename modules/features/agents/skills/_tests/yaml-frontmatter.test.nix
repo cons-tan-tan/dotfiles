@@ -84,6 +84,25 @@ in
     expected = "first\n\t\nlast";
   };
 
+  testInlineCommentRequiresWhitespaceOutsideQuotes = {
+    expr = map fm.stripYamlInlineComment [
+      "\ttext without a comment  "
+      "text#fragment\t# comment"
+      "'it''s #1' # comment"
+      "\"a\\\" # b\"\t# comment"
+      "日本語#1 # comment"
+      "# comment"
+    ];
+    expected = [
+      "text without a comment"
+      "text#fragment"
+      "'it''s #1'"
+      "\"a\\\" # b\""
+      "日本語#1"
+      ""
+    ];
+  };
+
   testFoldedScalarDispatchAndStripChomp = {
     expr = fm.frontmatterStringValue (
       builtins.head (

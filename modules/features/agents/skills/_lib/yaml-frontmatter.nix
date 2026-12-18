@@ -64,28 +64,23 @@ rec {
     else
       removeLeadingSpaces (count - 1) (lib.removePrefix " " text);
 
-  # YAML の plain / quoted scalar にある、quote 外の inline comment だけを
-  # 除く。UTF-8 の非ASCII byteは構文判定せず、そのまま連結する。
+  # 引用符の外で、行頭か空白の直後にある # からコメントが始まる。
+  # 構文の判定には ASCII だけを使い、UTF-8 の値は元の文字列から切り出す。
   stripYamlInlineComment =
     text:
     let
       normalized = trimWhitespace text;
       length = builtins.stringLength normalized;
-      quoteStyle =
-        if lib.hasPrefix "'" normalized then
-          "single"
-        else if lib.hasPrefix "\"" normalized then
-          "double"
-        else
-          "plain";
+      first = builtins.substring 0 1 normalized;
+      quote = if first == "'" || first == "\"" then first else null;
       scan =
-        index: inSingleQuote: inDoubleQuote: escaped: result:
+        index: quoted: escaped:
         if index >= length then
-          trimRight result
+          normalized
         else
           let
             character = builtins.substring index 1 normalized;
-            nextCharacter = if index + 1 < length then builtins.substring (index + 1) 1 normalized else "";
+            nextCharacter = builtins.substring (index + 1) 1 normalized;
             previousIsWhitespace =
               index == 0
               || builtins.elem (builtins.substring (index - 1) 1 normalized) [
@@ -93,20 +88,16 @@ rec {
                 "\t"
               ];
           in
-          if !inSingleQuote && !inDoubleQuote && character == "#" && previousIsWhitespace then
-            trimRight result
-          else if inSingleQuote && character == "'" && nextCharacter == "'" then
-            scan (index + 2) true false false (result + "''")
-          else if quoteStyle == "single" && character == "'" then
-            scan (index + 1) (!inSingleQuote) false false (result + character)
-          else if quoteStyle == "double" && character == "\"" && !escaped then
-            scan (index + 1) false (!inDoubleQuote) false (result + character)
+          if !quoted && character == "#" && previousIsWhitespace then
+            trimRight (builtins.substring 0 index normalized)
+          else if quoted && quote == "'" && character == "'" && nextCharacter == "'" then
+            scan (index + 2) true false
+          else if character == quote && !escaped then
+            scan (index + 1) (!quoted) false
           else
-            scan (index + 1) inSingleQuote inDoubleQuote (inDoubleQuote && character == "\\" && !escaped) (
-              result + character
-            );
+            scan (index + 1) quoted (quoted && quote == "\"" && character == "\\" && !escaped);
     in
-    scan 0 false false false "";
+    if lib.hasInfix "#" normalized then scan 0 false false else normalized;
 
   takeWhile =
     predicate: values:
@@ -370,7 +361,7 @@ rec {
   frontmatterStringValue =
     field:
     let
-      inlineValue = trimWhitespace (stripYamlInlineComment field.inlineValue);
+      inlineValue = stripYamlInlineComment field.inlineValue;
       isBlockScalar = builtins.match "^[|>]([+-]?[1-9]?|[1-9][+-]?)$" inlineValue != null;
       indicatorCharacters = lib.genList (index: builtins.substring index 1 inlineValue) (
         builtins.stringLength inlineValue
