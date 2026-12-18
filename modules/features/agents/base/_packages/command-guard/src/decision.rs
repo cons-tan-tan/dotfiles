@@ -310,51 +310,31 @@ fn assess_simple(
         add_semantic_findings(command, &normalized, None, grammar, validated, findings)?;
     }
 
+    let args = &command.words[1..];
+    let mut assess_inner = |inner: &SimpleCommand, cwd: Option<&Path>, context| {
+        assess_simple(inner, cwd, assessment, depth + 1, context, scopes, findings)
+    };
     match basename {
         "command" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_command_builtin(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::ShellNoFunctions,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_command_builtin(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::ShellNoFunctions)?;
             }
             return Ok(());
         }
         "exec" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_exec(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_exec(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "builtin" if context.has_shell_builtins() => {
-            if let Some(inner) = unwrap_builtin(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::ShellNoFunctions,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_builtin(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::ShellNoFunctions)?;
             }
             return Ok(());
         }
         "env" => {
-            if let Some((inner, directory)) = unwrap_env(&command.words[1..])? {
+            if let Some((inner, directory)) = unwrap_env(args)? {
                 let child_cwd = match directory {
                     Some(directory) if Path::new(&directory).is_absolute() => {
                         Some(directory.into())
@@ -362,31 +342,15 @@ fn assess_simple(
                     Some(directory) => cwd.map(|cwd| cwd.join(directory)),
                     None => cwd.map(Path::to_path_buf),
                 };
-                assess_simple(
-                    &inner,
-                    child_cwd.as_deref(),
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+                assess_inner(&inner, child_cwd.as_deref(), ExecutionContext::External)?;
             }
             return Ok(());
         }
         "sudo" => {
-            match unwrap_sudo(&command.words[1..])? {
+            match unwrap_sudo(args)? {
                 SudoInvocation::None => {}
                 SudoInvocation::Command(inner) => {
-                    assess_simple(
-                        &inner,
-                        None,
-                        assessment,
-                        depth + 1,
-                        ExecutionContext::External,
-                        scopes,
-                        findings,
-                    )?;
+                    assess_inner(&inner, None, ExecutionContext::External)?;
                 }
                 SudoInvocation::ShellSource(source) => {
                     findings.extend(assess_source(&source, None, assessment, depth + 1)?);
@@ -395,7 +359,7 @@ fn assess_simple(
             return Ok(());
         }
         "bash" | "sh" | "dash" | "zsh" => {
-            if let Some(source) = shell_source(&command.words[1..])? {
+            if let Some(source) = shell_source(args)? {
                 findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
@@ -409,13 +373,13 @@ fn assess_simple(
                     "nix-shell launcher decoding requires its command grammar".to_owned(),
                 )
             })?;
-            if let Some(source) = nix_shell_source(&command.words[1..], grammar)? {
+            if let Some(source) = nix_shell_source(args, grammar)? {
                 findings.extend(assess_source(&source, cwd, assessment, depth + 1)?);
             }
             return Ok(());
         }
         "eval" if context.has_shell_builtins() => {
-            let source = eval_source(&command.words[1..])?;
+            let source = eval_source(args)?;
             if !source.is_empty() {
                 let parsed = shell::parse(&source)?;
                 if !parsed.functions.is_empty() {
@@ -430,7 +394,7 @@ fn assess_simple(
             return Ok(());
         }
         "trap" if context.has_shell_builtins() => {
-            if let Some(action) = trap_action(&command.words[1..])? {
+            if let Some(action) = trap_action(args)? {
                 let parsed = shell::parse(action)?;
                 if !parsed.functions.is_empty() {
                     return Err(GuardError::Policy(
@@ -455,15 +419,15 @@ fn assess_simple(
             return Ok(());
         }
         "export" | "readonly" | "declare" | "typeset" | "local" if context.has_shell_builtins() => {
-            validate_shell_state_builtin(basename, &command.words[1..])?;
+            validate_shell_state_builtin(basename, args)?;
             return Ok(());
         }
         "set" if context.has_shell_builtins() => {
-            validate_set_builtin(&command.words[1..])?;
+            validate_set_builtin(args)?;
             return Ok(());
         }
         "unset" if context.has_shell_builtins() => {
-            let arguments = command.words[1..]
+            let arguments = args
                 .iter()
                 .map(|word| static_word(word, "unset argument"))
                 .collect::<Result<Vec<_>>>()?;
@@ -482,16 +446,16 @@ fn assess_simple(
             return Ok(());
         }
         "shopt" if context.has_shell_builtins() => {
-            validate_shopt_builtin(&command.words[1..])?;
+            validate_shopt_builtin(args)?;
             return Ok(());
         }
-        "." | "source" if context.has_shell_builtins() && command.words.len() > 1 => {
+        "." | "source" if context.has_shell_builtins() && !args.is_empty() => {
             return Err(GuardError::Policy(
                 "sourced shell files and process substitutions are not decoded; use an inspected literal -c command"
                     .to_owned(),
             ));
         }
-        "alias" if context.has_shell_builtins() && command.words.len() > 1 => {
+        "alias" if context.has_shell_builtins() && !args.is_empty() => {
             return Err(GuardError::Policy(
                 "shell aliases cannot be safely resolved; use a literal command".to_owned(),
             ));
@@ -500,56 +464,24 @@ fn assess_simple(
             if let Some(resolved) =
                 unwrap_nix(&command.words, &classification, command_boundary, grammar)?
             {
-                assess_simple(
-                    &resolved,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+                assess_inner(&resolved, cwd, ExecutionContext::External)?;
             }
         }
         "timeout" => {
-            if let Some(inner) = unwrap_timeout(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_timeout(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "nice" => {
-            if let Some(inner) = unwrap_nice(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_nice(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "nohup" => {
-            if let Some(inner) = unwrap_nohup(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_nohup(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
@@ -557,43 +489,19 @@ fn assess_simple(
             let grammar = grammar.ok_or_else(|| {
                 GuardError::Policy("fd execution decoding requires its command grammar".to_owned())
             })?;
-            for inner in unwrap_fd(&command.words[1..], grammar)? {
-                assess_simple(
-                    &inner,
-                    None,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            for inner in unwrap_fd(args, grammar)? {
+                assess_inner(&inner, None, ExecutionContext::External)?;
             }
         }
         "xargs" => {
-            if let Some(inner) = unwrap_xargs(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    cwd,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            if let Some(inner) = unwrap_xargs(args)? {
+                assess_inner(&inner, cwd, ExecutionContext::External)?;
             }
             return Ok(());
         }
         "find" => {
-            for inner in find_exec_commands(&command.words[1..])? {
-                assess_simple(
-                    &inner,
-                    None,
-                    assessment,
-                    depth + 1,
-                    ExecutionContext::External,
-                    scopes,
-                    findings,
-                )?;
+            for inner in find_exec_commands(args)? {
+                assess_inner(&inner, None, ExecutionContext::External)?;
             }
         }
         _ => {}
