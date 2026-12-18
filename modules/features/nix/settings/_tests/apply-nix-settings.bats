@@ -27,18 +27,12 @@ setup() {
   require_nix_fixture APPLY_NIX_SETTINGS_TEST_BIN "unwrapped apply-nix-settings binary"
 
   BASH_BIN="$(command -v bash)"
-  WORK="$(mktemp -d)"
-  TARGET="$WORK/nix.custom.conf"
-  SNIPPET="$WORK/snippet.conf"
+  TARGET="$BATS_TEST_TMPDIR/nix.custom.conf"
+  SNIPPET="$BATS_TEST_TMPDIR/snippet.conf"
   printf '%s\n' \
     "extra-trusted-users = constantan" \
     "extra-substituters = https://cache.numtide.com" \
     >"$SNIPPET"
-}
-
-teardown() {
-  chmod -R u+w "$WORK" 2>/dev/null || true
-  rm -rf "$WORK"
 }
 
 file_mode() {
@@ -63,9 +57,9 @@ file_inode() {
   [ "$status" -eq 0 ]
   [ "$(file_mode "$TARGET")" = "644" ]
   [ "$(file_inode "$TARGET")" != "$original_inode" ]
-  [ -z "$(find "$WORK" -name '.apply-nix-settings.tmp.*' -print -quit)" ]
+  [ -z "$(find "$BATS_TEST_TMPDIR" -name '.apply-nix-settings.tmp.*' -print -quit)" ]
 
-  local nested_dir="$WORK/new/nix"
+  local nested_dir="$BATS_TEST_TMPDIR/new/nix"
   TARGET="$nested_dir/nix.custom.conf"
   run env \
     APPLY_NIX_SETTINGS_CONF="$TARGET" \
@@ -93,11 +87,11 @@ file_inode() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"apply-nix-settings"* ]]
 
-  local public_target="$WORK/public/nix.custom.conf"
+  local public_target="$BATS_TEST_TMPDIR/public/nix.custom.conf"
   run env APPLY_NIX_SETTINGS_CONF="$public_target" \
     "$APPLY_NIX_SETTINGS_PUBLIC_BIN" --dry-run
   [ "$status" -eq 0 ]
   [[ "$output" == *"+extra-trusted-users = constantan"* ]]
   [[ "$output" == *"+extra-substituters = https://cache.numtide.com https://nix-community.cachix.org"* ]]
-  [ ! -e "$WORK/public" ]
+  [ ! -e "$BATS_TEST_TMPDIR/public" ]
 }

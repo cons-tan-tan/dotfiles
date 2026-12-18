@@ -23,13 +23,12 @@ setup() {
 
   BASH_BIN="$(command -v bash)"
   APP="$APPLY_SECRETS_TEST_BIN"
-  WORK="$(mktemp -d)"
-  FAKE_HOME="$WORK/home"
-  SRC_ROOT="$WORK/src"
+  FAKE_HOME="$BATS_TEST_TMPDIR/home"
+  SRC_ROOT="$BATS_TEST_TMPDIR/src"
   mkdir -p "$FAKE_HOME" "$SRC_ROOT/secrets"
   printf 'encrypted-blob\n' >"$SRC_ROOT/secrets/demo.conf"
 
-  STUB_DIR="$WORK/stub"
+  STUB_DIR="$BATS_TEST_TMPDIR/stub"
   mkdir -p "$STUB_DIR"
   printf '#!%s\n' "$BASH_BIN" >"$STUB_DIR/sops"
   cat >>"$STUB_DIR/sops" <<'EOF'
@@ -38,18 +37,14 @@ EOF
   chmod +x "$STUB_DIR/sops"
 }
 
-teardown() {
-  rm -rf "$WORK"
-}
-
 run_apply() {
   local manifest=$1
   shift
-  printf '%s' "$manifest" >"$WORK/manifest.json"
-  chmod 600 "$WORK/manifest.json"
+  printf '%s' "$manifest" >"$BATS_TEST_TMPDIR/manifest.json"
+  chmod 600 "$BATS_TEST_TMPDIR/manifest.json"
   run env HOME="$FAKE_HOME" \
     APPLY_SECRETS_ROOT="$SRC_ROOT" \
-    APPLY_SECRETS_MANIFEST="$WORK/manifest.json" \
+    APPLY_SECRETS_MANIFEST="$BATS_TEST_TMPDIR/manifest.json" \
     APPLY_SECRETS_SOPS_BIN="$STUB_DIR/sops" \
     "$APP" "$@"
 }
