@@ -41,10 +41,8 @@ let
 
   entries =
     collect [ "dotfilesPackages" ] pkgs.dotfilesPackages ++ collect [ "watchexec" ] pkgs.watchexec;
-  names = map (entry: entry.name) entries;
-  duplicates = builtins.filter (
-    name: builtins.length (builtins.filter (other: other == name) names) > 1
-  ) (lib.unique names);
+  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicates = duplicateNames (map (entry: entry.name) entries);
 in
 if duplicates != [ ] then
   throw "duplicate package update script names: ${builtins.toJSON duplicates}"

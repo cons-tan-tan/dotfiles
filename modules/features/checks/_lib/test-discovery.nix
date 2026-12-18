@@ -61,11 +61,7 @@ in
   checkName = path: "${testStem path}-tests";
   failureCheckName = path: "${failureStem path}-failure-tests";
 
-  duplicateNames =
-    names:
-    builtins.filter (name: builtins.length (builtins.filter (other: other == name) names) > 1) (
-      lib.unique names
-    );
+  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
 
   collidingNames = left: right: lib.intersectLists (lib.unique left) (lib.unique right);
 }

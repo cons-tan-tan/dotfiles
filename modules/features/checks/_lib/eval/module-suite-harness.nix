@@ -6,11 +6,7 @@
   repoRoot,
 }:
 let
-  duplicateValues =
-    values:
-    builtins.filter (value: builtins.length (builtins.filter (other: other == value) values) > 1) (
-      lib.unique values
-    );
+  duplicateValues = import ../../../../_lib/duplicate-names.nix { inherit lib; };
 
   validFragment =
     fragment:

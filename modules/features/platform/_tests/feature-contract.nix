@@ -38,9 +38,8 @@ let
   ) (lib.filesystem.listFilesRecursive featuresRoot);
   contractName = path: lib.removeSuffix contractSuffix (baseNameOf path);
   contractNames = map contractName contractFiles;
-  duplicateNames = builtins.filter (
-    name: builtins.length (builtins.filter (candidate: candidate == name) contractNames) > 1
-  ) (lib.unique contractNames);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicateNames = duplicates contractNames;
   context = {
     inherit
       darwin

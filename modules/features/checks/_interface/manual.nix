@@ -78,10 +78,8 @@ let
     || artifact.name == ""
     || !lib.isDerivation artifact.path
   ) artifacts;
-  artifactNames = map (artifact: artifact.name) artifacts;
-  duplicateArtifactNames = builtins.filter (
-    name: builtins.length (builtins.filter (candidate: candidate == name) artifactNames) > 1
-  ) (lib.unique artifactNames);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicateArtifactNames = duplicates (map (artifact: artifact.name) artifacts);
   descriptorValidation =
     if descriptorFiles == [ ] then
       throw "No Feature-owned manual checks were discovered"

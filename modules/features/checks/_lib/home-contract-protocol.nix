@@ -1,10 +1,6 @@
 { lib }:
 let
-  duplicateNames =
-    names:
-    builtins.filter (name: builtins.length (builtins.filter (candidate: candidate == name) names) > 1) (
-      lib.unique names
-    );
+  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
 in
 {
   validateDiscovery =

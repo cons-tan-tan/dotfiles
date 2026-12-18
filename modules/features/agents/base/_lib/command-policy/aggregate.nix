@@ -13,11 +13,7 @@ let
     "shell"
     "shellfirm"
   ];
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
+  duplicates = import ../../../../../_lib/duplicate-names.nix { inherit lib; };
   validateEntry =
     entry:
     assert lib.assertMsg (builtins.isAttrs entry) "agent-command-policy entries must be attribute sets";

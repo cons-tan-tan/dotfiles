@@ -108,6 +108,32 @@ in
     expected = [ "shared-tests" ];
   };
 
+  testDuplicatesPreserveFirstAppearanceAndContext =
+    let
+      path = builtins.toFile "check-name" "";
+      names = discovery.duplicateNames [
+        "z"
+        path
+        "other"
+        path
+        "z"
+        path
+      ];
+    in
+    {
+      expr = {
+        inherit names;
+        hasContext = builtins.hasContext (builtins.elemAt names 1);
+      };
+      expected = {
+        names = [
+          "z"
+          path
+        ];
+        hasContext = true;
+      };
+    };
+
   testFindsCheckClusterCollisionsBeforeMerge = {
     expr =
       discovery.collidingNames

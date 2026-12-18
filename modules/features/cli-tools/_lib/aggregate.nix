@@ -23,11 +23,7 @@ let
     "home-packages"
     "programs"
   ];
-  duplicates =
-    values:
-    builtins.filter (
-      value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
-    ) (lib.unique values);
+  duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
   validateNix =
     id: projection:
     if projection == null then

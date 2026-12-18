@@ -6,14 +6,11 @@
 }:
 let
   shardNames = map (shard: shard.name) shards;
-  duplicateShardNames = builtins.filter (
-    name: builtins.length (builtins.filter (other: other == name) shardNames) > 1
-  ) (lib.unique shardNames);
+  duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
+  duplicateShardNames = duplicates shardNames;
   reservedShardNames = lib.intersectLists shardNames reservedNames;
   declaredFiles = lib.concatMap (shard: shard.testFiles) shards;
-  duplicateFiles = builtins.filter (
-    file: builtins.length (builtins.filter (other: other == file) declaredFiles) > 1
-  ) (lib.unique declaredFiles);
+  duplicateFiles = duplicates declaredFiles;
   staleDeclaredFiles = lib.subtractLists discoveredFiles declaredFiles;
   unassignedFiles = lib.subtractLists declaredFiles discoveredFiles;
 in
