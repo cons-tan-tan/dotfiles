@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Behavioral tests for lightweight Hestia grouping and bounded plan collection."""
 
 from __future__ import annotations

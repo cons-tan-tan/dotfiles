@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Stream nix-eval-jobs to Hestia and reject conflicting group assignments."""
 
 from __future__ import annotations

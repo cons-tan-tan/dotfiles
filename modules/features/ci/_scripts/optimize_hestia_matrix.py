@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Merge Hestia groups using only the current run's uncached derivations."""
 
 from __future__ import annotations

@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Contracts retained when removing the CI telemetry wrappers."""
 
 from __future__ import annotations

@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 """Build the evaluated Hestia installables, retaining the prefetch fallback."""
 
 from __future__ import annotations
