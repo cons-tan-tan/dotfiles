@@ -50,13 +50,7 @@ fn run_main() -> Result<u8> {
             hooks_json_path,
             cwd,
         }) => {
-            let manifest = read_json(&manifest, "managed hook manifest")?;
-            let specs: Vec<hook_state::HookSpec> =
-                serde_json::from_value(manifest).map_err(|error| {
-                    AppError::new(format!(
-                        "agent-config-helper: invalid managed hook manifest: {error}"
-                    ))
-                })?;
+            let specs = read_hook_manifest(&manifest)?;
             let response = app_server::fetch_hooks_list(&codex_bin, &cwd)?;
             write_json(&hook_state::build_payload_for_specs(
                 &response,
@@ -101,13 +95,7 @@ fn run_main() -> Result<u8> {
             Ok(0)
         }
         Action::Run(Command::CodexApplyHookManifest { manifest, hooks }) => {
-            let manifest = read_json(&manifest, "managed hook manifest")?;
-            let specs: Vec<hook_state::HookSpec> =
-                serde_json::from_value(manifest).map_err(|error| {
-                    AppError::new(format!(
-                        "agent-config-helper: invalid managed hook manifest: {error}"
-                    ))
-                })?;
+            let specs = read_hook_manifest(&manifest)?;
             let hooks = read_json(&hooks, "Codex hooks")?;
             write_json(&transforms::codex_apply_hook_manifest(&hooks, &specs)?)?;
             Ok(0)
@@ -136,6 +124,15 @@ fn run_main() -> Result<u8> {
             Ok(0)
         }
     }
+}
+
+fn read_hook_manifest(path: &Path) -> Result<Vec<hook_state::HookSpec>> {
+    let manifest = read_json(path, "managed hook manifest")?;
+    serde_json::from_value(manifest).map_err(|error| {
+        AppError::new(format!(
+            "agent-config-helper: invalid managed hook manifest: {error}"
+        ))
+    })
 }
 
 fn read_json(path: &Path, description: &str) -> Result<Value> {
