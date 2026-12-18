@@ -538,7 +538,8 @@ fn assess_simple(
             )?;
             add_semantic_findings(
                 command,
-                matches_canonical,
+                // Both spellings scan the same arguments. Preserve command-first diagnostics.
+                |prefix| matches_canonical(prefix) && !matches_command(prefix),
                 Some(&semantic_arguments),
                 grammar,
                 validated,
