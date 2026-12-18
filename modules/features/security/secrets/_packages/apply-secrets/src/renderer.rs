@@ -43,7 +43,15 @@ fn render_host(host: &Value, output: &mut String) -> Result<(), String> {
         output.push_str("    ");
         output.push_str(name);
         output.push(' ');
-        output.push_str(&option_value(value)?);
+        match value {
+            Value::String(text) if text.contains(['\r', '\n']) => {
+                return Err("option values must not contain line breaks".to_owned());
+            }
+            Value::String(text) => output.push_str(text),
+            Value::Number(number) => output.push_str(&jq_number(number)?),
+            Value::Bool(enabled) => output.push_str(if *enabled { "yes" } else { "no" }),
+            _ => return Err("option values must be scalar".to_owned()),
+        }
         output.push('\n');
     }
     output.push('\n');
@@ -83,20 +91,6 @@ fn valid_option_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(bytes.next(), Some(byte) if byte.is_ascii_alphabetic())
         && bytes.all(|byte| byte.is_ascii_alphanumeric())
-}
-
-fn option_value(value: &Value) -> Result<String, String> {
-    let rendered = match value {
-        Value::String(value) => value.clone(),
-        Value::Number(value) => jq_number(value)?,
-        Value::Bool(true) => "yes".to_owned(),
-        Value::Bool(false) => "no".to_owned(),
-        _ => return Err("option values must be scalar".to_owned()),
-    };
-    if rendered.contains(['\r', '\n']) {
-        return Err("option values must not contain line breaks".to_owned());
-    }
-    Ok(rendered)
 }
 
 fn jq_number(value: &serde_json::Number) -> Result<String, String> {
