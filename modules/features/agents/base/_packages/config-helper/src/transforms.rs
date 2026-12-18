@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Number, Value};
-use toml_edit::{DocumentMut, Item, Value as TomlValue};
+use toml_edit::{DocumentMut, Item, TableLike, Value as TomlValue};
 
 use crate::error::{AppError, Result};
 use crate::hook_state::{HookSpec, hooks_event_name, is_hooks_json_event, validate_specs};
@@ -260,28 +260,24 @@ fn recursive_merge(destination: &mut Map<String, Value>, source: &Map<String, Va
     }
 }
 
+fn toml_table_to_json(table: &impl TableLike) -> Result<Value> {
+    let mut object = Map::new();
+    for (key, value) in table.iter() {
+        object.insert(key.to_owned(), toml_item_to_json(value)?);
+    }
+    Ok(Value::Object(object))
+}
+
 fn toml_item_to_json(item: &Item) -> Result<Value> {
     match item {
         Item::None => Err(shape_error("Codex hook state contains an empty TOML item")),
         Item::Value(value) => toml_value_to_json(value),
-        Item::Table(table) => {
-            let mut object = Map::new();
-            for (key, value) in table.iter() {
-                object.insert(key.to_owned(), toml_item_to_json(value)?);
-            }
-            Ok(Value::Object(object))
-        }
-        Item::ArrayOfTables(tables) => {
-            let mut values = Vec::new();
-            for table in tables.iter() {
-                let mut object = Map::new();
-                for (key, value) in table.iter() {
-                    object.insert(key.to_owned(), toml_item_to_json(value)?);
-                }
-                values.push(Value::Object(object));
-            }
-            Ok(Value::Array(values))
-        }
+        Item::Table(table) => toml_table_to_json(table),
+        Item::ArrayOfTables(tables) => tables
+            .iter()
+            .map(toml_table_to_json)
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array),
     }
 }
 
@@ -319,13 +315,7 @@ fn toml_value_to_json(value: &TomlValue) -> Result<Value> {
             .map(toml_value_to_json)
             .collect::<Result<Vec<_>>>()
             .map(Value::Array),
-        TomlValue::InlineTable(table) => {
-            let mut object = Map::new();
-            for (key, value) in table.iter() {
-                object.insert(key.to_owned(), toml_value_to_json(value)?);
-            }
-            Ok(Value::Object(object))
-        }
+        TomlValue::InlineTable(table) => toml_table_to_json(table),
     }
 }
 
@@ -470,6 +460,27 @@ trusted_hash = "last"
         assert_eq!(output["SessionStart"]["trusted_hash"], "last");
         assert_eq!(output["SessionStart"]["enabled"], Value::Null);
         assert_eq!(output["Notification"]["trusted_hash"], "middle");
+    }
+
+    #[test]
+    fn preserves_nested_tables_and_array_order_in_hook_state() {
+        let output = codex_extract_hook_state_from_toml(
+            r#"
+[[hooks.state."source:session_start:0:0".groups]]
+extra = { nested.values = [1, 2] }
+
+[[hooks.state."source:session_start:0:0".groups]]
+extra = {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            output,
+            json!({"session_start": {"groups": [
+                {"extra": {"nested": {"values": [1, 2]}}},
+                {"extra": {}}
+            ]}})
+        );
     }
 
     #[test]
