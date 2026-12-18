@@ -81,6 +81,28 @@ assert_no_stages() {
   assert_no_stages
 }
 
+@test "keeps quoted tree paths and exclusions separate across destinations" {
+  mkdir -p "$SOURCE/one \"tree\"" "$SOURCE/two"
+  printf 'plain\n' >"$SOURCE/file"
+  printf 'first\n' >"$SOURCE/one \"tree\"/keep"
+  printf 'excluded\n' >"$SOURCE/one \"tree\"/skip me"
+  printf 'second\n' >"$SOURCE/two/skip me"
+  files=$(jq -nc --arg source "$SOURCE/file" \
+    '[{source: $source, destination: "root file"}]')
+  trees=$(jq -nc --arg one "$SOURCE/one \"tree\"" --arg two "$SOURCE/two" \
+    '[{source: $one, destination: "root tree", excludes: ["skip me"]},
+      {source: $two, destination: "parent/second", excludes: []}]')
+  write_manifest "$files" "$trees"
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$ROOT/root file")" = plain ]
+  [ "$(cat "$ROOT/root tree/keep")" = first ]
+  [ ! -e "$ROOT/root tree/skip me" ]
+  [ "$(cat "$ROOT/parent/second/skip me")" = second ]
+  assert_no_stages
+}
+
 @test "normalizes read-only source trees for repeatable DrvFS cleanup" {
   mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
   printf 'obsolete\n' >"$ROOT/.local/share/tool/obsolete"

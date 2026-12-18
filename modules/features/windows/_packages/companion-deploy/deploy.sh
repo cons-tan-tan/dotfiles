@@ -137,8 +137,7 @@ while IFS=$'\t' read -r source destination mode; do
   disarm_stage_cleanup
 done < <(jq -er '.files[] | [.source, .destination, (.mode // "0644")] | @tsv' "$manifest")
 
-while IFS= read -r encoded; do
-  tree=$(printf '%s' "$encoded" | base64 --decode)
+while IFS= read -r tree; do
   source=$(jq -er '.source' <<<"$tree")
   destination=$(jq -er '.destination' <<<"$tree")
   validate_relative "$destination"
@@ -186,4 +185,4 @@ while IFS= read -r encoded; do
   remove_tree "$stage"
   remove_tree "$backup"
   disarm_stage_cleanup
-done < <(jq -r '.trees[] | @base64' "$manifest")
+done < <(jq -c '.trees[]' "$manifest")
