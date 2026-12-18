@@ -5,14 +5,12 @@ in
 {
   # Let the daemon recover before a fast build can exhaust the filesystem;
   # the growth timer remains the normal, less urgent cleanup path.
-  minFreeBytes = 32 * 1024 * 1024 * 1024;
-  maxFreeBytes = 64 * 1024 * 1024 * 1024;
+  min-free = 32 * 1024 * 1024 * 1024;
+  max-free = 64 * 1024 * 1024 * 1024;
 
-  extraTrustedUsers = [
-    username
-  ];
+  extra-trusted-users = [ username ];
 
-  extraSubstituters = cache.substituters;
-  extraTrustedSubstituters = cache.substituters;
-  extraTrustedPublicKeys = cache.trustedPublicKeys;
+  extra-substituters = cache.substituters;
+  extra-trusted-substituters = cache.substituters;
+  extra-trusted-public-keys = cache.trustedPublicKeys;
 }
