@@ -43,6 +43,20 @@ run_mutation_test() {
   [[ "$(printf '%s\n' "$output" | jq -r '.sourceHash')" =~ ^[0-9a-f]{64}$ ]]
 }
 
+@test "the mutant limit applies in file and source order" {
+  write_target 'true && false'
+  printf '%s\n' false >"$TEST_ROOT/first.nix"
+
+  run "$NIX_MUTATION_TEST_BIN" --root "$TEST_ROOT" --list --max-mutants 3 target.nix first.nix
+
+  [ "$status" -eq 0 ]
+  jq -se 'map([.file, .mutation]) == [
+    ["first.nix", "boolean-false"],
+    ["target.nix", "boolean-true"],
+    ["target.nix", "logical-and"]
+  ]' <<<"$output"
+}
+
 @test "an inline marker suppresses a known equivalent mutant" {
   write_target '{ ignored = true; # nix-mutation-test: ignore
     observed = false;

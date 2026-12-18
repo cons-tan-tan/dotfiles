@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
@@ -64,16 +64,16 @@ fn canonical_root(root: &Path) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn resolve_targets(root: &Path, requested: &[PathBuf]) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut targets = Vec::new();
-    let mut seen = BTreeSet::new();
+fn resolve_targets(
+    root: &Path,
+    requested: &[PathBuf],
+) -> Result<BTreeMap<String, PathBuf>, String> {
+    // Iterating by relative path preserves file order before --max-mutants
+    // truncates the candidates, which discover already orders within each file.
+    let mut targets = BTreeMap::new();
     for target in requested {
-        let unresolved = if target.is_absolute() {
-            target.clone()
-        } else {
-            root.join(target)
-        };
-        let absolute = unresolved
+        let absolute = root
+            .join(target)
             .canonicalize()
             .map_err(|_| format!("target does not exist: {}", target.display()))?;
         if !absolute.is_file() {
@@ -96,7 +96,7 @@ fn resolve_targets(root: &Path, requested: &[PathBuf]) -> Result<Vec<(String, Pa
             .to_str()
             .ok_or_else(|| format!("target path is not valid UTF-8: {}", target.display()))?
             .to_owned();
-        if !seen.insert(relative.clone()) {
+        if targets.contains_key(&relative) {
             continue;
         }
         // rnix owns lossless traversal, while the Nix parser remains the
@@ -107,13 +107,13 @@ fn resolve_targets(root: &Path, requested: &[PathBuf]) -> Result<Vec<(String, Pa
                 target.display()
             ));
         }
-        targets.push((relative, absolute));
+        targets.insert(relative, absolute);
     }
     Ok(targets)
 }
 
 fn collect_candidates(
-    targets: &[(String, PathBuf)],
+    targets: &BTreeMap<String, PathBuf>,
     options: &Options,
 ) -> Result<Vec<Candidate>, String> {
     let mut candidates = Vec::new();
@@ -126,20 +126,6 @@ fn collect_candidates(
             &options.selected_operators,
         )?);
     }
-    candidates.sort_by(|left, right| {
-        (
-            &left.file,
-            left.replacement_offsets.start,
-            left.replacement_offsets.end,
-            &left.mutation,
-        )
-            .cmp(&(
-                &right.file,
-                right.replacement_offsets.start,
-                right.replacement_offsets.end,
-                &right.mutation,
-            ))
-    });
     let mut ids = BTreeSet::new();
     for candidate in &candidates {
         if !ids.insert(&candidate.id) {
