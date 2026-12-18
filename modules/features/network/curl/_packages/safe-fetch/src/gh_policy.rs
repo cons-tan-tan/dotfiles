@@ -279,14 +279,11 @@ mod tests {
 
         assert_eq!(cases.as_slice(), LONG_NO_VALUE);
         for option in cases {
-            let endpoint = if option == "--help" {
-                Vec::new()
+            if option == "--help" {
+                assert_allowed(&[option]);
             } else {
-                vec!["repos/o/r"]
-            };
-            let mut values = endpoint;
-            values.push(option);
-            assert_allowed(&values);
+                assert_allowed(&["repos/o/r", option]);
+            }
             assert_denied(&["repos/o/r", &format!("{option}=true")]);
         }
     }
@@ -301,25 +298,18 @@ mod tests {
             ("--preview", "nebula"),
             ("--template", "{{.id}}"),
         ];
-        let classified = field_values
+        let cases = field_values
             .iter()
             .chain(&header_values)
             .chain(&host_values)
-            .chain(&response_values)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>();
+            .chain(&response_values);
+        let mut classified = cases.clone().map(|(name, _)| *name).collect::<Vec<_>>();
         let mut inventory = LONG_VALUE.iter().map(AsRef::as_ref).collect::<Vec<_>>();
-        let mut classified_sorted = classified;
         inventory.sort_unstable();
-        classified_sorted.sort_unstable();
+        classified.sort_unstable();
 
-        assert_eq!(classified_sorted, inventory);
-        for (option, value) in field_values
-            .iter()
-            .chain(&header_values)
-            .chain(&host_values)
-            .chain(&response_values)
-        {
+        assert_eq!(classified, inventory);
+        for (option, value) in cases {
             assert_allowed(&["repos/o/r", option, value]);
             assert_allowed(&["repos/o/r", &format!("{option}={value}")]);
             assert_denied(&["repos/o/r", option]);

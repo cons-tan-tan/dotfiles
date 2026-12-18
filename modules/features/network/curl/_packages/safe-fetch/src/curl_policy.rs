@@ -362,22 +362,16 @@ mod tests {
         let url_values = [("--url", "https://example.com")];
         let explicit_output_values = [("--output", "/tmp/explicit-output")];
         let response_output_values = [("--write-out", "%{http_code}")];
-        let classified = literal_values
+        let cases = literal_values
             .iter()
             .chain(&url_values)
             .chain(&explicit_output_values)
-            .chain(&response_output_values)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>();
+            .chain(&response_output_values);
+        let classified = cases.clone().map(|(name, _)| *name).collect::<Vec<_>>();
         let inventory = LONG_VALUE.iter().map(AsRef::as_ref).collect::<Vec<_>>();
 
         assert_eq!(classified, inventory);
-        for (option, value) in literal_values
-            .iter()
-            .chain(&url_values)
-            .chain(&explicit_output_values)
-            .chain(&response_output_values)
-        {
+        for (option, value) in cases {
             assert_allowed(&[option, value, "https://example.com"]);
             assert_allowed(&[&format!("{option}={value}"), "https://example.com"]);
             assert_denied(&[option]);
