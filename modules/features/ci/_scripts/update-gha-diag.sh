@@ -236,12 +236,17 @@ jq -n \
 isolated_npm install --prefix "$reproduction_tool" --ignore-scripts --no-audit --no-fund
 isolated_npm audit signatures --prefix "$reproduction_tool"
 
-if ! jq -e \
-  --arg version "$version" \
-  --arg integrity "$integrity" \
-  --arg tarball "$tarball" \
-  '.packages["node_modules/@actions/languageserver"] | .version == $version and .integrity == $integrity and .resolved == $tarball' \
-  "$reproduction_tool/package-lock.json" >/dev/null; then
+matches_lock_entry() {
+  jq -e \
+    --arg path "node_modules/$1" \
+    --arg version "$2" \
+    --arg integrity "$3" \
+    --arg resolved "$4" \
+    '.packages[$path] | .version == $version and .integrity == $integrity and .resolved == $resolved' \
+    "$reproduction_tool/package-lock.json" >/dev/null
+}
+
+if ! matches_lock_entry "$package" "$version" "$integrity" "$tarball"; then
   fail "installed language server does not match registry metadata"
 fi
 if ! jq -e \
@@ -262,12 +267,7 @@ cmp "$temporary/published-cli.bundle.cjs" \
 cmp "$temporary/LICENSE" \
   "$reproduction_tool/node_modules/@actions/languageserver/LICENSE"
 
-if ! jq -e \
-  --arg version "$esbuild_version" \
-  --arg integrity "$esbuild_integrity" \
-  --arg resolved "$esbuild_resolved" \
-  '.packages["node_modules/esbuild"] | .version == $version and .integrity == $integrity and .resolved == $resolved' \
-  "$reproduction_tool/package-lock.json" >/dev/null; then
+if ! matches_lock_entry esbuild "$esbuild_version" "$esbuild_integrity" "$esbuild_resolved"; then
   fail "installed esbuild does not match the upstream lock"
 fi
 if ! jq -e \
@@ -284,14 +284,7 @@ for unscoped in "${internal_packages[@]}"; do
   internal_metadata="$temporary/$unscoped-metadata.json"
   internal_integrity=$(jq -er .dist.integrity "$internal_metadata")
   internal_tarball=$(jq -er .dist.tarball "$internal_metadata")
-  internal_lock_path="node_modules/$internal_name"
-  if ! jq -e \
-    --arg path "$internal_lock_path" \
-    --arg version "$version" \
-    --arg integrity "$internal_integrity" \
-    --arg tarball "$internal_tarball" \
-    '.packages[$path] | .version == $version and .integrity == $integrity and .resolved == $tarball' \
-    "$reproduction_tool/package-lock.json" >/dev/null; then
+  if ! matches_lock_entry "$internal_name" "$version" "$internal_integrity" "$internal_tarball"; then
     fail "installed package does not match registry metadata: $internal_name"
   fi
   installed_package="$reproduction_tool/node_modules/$internal_name"

@@ -584,6 +584,19 @@ run_updater() {
   cmp "$BATS_TEST_TMPDIR/first-hashes" "$BATS_TEST_TMPDIR/second-hashes"
 }
 
+@test "updater rejects a modified package lock before publishing" {
+  make_update_fixture
+  local lock="$TOOL_FIXTURE/package-lock.json"
+  jq '.packages["node_modules/@actions/expressions"].integrity = "modified"' "$lock" >"$lock.tmp"
+  mv "$lock.tmp" "$lock"
+
+  run_updater
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"installed package does not match registry metadata: @actions/expressions"* ]]
+  [ ! -e "$REPO_ROOT/modules/features/ci/_packages/gha-diag/vendor/cli.bundle.cjs" ]
+}
+
 @test "updater rejects an oversized bundle before changing outputs" {
   make_update_fixture
   head -c 16777217 /dev/zero \
