@@ -18,7 +18,7 @@ let
       ;
   };
   rustProjects = rustCatalog.projects;
-  applicableRustProjects = builtins.filter (project: project.enabled) rustProjects;
+  applicableRustProjects = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) rustProjects;
   rustBuildVariants = lib.concatMap (
     project: map (variant: variant // { inherit (project) ciTargets; }) project.buildVariants
   ) applicableRustProjects;

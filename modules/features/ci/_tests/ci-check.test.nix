@@ -89,6 +89,30 @@ let
   };
 in
 {
+  testLocalAvailabilityCanExceedCISelection =
+    let
+      check = {
+        name = "portable";
+        ciTargets = ciCheck.targets.linux "rust-and-bats";
+        package = throw "checking availability forced a package";
+      };
+      disabled = check // {
+        enabled = false;
+      };
+    in
+    {
+      expr = [
+        (ciCheck.isEnabledOn darwinSystem check)
+        (ciCheck.isEnabledOn darwinSystem disabled)
+        (ciCheck.isEnabledOn additionalSystem disabled)
+      ];
+      expected = [
+        true
+        false
+        false
+      ];
+    };
+
   testAnnotationPreservesMetadata = {
     expr = (ciCheck.annotate (ciCheck.targets.both "eval-tests") fakeCheck).meta.description;
     expected = "preserved metadata";

@@ -87,7 +87,10 @@ let
           "modules/features/checks/_interface/bats/test-helper.bash"
         ];
       };
-  catalog = descriptors.wrong ++ lib.mapAttrsToList mergeGroup groups;
+  defaults.ciTargets = ciCheck.targets.both "rust-and-bats";
+  catalog = map (shard: defaults // shard) (
+    descriptors.wrong ++ lib.mapAttrsToList mergeGroup groups
+  );
   catalogValidation =
     if unknownGroups != [ ] then
       throw "Unknown Bats descriptor groups: ${builtins.toJSON unknownGroups}"
@@ -100,10 +103,10 @@ let
   harness = import ../../_lib/bats/harness.nix {
     inherit lib pkgs repoRoot;
   };
-  applicableShards = builtins.filter (shard: shard.enabled or true) catalog;
+  applicableShards = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) catalog;
   shardEntries = map (shard: {
     inherit (shard) name;
-    targets = shard.ciTargets or (ciCheck.targets.both "rust-and-bats");
+    targets = shard.ciTargets;
     path = harness (
       removeAttrs shard [
         "ciTargets"

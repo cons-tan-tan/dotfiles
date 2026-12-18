@@ -37,6 +37,15 @@ let
       ++ modules;
     }).options.checks.definitionsWithLocations;
   cases = {
+    disabledOnSelectedSystem = {
+      expression = ciCheck.isEnabledOn linuxSystem {
+        name = "missing-check";
+        ciTargets = ciCheck.targets.linux "rust-and-bats";
+        enabled = false;
+      };
+      expectedFragment = "CI selects missing-check on ${linuxSystem}, but the check is disabled";
+    };
+
     executionClassificationIsExclusive = {
       expression = force (
         ciCheck.annotate (ciCheck.targets.linux "eval-tests") (ciCheck.evaluationComplete fakeCheck)

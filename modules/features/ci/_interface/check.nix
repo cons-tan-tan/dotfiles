@@ -81,6 +81,20 @@ let
     in
     if error == null then checkTargets else throw error;
 
+  # A check filtered out on every host leaves no route for the manifest to validate.
+  isEnabledOn =
+    system:
+    {
+      name,
+      ciTargets,
+      enabled ? true,
+      ...
+    }:
+    if !enabled && ((validateTargets ciTargets).${system} or null) != null then
+      throw "CI selects ${name} on ${system}, but the check is disabled"
+    else
+      enabled;
+
   withExecutionMetadata =
     check: metadata:
     let
@@ -522,6 +536,7 @@ in
     composeRouteProducers
     evaluationComplete
     evaluationCompleteSet
+    isEnabledOn
     mkHestiaChecks
     mkHestiaJobs
     mkBuildProducer
