@@ -4,9 +4,10 @@ let
     "--help"
     "--version"
   ];
-  identityAliases = values: builtins.listToAttrs (map (value: lib.nameValuePair value value) values);
-  aliasesTo =
-    canonical: values: builtins.listToAttrs (map (value: lib.nameValuePair value canonical) values);
+  identityAliases = values: lib.genAttrs values lib.id;
+  optionAliases = lib.concatMapAttrs (
+    name: aliases: lib.genAttrs ([ "--${name}" ] ++ aliases) (_: name)
+  );
   mkDenyOption = takesValue: option: reason: alternative: {
     decision = true;
     optionSyntax = {
@@ -310,34 +311,19 @@ in
                 (stage {
                   selector = "option";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "install" [
-                      "--install"
-                      "-i"
-                    ]
-                    // aliasesTo "upgrade" [
-                      "--upgrade"
-                      "-u"
-                    ]
-                    // aliasesTo "uninstall" [
-                      "--uninstall"
-                      "-e"
-                    ]
-                    // aliasesTo "switch-profile" [
-                      "--switch-profile"
-                      "-S"
-                    ]
-                    // aliasesTo "switch-generation" [
-                      "--switch-generation"
-                      "-G"
-                    ]
-                    // aliasesTo "delete-generations" [ "--delete-generations" ]
-                    // aliasesTo "list-generations" [ "--list-generations" ]
-                    // aliasesTo "query" [ "--query" ]
-                    // aliasesTo "rollback" [ "--rollback" ]
-                    // aliasesTo "set" [ "--set" ]
-                    // aliasesTo "set-flag" [ "--set-flag" ]
-                    // aliasesTo "query" [ "-q" ];
+                  aliases = optionAliases {
+                    install = [ "-i" ];
+                    upgrade = [ "-u" ];
+                    uninstall = [ "-e" ];
+                    switch-profile = [ "-S" ];
+                    switch-generation = [ "-G" ];
+                    delete-generations = [ ];
+                    list-generations = [ ];
+                    query = [ "-q" ];
+                    rollback = [ ];
+                    set = [ ];
+                    set-flag = [ ];
+                  };
                 })
               ];
             };
@@ -387,13 +373,14 @@ in
                 (stage {
                   selector = "option";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "add" [ "--add" ]
-                    // aliasesTo "list" [ "--list" ]
-                    // aliasesTo "list-generations" [ "--list-generations" ]
-                    // aliasesTo "remove" [ "--remove" ]
-                    // aliasesTo "rollback" [ "--rollback" ]
-                    // aliasesTo "update" [ "--update" ];
+                  aliases = optionAliases {
+                    add = [ ];
+                    list = [ ];
+                    list-generations = [ ];
+                    remove = [ ];
+                    rollback = [ ];
+                    update = [ ];
+                  };
                 })
               ];
             };
@@ -409,12 +396,10 @@ in
                   selector = "option";
                   unknownOption = "ignore";
                   unknownSelector = "ignore";
-                  aliases =
-                    aliasesTo "delete-old" [
-                      "--delete-old"
-                      "-d"
-                    ]
-                    // aliasesTo "delete-older-than" [ "--delete-older-than" ];
+                  aliases = optionAliases {
+                    delete-old = [ "-d" ];
+                    delete-older-than = [ ];
+                  };
                 })
               ];
             };
@@ -426,33 +411,28 @@ in
                 (stage {
                   selector = "option";
                   unknownOption = "ignore";
-                  aliases =
-                    aliasesTo "realise" [
-                      "--realise"
-                      "-r"
-                    ]
-                    // aliasesTo "serve" [ "--serve" ]
-                    // aliasesTo "gc" [ "--gc" ]
-                    // aliasesTo "delete" [ "--delete" ]
-                    // aliasesTo "query" [
-                      "--query"
-                      "-q"
-                    ]
-                    // aliasesTo "add" [ "--add" ]
-                    // aliasesTo "add-fixed" [ "--add-fixed" ]
-                    // aliasesTo "verify" [ "--verify" ]
-                    // aliasesTo "verify-path" [ "--verify-path" ]
-                    // aliasesTo "repair-path" [ "--repair-path" ]
-                    // aliasesTo "dump" [ "--dump" ]
-                    // aliasesTo "restore" [ "--restore" ]
-                    // aliasesTo "export" [ "--export" ]
-                    // aliasesTo "import" [ "--import" ]
-                    // aliasesTo "optimise" [ "--optimise" ]
-                    // aliasesTo "read-log" [ "--read-log" ]
-                    // aliasesTo "dump-db" [ "--dump-db" ]
-                    // aliasesTo "load-db" [ "--load-db" ]
-                    // aliasesTo "print-env" [ "--print-env" ]
-                    // aliasesTo "generate-binary-cache-key" [ "--generate-binary-cache-key" ];
+                  aliases = optionAliases {
+                    realise = [ "-r" ];
+                    serve = [ ];
+                    gc = [ ];
+                    delete = [ ];
+                    query = [ "-q" ];
+                    add = [ ];
+                    add-fixed = [ ];
+                    verify = [ ];
+                    verify-path = [ ];
+                    repair-path = [ ];
+                    dump = [ ];
+                    restore = [ ];
+                    export = [ ];
+                    import = [ ];
+                    optimise = [ ];
+                    read-log = [ ];
+                    dump-db = [ ];
+                    load-db = [ ];
+                    print-env = [ ];
+                    generate-binary-cache-key = [ ];
+                  };
                 })
               ];
             };
