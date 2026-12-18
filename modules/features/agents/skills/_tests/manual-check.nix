@@ -110,33 +110,34 @@ in
 {
   owner = "agent skill renderer checks";
   artifacts = [ ];
-  buildEntries.agent-skill-renderer = ciCheck.buildEntry (ciCheck.targets.both "eval-tests") (
-    pkgs.runCommand "agent-skill-renderer-check" { nativeBuildInputs = [ pkgs.yq-go ]; } ''
-      cmp ${expectedSkillMd} ${rendered}/SKILL.md
-      cmp ${expectedOpenaiYaml} ${rendered}/agents/openai.yaml
-      for skill in ${pkgs.lib.escapeShellArgs (map toString policyFixtures)}; do
-        yq -e 'has("policy") and (.policy | has("allow_implicit_invocation"))' \
-          "$skill/agents/openai.yaml" > /dev/null
-        test "$(yq -o=json -I=0 '.' "$skill/agents/openai.yaml")" = \
-          '{"policy":{"allow_implicit_invocation":false}}'
-      done
-      touch "$out"
-    ''
-  );
-  buildEntries.commit-skill-profiles = ciCheck.buildEntry (ciCheck.targets.both "eval-tests") (
-    pkgs.runCommand "commit-skill-profiles-check"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.nodejs
-        ];
-      }
-      ''
-        python ${./check-commit-profiles.py} ${payload.localSkillsRoot}/commit \
-          ${profiles.standard} ${profiles.fineGrained} ${profiles.codexSkill} ${profiles.artifacts}
-        node --experimental-strip-types ${../../pi/_tests/commit-skill-loader.test.mjs} \
-          ${piLoader} ${pkgs.lib.getExe profiles.selector}
-        touch "$out"
-      ''
-  );
+  buildEntries = ciCheck.buildEntrySet (ciCheck.targets.both "eval-tests") {
+    agent-skill-renderer =
+      pkgs.runCommand "agent-skill-renderer-check" { nativeBuildInputs = [ pkgs.yq-go ]; }
+        ''
+          cmp ${expectedSkillMd} ${rendered}/SKILL.md
+          cmp ${expectedOpenaiYaml} ${rendered}/agents/openai.yaml
+          for skill in ${pkgs.lib.escapeShellArgs (map toString policyFixtures)}; do
+            yq -e 'has("policy") and (.policy | has("allow_implicit_invocation"))' \
+              "$skill/agents/openai.yaml" > /dev/null
+            test "$(yq -o=json -I=0 '.' "$skill/agents/openai.yaml")" = \
+              '{"policy":{"allow_implicit_invocation":false}}'
+          done
+          touch "$out"
+        '';
+    commit-skill-profiles =
+      pkgs.runCommand "commit-skill-profiles-check"
+        {
+          nativeBuildInputs = [
+            pkgs.python3
+            pkgs.nodejs
+          ];
+        }
+        ''
+          python ${./check-commit-profiles.py} ${payload.localSkillsRoot}/commit \
+            ${profiles.standard} ${profiles.fineGrained} ${profiles.codexSkill} ${profiles.artifacts}
+          node --experimental-strip-types ${../../pi/_tests/commit-skill-loader.test.mjs} \
+            ${piLoader} ${pkgs.lib.getExe profiles.selector}
+          touch "$out"
+        '';
+  };
 }
