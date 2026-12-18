@@ -167,11 +167,9 @@ let
     else
       throw "Rust check names collide with reserved aggregates: ${builtins.toJSON duplicateCheckNames}";
 in
-{
-  producer = ciCheck.mkBuildProducer {
-    owner = "Rust checks";
-    entries = builtins.seq rustInventoryValidation (
-      builtins.seq checkNameValidation (lib.listToAttrs checkEntries)
-    );
-  };
+ciCheck.mkBuildProducer {
+  owner = "Rust checks";
+  entries = builtins.seq rustInventoryValidation (
+    builtins.seq checkNameValidation (lib.listToAttrs checkEntries)
+  );
 }

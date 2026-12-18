@@ -91,19 +91,17 @@ let
     );
   };
 in
-{
-  producers = builtins.seq descriptorValidation (
-    [
-      (import ../_tests/repository-quality.nix {
-        inherit
-          ciCheck
-          lib
-          pkgs
-          repoRoot
-          ;
-      })
-    ]
-    ++ descriptorProducers
-    ++ [ packageSmokeProducer ]
-  );
-}
+builtins.seq descriptorValidation (
+  [
+    (import ../_tests/repository-quality.nix {
+      inherit
+        ciCheck
+        lib
+        pkgs
+        repoRoot
+        ;
+    })
+  ]
+  ++ descriptorProducers
+  ++ [ packageSmokeProducer ]
+)

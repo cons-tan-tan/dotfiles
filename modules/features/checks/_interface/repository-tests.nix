@@ -40,7 +40,7 @@ let
       testDiscovery
       ;
   };
-  rust = import ./rust.nix {
+  rustProducer = import ./rust.nix {
     inherit
       ciCheck
       files
@@ -51,7 +51,7 @@ let
     advisoryDb = inputs.rustsec-advisory-db;
     advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;
   };
-  bats = import ./bats {
+  batsProducer = import ./bats {
     inherit
       ciCheck
       files
@@ -61,9 +61,9 @@ let
       username
       ;
     publicApps = flake.apps.${system};
-    rustChecks = rust.producer.checks;
+    rustChecks = rustProducer.checks;
   };
-  manual = import ./manual.nix {
+  manualProducers = import ./manual.nix {
     inherit
       ciCheck
       currentTargets
@@ -82,8 +82,8 @@ in
   buildProducers =
     eval.buildProducers
     ++ [
-      rust.producer
-      bats.producer
+      rustProducer
+      batsProducer
     ]
-    ++ manual.producers;
+    ++ manualProducers;
 }

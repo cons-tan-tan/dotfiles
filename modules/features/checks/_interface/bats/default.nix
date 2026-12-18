@@ -123,9 +123,7 @@ let
     pkgs.linkFarm "bats-tests" (map (entry: { inherit (entry) name path; }) shardEntries)
   );
 in
-{
-  producer = ciCheck.mkBuildProducer {
-    owner = "Bats checks";
-    entries = builtins.seq catalogValidation (shardChecks // { bats-tests = aggregate; });
-  };
+ciCheck.mkBuildProducer {
+  owner = "Bats checks";
+  entries = builtins.seq catalogValidation (shardChecks // { bats-tests = aggregate; });
 }
