@@ -236,23 +236,31 @@ pub(crate) fn hash(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn groups(groups: &[OperatorGroup]) -> BTreeSet<OperatorGroup> {
-        groups.iter().copied().collect()
+    const TRUE_TO_FALSE: (&str, &str, &str) = ("true", "boolean-true", "false");
+    const FALSE_TO_TRUE: (&str, &str, &str) = ("false", "boolean-false", "true");
+
+    #[track_caller]
+    fn assert_boolean_candidates(source: &str, expected: &[(&str, &str, &str)]) {
+        let groups = BTreeSet::from([OperatorGroup::Boolean]);
+        let candidates = discover("target.nix", source, &groups).unwrap();
+        let actual = candidates
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.text.as_str(),
+                    candidate.mutation.as_str(),
+                    candidate.replacement.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "candidates for {source}");
     }
 
     #[test]
     fn boolean_candidates_exclude_strings_comments_and_attribute_names() {
         let source = r#"{ true = "true"; inherit false; value = true; # false
 other = false; }"#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-true", "boolean-false"]
-        );
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE, FALSE_TO_TRUE]);
     }
 
     #[test]
@@ -309,42 +317,25 @@ other = false; }"#;
     #[test]
     fn inline_ignore_marker_suppresses_only_that_line() {
         let source = "{ ignored = true; # nix-mutation-test: ignore\nobserved = false; }";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].mutation, "boolean-false");
+        assert_boolean_candidates(source, &[FALSE_TO_TRUE]);
     }
 
     #[test]
     fn ignore_marker_must_be_inside_a_comment() {
         let source = r#"{ note = "nix-mutation-test: ignore"; observed = true; }"#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].mutation, "boolean-true");
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE]);
     }
 
     #[test]
     fn identifiers_inside_interpolation_remain_expressions() {
         let source = r#""${if true then "yes" else "false"}""#;
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].text, "true");
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE]);
     }
 
     #[test]
     fn pattern_defaults_are_expressions_but_bound_names_are_not_booleans() {
         let source = "{ true ? false, enabled ? true }: true";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-false"]
-        );
+        assert_boolean_candidates(source, &[FALSE_TO_TRUE]);
     }
 
     #[test]
@@ -355,24 +346,14 @@ other = false; }"#;
             "rec { true = 4; value = true; }",
             "with namespace; true",
         ] {
-            let candidates =
-                discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-            assert!(candidates.is_empty(), "unexpected candidate in {source}");
+            assert_boolean_candidates(source, &[]);
         }
     }
 
     #[test]
     fn unrelated_bindings_do_not_hide_booleans() {
-        let source = "let answer = true; in { inherit answer; value = false; }";
-        let candidates =
-            discover("target.nix", source, &groups(&[OperatorGroup::Boolean])).unwrap();
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|candidate| candidate.mutation.as_str())
-                .collect::<Vec<_>>(),
-            ["boolean-true", "boolean-false"]
-        );
+        let source = "let answer = true && 1 == 1; in { inherit answer; value = false; }";
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE, FALSE_TO_TRUE]);
     }
 
     #[test]
