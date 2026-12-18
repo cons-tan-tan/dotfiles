@@ -3,6 +3,7 @@
   group = "shellWrappers";
   nativeBuildInputs = with pkgs; [
     coreutils
+    diffutils
     git
     jq
   ];

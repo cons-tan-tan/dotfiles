@@ -1,5 +1,6 @@
 {
   coreutils,
+  diffutils,
   ghApiGet,
   gitMinimal,
   jq,
@@ -10,6 +11,7 @@ writeShellApplication {
   name = "update-watchexec";
   runtimeInputs = [
     coreutils
+    diffutils
     ghApiGet
     gitMinimal
     jq
