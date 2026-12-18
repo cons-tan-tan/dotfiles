@@ -35,6 +35,8 @@ gcroots_dir=${NH_GCROOTS_DIR:-/nix/var/nix/gcroots/auto}
 [[ -d $gcroots_dir ]] || exit 0
 
 owner=$("${NH_ID_BIN:-id}" -u)
+eligible=(-maxdepth 0 -type l -uid "$owner" -mmin "+$keep_minutes")
+link_identity=("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' --)
 
 while IFS= read -r -d '' registration; do
   target=$(readlink -- "$registration") || continue
@@ -65,25 +67,16 @@ while IFS= read -r -d '' registration; do
   *) continue ;;
   esac
 
-  if ! candidate=$(
-    find "$target" \
-      -maxdepth 0 \
-      -type l \
-      -uid "$owner" \
-      -mmin "+$keep_minutes" \
-      -printf '%p'
-  ); then
-    continue
-  fi
+  candidate=$(find "$target" "${eligible[@]}" -printf '%p') || continue
   [[ -n $candidate ]] || continue
 
-  identity=$("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' -- "$target") || continue
+  identity=$("${link_identity[@]}" "$target") || continue
   inode=${identity#*:}
   inode=${inode%%:*}
 
   # Revalidate the symlink immediately before deletion. The final find also
   # checks the captured inode, owner, type and age to narrow replacement races.
-  current_identity=$("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' -- "$target") || continue
+  current_identity=$("${link_identity[@]}" "$target") || continue
   current_store_target=$(readlink -- "$target") || continue
   if [[ $current_identity != "$identity" || $current_store_target != "$store_target" ]]; then
     echo "skipped changed result link: $target" >&2
@@ -93,16 +86,7 @@ while IFS= read -r -d '' registration; do
   if $dry_run; then
     printf 'would remove %s\n' "$target"
   else
-    if ! removed=$(
-      find "$target" \
-        -maxdepth 0 \
-        -type l \
-        -uid "$owner" \
-        -inum "$inode" \
-        -mmin "+$keep_minutes" \
-        -delete \
-        -printf '%p'
-    ); then
+    if ! removed=$(find "$target" "${eligible[@]}" -inum "$inode" -delete -printf '%p'); then
       echo "skipped vanished result link: $target" >&2
       continue
     fi
