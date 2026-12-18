@@ -6,21 +6,7 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 
 setup_file() {
   bats_require_minimum_version 1.5.0
-
-  if [[ -z ${APPLY_NIX_SETTINGS_TEST_BIN:-} ]]; then
-    return 0
-  fi
-  case "$APPLY_NIX_SETTINGS_TEST_BIN" in
-  /*) ;;
-  *)
-    echo "APPLY_NIX_SETTINGS_TEST_BIN must be an absolute path" >&2
-    return 1
-    ;;
-  esac
-  if [[ ! -x $APPLY_NIX_SETTINGS_TEST_BIN ]]; then
-    echo "APPLY_NIX_SETTINGS_TEST_BIN is not executable: $APPLY_NIX_SETTINGS_TEST_BIN" >&2
-    return 1
-  fi
+  validate_nix_binary APPLY_NIX_SETTINGS_TEST_BIN
 }
 
 setup() {

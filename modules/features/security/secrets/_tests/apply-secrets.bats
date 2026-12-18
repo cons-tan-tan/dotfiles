@@ -5,17 +5,7 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-$(git -C "$BATS_TEST_DIRNAME"
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup_file() {
-  if [ -z "${APPLY_SECRETS_TEST_BIN:-}" ]; then
-    return 0
-  fi
-  if [[ "$APPLY_SECRETS_TEST_BIN" != /* ]]; then
-    echo "APPLY_SECRETS_TEST_BIN must be an absolute path" >&2
-    return 1
-  fi
-  if [ ! -x "$APPLY_SECRETS_TEST_BIN" ]; then
-    echo "APPLY_SECRETS_TEST_BIN is not executable: $APPLY_SECRETS_TEST_BIN" >&2
-    return 1
-  fi
+  validate_nix_binary APPLY_SECRETS_TEST_BIN
 }
 
 setup() {

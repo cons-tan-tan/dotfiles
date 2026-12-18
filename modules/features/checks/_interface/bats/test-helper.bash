@@ -7,6 +7,23 @@ require_nix_fixture() {
   fi
 }
 
+validate_nix_binary() {
+  local variable=$1
+  local path=${!variable:-}
+  # Without a Nix fixture, setup skips each test individually.
+  if [[ -z $path ]]; then
+    return 0
+  fi
+  if [[ $path != /* ]]; then
+    echo "$variable must be an absolute path" >&2
+    return 1
+  fi
+  if [[ ! -x $path ]]; then
+    echo "$variable is not executable: $path" >&2
+    return 1
+  fi
+}
+
 write_bash_stub() {
   local stub_path=$1
   local bash_path=$BASH
