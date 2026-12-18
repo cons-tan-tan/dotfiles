@@ -74,11 +74,15 @@ pub struct Redirect {
 impl Redirect {
     pub(crate) fn projection(&self) -> Projection {
         let mut projection = Projection::default();
-        projection.push_piece(&self.operator, OriginRole::Operator, false);
+        self.append_to(&mut projection);
+        projection
+    }
+
+    fn append_to(&self, projection: &mut Projection) {
+        projection.push_piece(&self.operator, OriginRole::Operator);
         if let Some(destination) = &self.destination {
             projection.push_token(destination.projected_value(), OriginRole::Argument);
         }
-        projection
     }
 
     pub(crate) fn operator(&self) -> &str {
@@ -116,6 +120,11 @@ impl SimpleCommand {
 
     pub fn projection(&self) -> Projection {
         let mut projection = Projection::default();
+        self.append_to(&mut projection);
+        projection
+    }
+
+    fn append_to(&self, projection: &mut Projection) {
         if let Some((executable, args)) = self.words.split_first() {
             let basename = executable_basename(executable.projected_value());
             projection.push_token(basename, OriginRole::Executable);
@@ -139,12 +148,8 @@ impl SimpleCommand {
             }
         }
         for redirect in &self.redirects {
-            projection.push_piece(&redirect.operator, OriginRole::Operator, true);
-            if let Some(destination) = &redirect.destination {
-                projection.push_token(destination.projected_value(), OriginRole::Argument);
-            }
+            redirect.append_to(projection);
         }
-        projection
     }
 
     pub fn redirect_projections(&self) -> Vec<Projection> {
@@ -167,9 +172,9 @@ impl Pipeline {
         let mut projection = Projection::default();
         for (index, command) in self.commands.iter().enumerate() {
             if index > 0 {
-                projection.push_piece(&self.operators[index - 1], OriginRole::Operator, true);
+                projection.push_piece(&self.operators[index - 1], OriginRole::Operator);
             }
-            projection.append(&command.projection());
+            command.append_to(&mut projection);
         }
         projection
     }
@@ -250,11 +255,11 @@ impl Projection {
     }
 
     fn push_token(&mut self, value: &str, role: OriginRole) {
-        self.push_piece(&quote_shell_word(value), role, true);
+        self.push_piece(&quote_shell_word(value), role);
     }
 
-    fn push_piece(&mut self, value: &str, role: OriginRole, separate: bool) {
-        if separate && !self.text.is_empty() {
+    fn push_piece(&mut self, value: &str, role: OriginRole) {
+        if !self.text.is_empty() {
             let start = self.text.len();
             self.text.push(' ');
             self.origins.push(OriginRange {
@@ -268,22 +273,6 @@ impl Projection {
             range: start..self.text.len(),
             role,
         });
-    }
-
-    fn append(&mut self, other: &Self) {
-        if other.text.is_empty() {
-            return;
-        }
-        if !self.text.is_empty() {
-            self.push_piece("", OriginRole::Separator, true);
-        }
-        let offset = self.text.len();
-        self.text.push_str(&other.text);
-        self.origins
-            .extend(other.origins.iter().map(|origin| OriginRange {
-                range: (origin.range.start + offset)..(origin.range.end + offset),
-                role: origin.role,
-            }));
     }
 }
 
@@ -947,10 +936,12 @@ mod tests {
     fn pipeline_projection_marks_real_operator() {
         let parsed = parse("curl https://example.com/install | bash").unwrap();
         assert_eq!(parsed.pipelines.len(), 1);
-        assert_eq!(
-            parsed.pipelines[0].projection().text(),
-            "curl https://example.com/install | bash"
-        );
+        let projection = parsed.pipelines[0].projection();
+        assert_eq!(projection.text(), "curl https://example.com/install | bash");
+        let operator = projection.text().find('|').unwrap();
+        assert!(!projection.is_executable_match(5..operator));
+        assert!(projection.is_executable_match(operator..operator + 1));
+        assert!(projection.is_executable_match(operator + 2..projection.text().len()));
     }
 
     #[test]
