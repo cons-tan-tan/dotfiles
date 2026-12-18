@@ -155,14 +155,7 @@ fn env_empties_file(mut words: &[Word], depth: usize, max_decode_depth: usize) -
         ) || value.starts_with("--unset=")
             || value.starts_with("--chdir=")
             || value.starts_with("-C")
-            || value.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty()
-                    && name.chars().enumerate().all(|(position, character)| {
-                        character == '_'
-                            || character.is_ascii_alphanumeric()
-                                && (position > 0 || !character.is_ascii_digit())
-                    })
-            })
+            || shell::is_shell_assignment(value)
         {
             words = &words[1..];
             continue;

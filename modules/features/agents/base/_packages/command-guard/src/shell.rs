@@ -105,6 +105,21 @@ pub(crate) fn executable_basename(executable: &str) -> &str {
     executable.rsplit('/').next().unwrap_or(executable)
 }
 
+pub(crate) fn assignment_name(value: &str) -> Option<&str> {
+    value.split_once('=').map(|(name, _)| name)
+}
+
+pub(crate) fn is_shell_assignment(value: &str) -> bool {
+    let Some(name) = assignment_name(value) else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().enumerate().all(|(index, character)| {
+            character == '_'
+                || character.is_ascii_alphanumeric() && (index > 0 || !character.is_ascii_digit())
+        })
+}
+
 impl SimpleCommand {
     pub fn synthetic(words: impl IntoIterator<Item = String>) -> Self {
         Self {

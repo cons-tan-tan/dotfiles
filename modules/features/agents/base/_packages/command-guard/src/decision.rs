@@ -1088,7 +1088,7 @@ fn validate_shell_state_builtin(executable: &str, words: &[Word]) -> Result<()> 
             readonly_mode |= options.contains('r');
             continue;
         }
-        if is_shell_init_variable(assignment_name(value).unwrap_or(value)) {
+        if is_shell_init_variable(shell::assignment_name(value).unwrap_or(value)) {
             return Err(GuardError::Policy(format!(
                 "{executable} of a shell startup variable is not allowed in guarded commands"
             )));
@@ -1264,7 +1264,7 @@ fn unwrap_sudo(words: &[Word]) -> Result<SudoInvocation> {
             _ if value.split_once('=').is_some_and(|(name, _)| {
                 name == "--preserve-env" || LONG_VALUE_OPTIONS.contains(&name)
             }) => {}
-            _ if is_assignment(value) => reject_shell_init_assignment(value, "sudo")?,
+            _ if shell::is_shell_assignment(value) => reject_shell_init_assignment(value, "sudo")?,
             _ if value.starts_with("--") => {
                 return Err(GuardError::Policy(format!(
                     "unsupported sudo option {value}"
@@ -2042,23 +2042,8 @@ fn require_static_value<'a>(words: &'a [Word], index: usize, context: &str) -> R
     static_word(word, context)
 }
 
-fn is_assignment(value: &str) -> bool {
-    let Some(name) = assignment_name(value) else {
-        return false;
-    };
-    !name.is_empty()
-        && name.chars().enumerate().all(|(index, character)| {
-            character == '_'
-                || character.is_ascii_alphanumeric() && (index > 0 || !character.is_ascii_digit())
-        })
-}
-
 fn is_env_assignment(value: &str) -> bool {
-    assignment_name(value).is_some_and(|name| !name.is_empty())
-}
-
-fn assignment_name(value: &str) -> Option<&str> {
-    value.split_once('=').map(|(name, _)| name)
+    shell::assignment_name(value).is_some_and(|name| !name.is_empty())
 }
 
 fn is_shell_init_variable(name: &str) -> bool {
@@ -2070,7 +2055,7 @@ fn is_exported_bash_function(name: &str) -> bool {
 }
 
 fn reject_shell_init_assignment(value: &str, launcher: &str) -> Result<()> {
-    if assignment_name(value)
+    if shell::assignment_name(value)
         .is_some_and(|name| is_shell_init_variable(name) || is_exported_bash_function(name))
     {
         return Err(GuardError::Policy(format!(
@@ -2086,9 +2071,11 @@ mod tests {
 
     #[test]
     fn recognizes_assignments_but_not_option_values() {
-        assert!(is_assignment("A_B=1"));
-        assert!(!is_assignment("1A=1"));
-        assert!(!is_assignment("--foo=bar"));
+        assert!(shell::is_shell_assignment("A_B=1"));
+        assert!(!shell::is_shell_assignment("1A=1"));
+        assert!(!shell::is_shell_assignment("--foo=bar"));
+        assert!(!shell::is_shell_assignment("NOT-SHELL-NAME=value"));
+        assert!(is_env_assignment("NOT-SHELL-NAME=value"));
         assert_eq!(
             eval_source(&[Word::synthetic("--"), Word::synthetic("echo safe")]).unwrap(),
             "echo safe"
