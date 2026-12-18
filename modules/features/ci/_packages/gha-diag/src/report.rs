@@ -188,8 +188,7 @@ pub fn report_path(root: &Path, file: &Path) -> String {
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 pub fn format_text(diagnostic: &Diagnostic) -> String {
