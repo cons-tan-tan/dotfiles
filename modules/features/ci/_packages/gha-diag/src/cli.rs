@@ -1,10 +1,9 @@
 use crate::discovery::{DocumentKind, resolve_inputs};
 use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect_node};
 use crate::report::{
-    BundleReproduction, CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence,
-    Hardening, LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, RegistryVerification,
-    Report, Runtime, Severity, Tool, format_text, language_server_metadata, sanitize_log_text,
-    sha256,
+    CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence, Hardening,
+    LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, Report, Runtime, Severity, Tool,
+    format_text, language_server_metadata, sanitize_log_text, sha256,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -595,15 +594,9 @@ fn build_report(outcome: CheckOutcome, options: &Options) -> Report {
             provenance_predicate_type: &metadata.provenance_predicate_type,
             registry_signature_key_id: &metadata.registry_signature_key_id,
             upstream_package_lock_sha256: &metadata.upstream_package_lock_sha256,
-            registry_verification: RegistryVerification {
-                source_dependencies: metadata.registry_verification.source_dependencies,
-                reproduction_dependencies: metadata.registry_verification.reproduction_dependencies,
-            },
-            bundle_reproduction: BundleReproduction {
-                byte_for_byte: metadata.bundle_reproduction.byte_for_byte,
-                esbuild_version: &metadata.bundle_reproduction.esbuild_version,
-            },
-            bundle_sha256: sha256(LANGUAGE_SERVER_BUNDLE),
+            registry_verification: &metadata.registry_verification,
+            bundle_reproduction: &metadata.bundle_reproduction,
+            bundle_sha256: &metadata.bundle_sha256,
             license_evidence: LicenseEvidence {
                 node_notice_sha256: &metadata.node_licenses_sha256,
                 node_inventory_sha256: &metadata.node_licenses_inventory_sha256,
