@@ -24,11 +24,12 @@ let
         };
       }
       ''
-        home="$NIX_BUILD_TOP/home"
-        mkdir -p "$home/${homeDir}"
-        HOME="$home" XDG_CONFIG_HOME="$home/.config" ${herdr}/bin/herdr integration install ${target} >/dev/null
+        # Herdr embeds HOME in Claude's hook template. Keep the build path out of it.
+        export HOME=home
+        mkdir -p "$HOME/${homeDir}"
+        XDG_CONFIG_HOME="$PWD/$HOME/.config" ${herdr}/bin/herdr integration install ${target} >/dev/null
         ${lib.concatMapAttrsStringSep "\n" (path: mode: ''
-          install -Dm${mode} "$home/${homeDir}/${path}" "$out/${path}"
+          install -Dm${mode} "$HOME/${homeDir}/${path}" "$out/${path}"
         '') files}
       '';
 in
