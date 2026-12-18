@@ -11,20 +11,15 @@ setup_file() {
 setup() {
   require_nix_fixture APPLY_SECRETS_TEST_BIN "built apply-secrets binary"
 
-  BASH_BIN="$(command -v bash)"
-  APP="$APPLY_SECRETS_TEST_BIN"
   FAKE_HOME="$BATS_TEST_TMPDIR/home"
   SRC_ROOT="$BATS_TEST_TMPDIR/src"
   mkdir -p "$FAKE_HOME" "$SRC_ROOT/secrets"
   printf 'encrypted-blob\n' >"$SRC_ROOT/secrets/demo.conf"
 
-  STUB_DIR="$BATS_TEST_TMPDIR/stub"
-  mkdir -p "$STUB_DIR"
-  printf '#!%s\n' "$BASH_BIN" >"$STUB_DIR/sops"
-  cat >>"$STUB_DIR/sops" <<'EOF'
+  SOPS_BIN="$BATS_TEST_TMPDIR/sops"
+  write_bash_stub "$SOPS_BIN" <<'EOF'
 echo "decrypted-content"
 EOF
-  chmod +x "$STUB_DIR/sops"
 }
 
 run_apply() {
@@ -35,8 +30,8 @@ run_apply() {
   run env HOME="$FAKE_HOME" \
     APPLY_SECRETS_ROOT="$SRC_ROOT" \
     APPLY_SECRETS_MANIFEST="$BATS_TEST_TMPDIR/manifest.json" \
-    APPLY_SECRETS_SOPS_BIN="$STUB_DIR/sops" \
-    "$APP" "$@"
+    APPLY_SECRETS_SOPS_BIN="$SOPS_BIN" \
+    "$APPLY_SECRETS_TEST_BIN" "$@"
 }
 
 MANIFEST='[{"src":"secrets/demo.conf","dst":".ssh/config.d/50-demo.conf","mode":"600","dirMode":"700"}]'
