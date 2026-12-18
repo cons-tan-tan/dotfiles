@@ -213,88 +213,65 @@ fn scan_stage(
             index += 1;
             continue;
         }
-        if let Some((option, attached)) = long_option(value) {
+        let mut scan_option = |option: &str| -> Result<Option<usize>> {
             if stage.selector == SelectorKind::Option
                 && let Some(token) = stage.aliases.get(option)
             {
                 record_option_selector(&mut option_selector, token, index)?;
-                index += 1;
-                continue;
+                return Ok(None);
             }
             if is_terminal_option(grammar, option) {
-                index += 1;
-                continue;
+                return Ok(None);
             }
-            if let Some(arity) = grammar.options.get(option).copied() {
-                index = consume_option_values(words, index, arity, attached.is_some(), option)?;
-                continue;
+            if let Some(&arity) = grammar.options.get(option) {
+                return Ok(Some(arity));
             }
-            match stage.unknown_option {
-                UnknownBehavior::Deny => {
-                    let reason =
-                        format!("unknown option {option} before a guarded command selector");
-                    if stage.selector == SelectorKind::Positional
-                        && stage.unknown_selector == UnknownBehavior::Ignore
-                    {
-                        deferred_unknown.get_or_insert(reason);
-                        index += 1;
-                        continue;
-                    }
+
+            // An unknown flag can be unrelated to a guarded positional branch,
+            // or a modifier of a known operation. Keep the first pending error.
+            if stage.unknown_option == UnknownBehavior::Deny {
+                let reason = format!("unknown option {option} before a guarded command selector");
+                if stage.selector != SelectorKind::Positional
+                    || stage.unknown_selector != UnknownBehavior::Ignore
+                {
                     return Err(GuardError::Policy(reason));
                 }
-                UnknownBehavior::Ignore => {
-                    if stage.selector == SelectorKind::Option
-                        && stage.unknown_selector == UnknownBehavior::Deny
-                    {
-                        deferred_unknown.get_or_insert_with(|| {
-                            format!("unknown command selector option {option} at {:?}", stage.at)
-                        });
-                    }
-                    index += 1;
-                    continue;
-                }
+                deferred_unknown.get_or_insert(reason);
+            } else if stage.selector == SelectorKind::Option
+                && stage.unknown_selector == UnknownBehavior::Deny
+            {
+                deferred_unknown.get_or_insert_with(|| {
+                    format!("unknown command selector option {option} at {:?}", stage.at)
+                });
             }
+            Ok(None)
+        };
+
+        if let Some((option, attached)) = long_option(value) {
+            index = match scan_option(option)? {
+                Some(arity) => {
+                    consume_option_values(words, index, arity, attached.is_some(), option)?
+                }
+                None => index + 1,
+            };
+            continue;
         }
         if value.starts_with('-') && value.len() > 1 {
-            let mut chars = value[1..].char_indices().peekable();
+            let mut chars = value[1..].chars().peekable();
             let mut consumed_to = index + 1;
-            while let Some((_offset, name)) = chars.next() {
+            while let Some(name) = chars.next() {
                 let option = format!("-{name}");
-                if stage.selector == SelectorKind::Option
-                    && let Some(token) = stage.aliases.get(&option)
+                if let Some(arity) = scan_option(&option)?
+                    && arity > 0
                 {
-                    record_option_selector(&mut option_selector, token, index)?;
-                    continue;
-                }
-                if is_terminal_option(grammar, &option) {
-                    continue;
-                }
-                if let Some(arity) = grammar.options.get(&option).copied() {
-                    if arity > 0 {
-                        let attached = chars.peek().is_some();
-                        consumed_to =
-                            consume_option_values(words, index, arity, attached, &option)?;
-                        break;
-                    }
-                    continue;
-                }
-                if stage.unknown_option == UnknownBehavior::Deny {
-                    let reason =
-                        format!("unknown option {option} before a guarded command selector");
-                    if stage.selector == SelectorKind::Positional
-                        && stage.unknown_selector == UnknownBehavior::Ignore
-                    {
-                        deferred_unknown.get_or_insert(reason);
-                        continue;
-                    }
-                    return Err(GuardError::Policy(reason));
-                }
-                if stage.selector == SelectorKind::Option
-                    && stage.unknown_selector == UnknownBehavior::Deny
-                {
-                    deferred_unknown.get_or_insert_with(|| {
-                        format!("unknown command selector option {option} at {:?}", stage.at)
-                    });
+                    consumed_to = consume_option_values(
+                        words,
+                        index,
+                        arity,
+                        chars.peek().is_some(),
+                        &option,
+                    )?;
+                    break;
                 }
             }
             index = consumed_to;
