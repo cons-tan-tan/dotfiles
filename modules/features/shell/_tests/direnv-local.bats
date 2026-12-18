@@ -48,7 +48,7 @@ export TEST_VALUE=local
 export TEST_LOCAL="$TEST_SHARED/local"
 export TEST_ORDER="$TEST_ORDER:local"
 ENVRC
-  git init -q
+  init_test_repo .
   git add -f .envrc
   "$DIRENV_LOCAL_TEST_BIN" allow
 
