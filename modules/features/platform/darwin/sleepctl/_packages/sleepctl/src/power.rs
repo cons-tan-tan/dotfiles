@@ -418,34 +418,25 @@ fn parse_ioreg_boolean(line: &str, key: &str) -> io::Result<bool> {
 }
 
 pub(crate) fn parse_battery_state(output: &str) -> io::Result<BatteryState> {
-    let source_markers = output
+    let mut source_markers = output
         .lines()
-        .filter(|line| line.contains("Now drawing from '"))
-        .collect::<Vec<_>>();
-    let source = match source_markers.as_slice() {
-        [line] if line.contains("'AC Power'") => BatterySource::Ac,
-        [line] if line.contains("'Battery Power'") => BatterySource::Battery,
+        .filter(|line| line.contains("Now drawing from '"));
+    let source = match (source_markers.next(), source_markers.next()) {
+        (Some(line), None) if line.contains("'AC Power'") => BatterySource::Ac,
+        (Some(line), None) if line.contains("'Battery Power'") => BatterySource::Battery,
         _ => BatterySource::Unknown,
     };
-    let percentages = output
-        .lines()
-        .filter_map(|line| {
-            let index = line.find('%')?;
-            let prefix = &line[..index];
-            let digits = prefix
-                .chars()
-                .rev()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>();
-            digits.parse::<u8>().ok()
-        })
-        .collect::<Vec<_>>();
-    let percent = match percentages.as_slice() {
-        [percent] if *percent <= 100 => Some(*percent),
-        [] if source == BatterySource::Ac => None,
+    let mut percentages = output.lines().filter_map(|line| {
+        let (prefix, _) = line.split_once('%')?;
+        prefix
+            .rsplit(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u8>()
+            .ok()
+    });
+    let percent = match (percentages.next(), percentages.next()) {
+        (Some(percent), None) if percent <= 100 => Some(percent),
+        (None, None) if source == BatterySource::Ac => None,
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -512,6 +503,19 @@ mod tests {
     #[test]
     fn parses_ac_and_battery_output() {
         assert_eq!(
+            parse_battery_state("Now drawing from 'AC Power'\n").unwrap(),
+            BatteryState {
+                source: BatterySource::Ac,
+                percent: None,
+            }
+        );
+        assert_eq!(
+            parse_battery_state("Now drawing from 'Battery Power'\n🔋0%; time: 1:25\n")
+                .unwrap()
+                .percent,
+            Some(0)
+        );
+        assert_eq!(
             parse_battery_state(
                 "Now drawing from 'AC Power'\n -InternalBattery-0\t100%; charged;\n"
             )
@@ -535,6 +539,8 @@ mod tests {
 
     #[test]
     fn rejects_invalid_or_ambiguous_battery_output() {
+        assert!(parse_battery_state("Now drawing from 'Battery Power'\n").is_err());
+        assert!(parse_battery_state("Now drawing from 'AC Power'\n10%\n90%\n").is_err());
         assert!(
             parse_battery_state(
                 "Now drawing from 'Battery Power'\n -InternalBattery-0\t101%; discharging;\n"
