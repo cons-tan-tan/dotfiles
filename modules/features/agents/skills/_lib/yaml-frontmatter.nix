@@ -205,15 +205,13 @@ rec {
         state: line:
         if state.skipContinuation && isContinuation line then
           state
-        else if hasField line then
-          {
-            skipContinuation = true;
-            lines = state.lines ++ [ fieldLine ];
-          }
         else
+          let
+            replace = hasField line;
+          in
           {
-            skipContinuation = false;
-            lines = state.lines ++ [ line ];
+            skipContinuation = replace;
+            lines = state.lines ++ [ (if replace then fieldLine else line) ];
           };
       updated =
         if lib.any hasField parsed.lines then
@@ -228,6 +226,15 @@ rec {
 
   isContinuation = line: line == "" || lib.hasPrefix " " line || lib.hasPrefix "\t" line;
 
+  fieldNamePattern = "[A-Za-z0-9_-]+";
+  isFrontmatterFieldName = name: builtins.match "^${fieldNamePattern}$" name != null;
+  fieldName =
+    line:
+    let
+      match = builtins.match "^(${fieldNamePattern}):.*$" line;
+    in
+    if match == null then null else builtins.head match;
+
   # top-level frontmatter のうち許可した field とその継続行だけを残す。
   # 未知の YAML 構文を field の継続として扱わないことで fail closed にする。
   filterFrontmatterFields =
@@ -237,17 +244,12 @@ rec {
       filterState =
         state: line:
         let
-          fieldMatch = builtins.match "^([A-Za-z0-9_-]+):.*$" line;
-          isField = fieldMatch != null;
-          isIndented = lib.hasPrefix " " line || lib.hasPrefix "\t" line;
-          isIgnorableTopLevel = line == "" || lib.hasPrefix "#" line;
+          name = fieldName line;
           keep =
-            if isField then
-              builtins.elem (builtins.head fieldMatch) allowedFields
-            else if !isIndented && !isIgnorableTopLevel then
-              false
+            if name != null then
+              builtins.elem name allowedFields
             else
-              state.keep;
+              state.keep && (isContinuation line || lib.hasPrefix "#" line);
         in
         {
           inherit keep;
@@ -271,17 +273,14 @@ rec {
           (
             state: line:
             let
-              fieldMatch = builtins.match "^([A-Za-z0-9_-]+):.*$" line;
-              isIndented = lib.hasPrefix " " line || lib.hasPrefix "\t" line;
-              isIgnorable = trimWhitespace line == "" || lib.hasPrefix "#" (trimLeft line);
+              name = fieldName line;
+              trimmed = trimLeft line;
             in
-            if fieldMatch != null then
-              {
-                hasField = true;
-                fields = state.fields ++ [ (builtins.head fieldMatch) ];
-                invalidLines = state.invalidLines;
-              }
-            else if isIgnorable || (isIndented && state.hasField) then
+            if name != null then
+              state // { fields = state.fields ++ [ name ]; }
+            else if
+              trimmed == "" || lib.hasPrefix "#" trimmed || (state.fields != [ ] && isContinuation line)
+            then
               state
             else
               state
@@ -290,7 +289,6 @@ rec {
               }
           )
           {
-            hasField = false;
             fields = [ ];
             invalidLines = [ ];
           }
@@ -299,8 +297,6 @@ rec {
     assert lib.assertMsg (parsed.invalidLines == [ ])
       "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " parsed.invalidLines}";
     lib.unique parsed.fields;
-
-  isFrontmatterFieldName = name: builtins.match "^[A-Za-z0-9_-]+$" name != null;
 
   findFieldsInLines =
     key: lines:
