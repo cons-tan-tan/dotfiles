@@ -39,7 +39,7 @@ class EvaluationTests(unittest.TestCase):
 
     def test_evaluation_resource_and_network_limits_are_preserved(self):
         self.assertEqual(
-            command([]),
+            command(["--flake", ".#checks"]),
             [
                 "nix-eval-jobs",
                 "--workers",
@@ -52,6 +52,8 @@ class EvaluationTests(unittest.TestCase):
                 "--option",
                 "filetransfer-retry-attempts",
                 "2",
+                "--flake",
+                ".#checks",
             ],
         )
 
