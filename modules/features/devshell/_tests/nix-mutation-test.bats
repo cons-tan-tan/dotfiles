@@ -55,6 +55,17 @@ run_mutation_test() {
   ]' <<<"$output"
 }
 
+@test "reports unreadable sources in request order before sorting mutants" {
+  # Nix accepts non-UTF-8 bytes in comments, but rnix needs a UTF-8 source.
+  printf '# \377\ntrue\n' >"$TEST_ROOT/z.nix"
+  cp "$TEST_ROOT/z.nix" "$TEST_ROOT/a.nix"
+
+  run "$NIX_MUTATION_TEST_BIN" --root "$TEST_ROOT" --list z.nix a.nix
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"could not read "*"/z.nix:"* ]]
+}
+
 @test "an inline marker suppresses a known equivalent mutant" {
   write_target '{ ignored = true; # nix-mutation-test: ignore
     observed = false;

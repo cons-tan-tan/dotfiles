@@ -64,13 +64,9 @@ fn canonical_root(root: &Path) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn resolve_targets(
-    root: &Path,
-    requested: &[PathBuf],
-) -> Result<BTreeMap<String, PathBuf>, String> {
-    // Iterating by relative path preserves file order before --max-mutants
-    // truncates the candidates, which discover already orders within each file.
-    let mut targets = BTreeMap::new();
+fn resolve_targets(root: &Path, requested: &[PathBuf]) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut targets = Vec::new();
+    let mut seen = BTreeSet::new();
     for target in requested {
         let absolute = root
             .join(target)
@@ -96,7 +92,7 @@ fn resolve_targets(
             .to_str()
             .ok_or_else(|| format!("target path is not valid UTF-8: {}", target.display()))?
             .to_owned();
-        if targets.contains_key(&relative) {
+        if !seen.insert(relative.clone()) {
             continue;
         }
         // rnix owns lossless traversal, while the Nix parser remains the
@@ -107,25 +103,27 @@ fn resolve_targets(
                 target.display()
             ));
         }
-        targets.insert(relative, absolute);
+        targets.push((relative, absolute));
     }
     Ok(targets)
 }
 
 fn collect_candidates(
-    targets: &BTreeMap<String, PathBuf>,
+    targets: &[(String, PathBuf)],
     options: &Options,
 ) -> Result<Vec<Candidate>, String> {
-    let mut candidates = Vec::new();
+    // Report errors in request order. Only successful listings need to be
+    // ordered by file, and discover already preserves source order within each.
+    let mut by_file = BTreeMap::new();
     for (relative, absolute) in targets {
         let source = fs::read_to_string(absolute)
             .map_err(|error| format!("could not read {}: {error}", absolute.display()))?;
-        candidates.extend(mutation::discover(
+        by_file.insert(
             relative,
-            &source,
-            &options.selected_operators,
-        )?);
+            mutation::discover(relative, &source, &options.selected_operators)?,
+        );
     }
+    let candidates: Vec<_> = by_file.into_values().flatten().collect();
     let mut ids = BTreeSet::new();
     for candidate in &candidates {
         if !ids.insert(&candidate.id) {
