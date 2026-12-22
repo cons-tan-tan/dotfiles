@@ -34,13 +34,13 @@ If another major effect changes who should review the PR or what they need to as
 
 ## PR Body
 
-The body should reduce a reviewer's effort to understand and assess the change. Write for someone who has not seen the conversation, leading with the problem or motivation and the resulting behavior. A short paragraph often suffices for a focused change.
+Write for a reviewer who has not seen the conversation. Lead with why the change is needed and what will be different after merge. Include removals and side effects that matter for correctness, compatibility, or rollout. When similar actions produce different results, explain which conditions matter.
 
-Keep a detail only if it helps reviewers judge the approach, focus their attention, or understand a non-obvious consequence. Summarize behavior and decisions; omit file-by-file inventories, implementation narration, and work logs already available in the diff and history. Add structure only where it makes review easier.
+Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed. A small example can make the distinction clear.
 
-Let GitHub checks communicate routine CI status. Include testing context when it affects review confidence beyond CI, such as a manual behavior check or an important verification gap. Explain what the evidence establishes or leaves uncertain; omit routine command inventories and copied CI results. Omit Testing when it adds no context unless a required template calls for it.
+A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
 
-Before publishing, remove repetition and details whose absence would not make review harder. Preserve context needed to judge correctness, compatibility, or rollout.
+Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
 
 ## Workflow
 
