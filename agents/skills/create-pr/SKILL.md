@@ -52,9 +52,9 @@ Leave routine CI status to GitHub checks. When testing adds context beyond CI, d
 
 4. Commit the intended changes with the `commit` skill. Run the relevant checks required by the change and repository, reusing results that still apply.
 
-5. Prepare a PR title and body proportional to the change:
+5. Draft or update the title and body using the guidance above and any required PR template. When updating a PR, read its current text and preserve relevant context.
 
-   - Apply PR Language and Format and PR Body above, honoring required repository templates.
+   - Check both against the full current diff. Revisit the title if the scope changed. Add missing effects that matter for review and correct stale or overstated claims.
    - Use `--body-file` (file or stdin) for multiline bodies. Do not encode line breaks as literal `\n` sequences in `--body`.
 
 6. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
