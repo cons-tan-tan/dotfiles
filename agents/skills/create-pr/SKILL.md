@@ -24,7 +24,13 @@ Use these format defaults, overriding only the fields explicitly prescribed by t
 - Use the `commit` skill's Conventional Commit syntax and subject style for the PR title; the PR language rules above govern its description. Keep the prefix in English.
 - When sections help review, use English H2 labels and keep any subheadings in English too. A prose language request does not change the prefix or heading labels.
 
-Example titles: English `feat(agents): clarify PR language selection`; Japanese `feat(agents): PR の言語選択を明確にする`.
+## PR Title
+
+Name the concrete outcome that best explains the full diff against this PR's base. A reviewer scanning the PR list should recognize the affected area and what will change there.
+
+For example, if changing how a CLI loads settings fixes session recovery, use `fix(cli): restore sessions after restart` or `fix(cli): 再起動後にセッションを復元する`. Explain the settings change in the body.
+
+If another major effect changes who should review the PR or what they need to assess, make it visible in the title too. Revisit PR Granularity if the changes warrant separate decisions.
 
 ## PR Body
 
