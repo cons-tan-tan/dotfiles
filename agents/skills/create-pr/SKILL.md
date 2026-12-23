@@ -30,19 +30,17 @@ Name the concrete outcome that best explains the full diff against this PR's bas
 
 For example, if changing how a CLI loads settings fixes session recovery, use `fix(cli): restore sessions after restart` or `fix(cli): 再起動後にセッションを復元する`. Explain the settings change in the body.
 
-If another major effect changes who should review the PR or what they need to assess, make it visible in the title too. Revisit PR Granularity if the changes warrant separate decisions.
+If another major effect changes who should review the PR or what they need to assess, name it in the title too. A useful test is whether someone could approve the main change and still need to review that effect separately. Revisit PR Granularity if the changes warrant separate decisions.
 
 ## PR Body
 
-Write for a reviewer who has read only the title. The opening should explain why the PR is needed and what it changes as a whole.
-
-Use the diff and surrounding context to understand the change. Distinguish what helped you reach a decision from what reviewers need to assess it. Include background, examples, measurements, or references when they clarify the problem, justify a decision, or establish the impact.
+Lead with what the PR changes as a whole and why it matters. A reviewer who reads only the title and opening should understand the proposal before reaching any supporting example, investigation history, or measurement.
 
 Include removals and side effects that matter for correctness, compatibility, or rollout. When similar actions produce different results, explain which conditions matter.
 
 Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed.
 
-A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
+Keep only details that help reviewers understand the problem, evaluate a decision, or assess the impact. A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
 
 Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
 
