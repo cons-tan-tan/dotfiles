@@ -44,7 +44,7 @@ Explain the reasoning behind non-obvious decisions. When several causes produce 
 
 Keep only details that help reviewers understand the problem, evaluate a decision, or assess the impact. A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
 
-Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
+Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. For comparisons, identify the actual baseline and limit claims in both title and body to what the measurements support. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
 
 ## Workflow
 
@@ -56,16 +56,20 @@ Leave routine CI status to GitHub checks. When testing adds context beyond CI, d
 
 4. Commit the intended changes with the `commit` skill. Run the relevant checks required by the change and repository, reusing results that still apply.
 
-5. Draft or update the title and body using the guidance above and any required PR template. When updating a PR, read its current text and preserve relevant context.
+5. Read any existing PR text and required template. For broad diffs, privately summarize the before and after for each affected workflow. Identify who is affected, what they must do differently, and what can fail. Draft the title and body around the differences that affect review.
 
-   - Compare both with the full current diff. Revisit the title if the scope changed. Add missing effects that matter for review and correct stale or overstated claims. Check that the emphasis in the body reflects each change's importance to reviewers.
+6. Review the finished draft in both directions and correct it before returning or publishing it.
+
+   - From diff to draft, check that each consequential change is covered. Use removed paths and changed test expectations to catch omissions. Preserve useful context from the existing description.
+   - From draft to diff, test each claim against the implementation and evidence, including reused text. Look for a counterexample before generalizing across inputs or environments. Trace operational instructions as written, checking prerequisites and defaults.
+   - Read the title alone for each affected reviewer. If a major effect is visible only in the body, revise the title so they can recognize it in the PR list. Check that the opening explains the whole change and its purpose before giving supporting details.
+
+7. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
+
+8. Confirm the base and head match the reviewed diff, then publish:
+
    - Use `--body-file` (file or stdin) for multiline bodies. Do not encode line breaks as literal `\n` sequences in `--body`.
-
-6. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
-
-7. Confirm the base and head match the reviewed diff, then publish:
-
-   - Use `gh-stack` only when requested or when the branch is already stacked; follow its skill for branch relationships and publication. Adjust generated titles and bodies to match step 5, preserving stack footers.
+   - Use `gh-stack` only when requested or when the branch is already stacked; follow its skill for branch relationships and publication. Apply the same review to generated titles and bodies, preserving stack footers.
    - For an ordinary PR, push to the selected remote and create the PR with the prepared title and body, or update the matching open PR.
 
-8. Report the PR URL and current validation status. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
+9. Report the PR URL and current validation status. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
