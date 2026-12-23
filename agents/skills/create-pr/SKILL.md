@@ -24,17 +24,27 @@ Use these format defaults, overriding only the fields explicitly prescribed by t
 - Use the `commit` skill's Conventional Commit syntax and subject style for the PR title; the PR language rules above govern its description. Keep the prefix in English.
 - When sections help review, use English H2 labels and keep any subheadings in English too. A prose language request does not change the prefix or heading labels.
 
-Example titles: English `feat(agents): clarify PR language selection`; Japanese `feat(agents): PR の言語選択を明確にする`.
+## PR Title
+
+Name the concrete outcome that best explains the full diff against this PR's base. A reviewer scanning the PR list should recognize the affected area and what will change there.
+
+For example, if changing how a CLI loads settings fixes session recovery, use `fix(cli): restore sessions after restart` or `fix(cli): 再起動後にセッションを復元する`. Explain the settings change in the body.
+
+If another major effect changes who should review the PR or what they need to assess, name it in the title too. A useful test is whether someone could approve the main change and still need to review that effect separately. Revisit PR Granularity if the changes warrant separate decisions.
 
 ## PR Body
 
-The body should reduce a reviewer's effort to understand and assess the change. Write for someone who has not seen the conversation, leading with the problem or motivation and the resulting behavior. A short paragraph often suffices for a focused change.
+Lead with what the PR changes as a whole and why it matters. A reviewer who reads only the title and opening should understand the proposal before reaching any supporting example, investigation history, or measurement.
 
-Keep a detail only if it helps reviewers judge the approach, focus their attention, or understand a non-obvious consequence. Summarize behavior and decisions; omit file-by-file inventories, implementation narration, and work logs already available in the diff and history. Add structure only where it makes review easier.
+Cover removals and side effects that affect correctness, compatibility, security, or rollout. If similar cases have different outcomes, explain what determines the result in each case. Describe safeguards in terms of what they actually check.
 
-Let GitHub checks communicate routine CI status. Include testing context when it affects review confidence beyond CI, such as a manual behavior check or an important verification gap. Explain what the evidence establishes or leaves uncertain; omit routine command inventories and copied CI results. Omit Testing when it adds no context unless a required template calls for it.
+When access or trust changes, follow the affected code or data from its source to where it is used. Explain who controls it, where it runs or takes effect, and which permissions apply at each point that matters for review.
 
-Before publishing, remove repetition and details whose absence would not make review harder. Preserve context needed to judge correctness, compatibility, or rollout.
+Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed.
+
+Keep only details that help reviewers understand the problem, evaluate a decision, or assess the impact. A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
+
+Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. For comparisons, identify the actual baseline and limit claims in both title and body to what the measurements support. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
 
 ## Workflow
 
@@ -46,16 +56,20 @@ Before publishing, remove repetition and details whose absence would not make re
 
 4. Commit the intended changes with the `commit` skill. Run the relevant checks required by the change and repository, reusing results that still apply.
 
-5. Prepare a PR title and body proportional to the change:
+5. Read any existing PR text and required template. For broad diffs, privately summarize the before and after for each affected workflow. Identify who is affected, what they must do differently, and what can fail. Draft the title and body around the differences that affect review.
 
-   - Apply PR Language and Format and PR Body above, honoring required repository templates.
+6. Review the finished draft in both directions and correct it before returning or publishing it.
+
+   - From diff to draft, check that each consequential change is covered. Use removed paths and changed test expectations to catch omissions. Preserve useful context from the existing description.
+   - From draft to diff, test each claim against the implementation and evidence, including reused text. Look for a counterexample before generalizing across inputs or environments. Trace operational instructions as written, checking prerequisites and defaults.
+   - Read the title alone for each affected reviewer. If a major effect is visible only in the body, revise the title so they can recognize it in the PR list. Check that the opening explains the whole change and its purpose before giving supporting details.
+
+7. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
+
+8. Confirm the base and head match the reviewed diff, then publish:
+
    - Use `--body-file` (file or stdin) for multiline bodies. Do not encode line breaks as literal `\n` sequences in `--body`.
-
-6. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
-
-7. Confirm the base and head match the reviewed diff, then publish:
-
-   - Use `gh-stack` only when requested or when the branch is already stacked; follow its skill for branch relationships and publication. Adjust generated titles and bodies to match step 5, preserving stack footers.
+   - Use `gh-stack` only when requested or when the branch is already stacked; follow its skill for branch relationships and publication. Apply the same review to generated titles and bodies, preserving stack footers.
    - For an ordinary PR, push to the selected remote and create the PR with the prepared title and body, or update the matching open PR.
 
-8. Report the PR URL and current validation status. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
+9. Report the PR URL and current validation status. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
