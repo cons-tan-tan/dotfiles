@@ -36,7 +36,9 @@ If another major effect changes who should review the PR or what they need to as
 
 Lead with what the PR changes as a whole and why it matters. A reviewer who reads only the title and opening should understand the proposal before reaching any supporting example, investigation history, or measurement.
 
-Include removals and side effects that matter for correctness, compatibility, or rollout. When similar actions produce different results, explain which conditions matter.
+Cover removals and side effects that affect correctness, compatibility, security, or rollout. If similar cases have different outcomes, explain what determines the result in each case. Describe safeguards in terms of what they actually check.
+
+When access or trust changes, follow the affected code or data from its source to where it is used. Explain who controls it, where it runs or takes effect, and which permissions apply at each point that matters for review.
 
 Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed.
 
