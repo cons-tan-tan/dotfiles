@@ -34,9 +34,13 @@ If another major effect changes who should review the PR or what they need to as
 
 ## PR Body
 
-Write for a reviewer who has not seen the conversation. Lead with why the change is needed and what will be different after merge. Include removals and side effects that matter for correctness, compatibility, or rollout. When similar actions produce different results, explain which conditions matter.
+Write for a reviewer who has read only the title. The opening should explain why the PR is needed and what it changes as a whole.
 
-Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed. A small example can make the distinction clear.
+Use the diff and surrounding context to understand the change. Distinguish what helped you reach a decision from what reviewers need to assess it. Include background, examples, measurements, or references when they clarify the problem, justify a decision, or establish the impact.
+
+Include removals and side effects that matter for correctness, compatibility, or rollout. When similar actions produce different results, explain which conditions matter.
+
+Explain the reasoning behind non-obvious decisions. When several causes produce the same symptom, show how each leads to the failure and why each fix is needed.
 
 A short paragraph often suffices for a focused change. Cut repetition, file inventories, implementation walkthroughs, and work logs.
 
@@ -54,7 +58,7 @@ Leave routine CI status to GitHub checks. When testing adds context beyond CI, d
 
 5. Draft or update the title and body using the guidance above and any required PR template. When updating a PR, read its current text and preserve relevant context.
 
-   - Check both against the full current diff. Revisit the title if the scope changed. Add missing effects that matter for review and correct stale or overstated claims.
+   - Compare both with the full current diff. Revisit the title if the scope changed. Add missing effects that matter for review and correct stale or overstated claims. Check that the emphasis in the body reflects each change's importance to reviewers.
    - Use `--body-file` (file or stdin) for multiline bodies. Do not encode line breaks as literal `\n` sequences in `--body`.
 
 6. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
