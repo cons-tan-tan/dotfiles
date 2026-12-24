@@ -93,8 +93,6 @@
 
       home.file.".claude/settings.json".source = mergedSettingsFile;
 
-      home.file.".claude/commands".source =
-        config.lib.file.mkOutOfStoreSymlink "${dotfilesDir}/${payload.repositoryRelative.commands}";
       home.file.".claude/output-styles".source =
         config.lib.file.mkOutOfStoreSymlink "${dotfilesDir}/${payload.repositoryRelative.outputStyles}";
       home.file.".claude/hooks/.gitkeep".source =

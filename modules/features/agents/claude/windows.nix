@@ -37,10 +37,6 @@
           };
           staticResources.claude.trees = [
             {
-              source = "${config.dotfiles.platform.source}/${payload.repositoryRelative.commands}";
-              destination = ".claude/commands";
-            }
-            {
               source = "${config.dotfiles.platform.source}/${payload.repositoryRelative.outputStyles}";
               destination = ".claude/output-styles";
             }
