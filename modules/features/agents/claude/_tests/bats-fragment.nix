@@ -17,21 +17,11 @@ let
     claudeCode = claudeFixture;
     herdrPlugin = herdrPluginFixture;
   };
-  profiledPackage = testPackage.override {
-    commitProfiles = import ../../skills/_tests/commit-profiles-fixture.nix { inherit pkgs; };
-  };
 in
 {
   group = "shellWrappers";
-  nativeBuildInputs = [
-    pkgs.coreutils
-    pkgs.git
-    pkgs.ripgrep
-  ];
-  environment = {
-    CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
-    CLAUDE_PROFILED_TEST_PACKAGE = profiledPackage;
-  };
+  nativeBuildInputs = [ pkgs.coreutils ];
+  environment.CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
   testFiles = [
     "modules/features/agents/claude/_tests/claude-hooks-migration.bats"
     "modules/features/agents/claude/_tests/claude-wrapper.bats"

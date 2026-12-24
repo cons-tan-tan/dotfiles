@@ -62,25 +62,15 @@ in
               inherit (contributions.${name}) provenance;
             }
           ) skills;
-          commitProfiles =
-            if skillSources ? commit then
-              import ./_packages/commit-profiles {
-                inherit pkgs;
-                standard = skillSources.commit;
-              }
-            else
-              null;
-          sharedSkills = removeAttrs skillSources [ "commit" ];
           deployTo =
             prefix:
             lib.mapAttrs' (
               name: source: lib.nameValuePair "${prefix}/${name}" { inherit source; }
-            ) sharedSkills;
+            ) skillSources;
         in
         {
           imports = [ ./_interface/options.nix ];
           dotfiles.agentSkills.externalSkills = lib.mapAttrs (_: entry: entry.definition) enabled;
-          dotfiles.agentSkills.commitProfiles = commitProfiles;
           home.file = lib.mergeAttrsList (map deployTo destinations);
         }
       )
@@ -96,8 +86,6 @@ in
           config = lib.mkIf config.dotfiles.platform.windows.enable (
             let
               hasSkills = config.dotfiles.agentSkills.externalSkills != { };
-              # Native Windows clients bypass the Unix adapters. Compose their
-              # trees separately so they retain the standard commit skill.
               windowsTree =
                 prefix:
                 pkgs.linkFarm "windows-agent-skills" (
@@ -105,10 +93,6 @@ in
                     name = lib.removePrefix "${prefix}/" path;
                     path = file.source;
                   }) (lib.filterAttrs (path: file: file.enable && lib.hasPrefix "${prefix}/" path) config.home.file)
-                  ++ lib.optional (config.dotfiles.agentSkills.commitProfiles != null) {
-                    name = "commit";
-                    path = config.dotfiles.agentSkills.commitProfiles.standard;
-                  }
                 );
             in
             lib.mkIf hasSkills {

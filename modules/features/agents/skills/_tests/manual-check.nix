@@ -100,12 +100,6 @@ let
         "policy:\n  <<: {allow_implicit_invocation: true}"
         "<<: {policy: {allow_implicit_invocation: true}}"
       ];
-  profiles = import ./commit-profiles-fixture.nix { inherit pkgs; };
-  payload = import ../_interface/payload.nix;
-  piLoader = pkgs.replaceVars (import ../../pi/_interface/payload.nix).commitSkillLoader {
-    commitProfileSelector = pkgs.lib.getExe profiles.selector;
-    commitProfileArtifacts = toString profiles.artifacts;
-  };
 in
 {
   owner = "agent skill renderer checks";
@@ -122,21 +116,6 @@ in
             test "$(yq -o=json -I=0 '.' "$skill/agents/openai.yaml")" = \
               '{"policy":{"allow_implicit_invocation":false}}'
           done
-          touch "$out"
-        '';
-    commit-skill-profiles =
-      pkgs.runCommand "commit-skill-profiles-check"
-        {
-          nativeBuildInputs = [
-            pkgs.python3
-            pkgs.nodejs
-          ];
-        }
-        ''
-          python ${./check-commit-profiles.py} ${payload.localSkillsRoot}/commit \
-            ${profiles.standard} ${profiles.fineGrained} ${profiles.codexSkill} ${profiles.artifacts}
-          node --experimental-strip-types ${../../pi/_tests/commit-skill-loader.test.mjs} \
-            ${piLoader} ${pkgs.lib.getExe profiles.selector}
           touch "$out"
         '';
   };
