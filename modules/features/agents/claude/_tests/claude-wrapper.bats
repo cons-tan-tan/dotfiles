@@ -6,7 +6,6 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
   export TEST_TMPDIR="$BATS_TEST_TMPDIR"
-  unset COMMIT_PROFILE_SELECTOR COMMIT_PROFILE_ARTIFACTS
 
   write_bash_stub "$TEST_TMPDIR/claude" <<'SH'
 printf 'path:%s\n' "$PATH" >"$TEST_TMPDIR/result"
@@ -38,36 +37,7 @@ run_wrapper() {
   run_wrapper HERDR_ENV=1
 
   [ "$status" -eq 0 ]
-  grep -Fx "arg:--plugin-dir" "$TEST_TMPDIR/result"
-  grep -Fx "arg:/nix/store/herdr-plugin" "$TEST_TMPDIR/result"
-}
-
-@test "loads one commit directory alongside the Herdr plugin" {
-  write_bash_stub "$TEST_TMPDIR/selector" <<'SH'
-printf 'selector:%s\n' "$@" >"$TEST_TMPDIR/selection"
-printf 'fine-grained\n'
-SH
-  export COMMIT_PROFILE_SELECTOR="$TEST_TMPDIR/selector" COMMIT_PROFILE_ARTIFACTS='/profiles with spaces'
-  run_wrapper HERDR_ENV=1
-  [ "$status" -eq 0 ]
-  [ "$(rg '^arg:' "$TEST_TMPDIR/result")" = $'arg:--effort\narg:xhigh\narg:--add-dir\narg:/profiles with spaces/fine-grained\narg:--plugin-dir\narg:/nix/store/herdr-plugin\narg:user-arg' ]
-  [ "$(cat "$TEST_TMPDIR/selection")" = "$(printf 'selector:--cwd\nselector:%s' "$PWD")" ]
-}
-
-@test "packaged Claude wrapper chooses a single directory with an unqualified commit skill" {
-  require_nix_fixture CLAUDE_PROFILED_TEST_PACKAGE "profile-aware Claude wrapper"
-  init_test_ghq "$TEST_TMPDIR/root"
-  mkdir -p "$TEST_TMPDIR/root/github.com/team/repo" "$TEST_TMPDIR/other"
-  cd "$TEST_TMPDIR/root/github.com/team/repo"
-  run "$CLAUDE_PROFILED_TEST_PACKAGE/bin/claude" prompt
-  [ "$status" -eq 0 ]
-  skill_root=$(rg '^arg:.*/fine-grained$' "$TEST_TMPDIR/result")
-  [ -f "${skill_root#arg:}/.claude/skills/commit/SKILL.md" ]
-  cd "$TEST_TMPDIR/other"
-  run "$CLAUDE_PROFILED_TEST_PACKAGE/bin/claude" prompt
-  [ "$status" -eq 0 ]
-  skill_root=$(rg '^arg:.*/standard$' "$TEST_TMPDIR/result")
-  [ -f "${skill_root#arg:}/.claude/skills/commit/SKILL.md" ]
+  [ "$(grep '^arg:' "$TEST_TMPDIR/result")" = $'arg:--effort\narg:xhigh\narg:--plugin-dir\narg:/nix/store/herdr-plugin\narg:user-arg' ]
 }
 
 @test "Nix package pins the Claude child Node path and Herdr plugin" {

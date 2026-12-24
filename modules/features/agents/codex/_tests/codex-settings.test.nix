@@ -29,14 +29,14 @@ in
     expected = [ ];
   };
 
-  testSingleCommitSkillUsesSessionPolicy = {
-    expr = lib.mapAttrs (_: file: toString file.source) (
-      lib.filterAttrs (
-        path: _: lib.hasPrefix ".codex/skills/" path && lib.hasSuffix "/commit" path
-      ) home.home.file
-    );
+  testCommitSkillUsesOnlySharedDirectory = {
+    expr = {
+      shared = home.home.file ? ".agents/skills/commit";
+      codex = home.home.file ? ".codex/skills/commit";
+    };
     expected = {
-      ".codex/skills/commit" = toString home.dotfiles.agentSkills.commitProfiles.codexSkill;
+      shared = true;
+      codex = false;
     };
   };
 

@@ -16,13 +16,12 @@ in
 {
   owner = "Codex hook checks";
   artifacts = [ ];
-  buildEntries.codex-commit-hook = ciCheck.buildEntry (ciCheck.targets.both "configurations") (
-    pkgs.runCommand "codex-commit-hook" { } ''
-      ${lib.getExe pkgs.jq} -e --arg policy ${lib.getExe home.dotfiles.agentSkills.commitProfiles.codexHook} '
+  buildEntries.codex-session-hooks = ciCheck.buildEntry (ciCheck.targets.both "configurations") (
+    pkgs.runCommand "codex-session-hooks" { } ''
+      ${lib.getExe pkgs.jq} -e '
         any(.hooks.SessionStart[] | select(.matcher == null) | .hooks[];
-            .type == "command" and .command == $policy) and
-        [.hooks[][].hooks[].command |
-          select(. == $policy or contains("herdr-agent-resume"))] == [$policy]
+            .type == "command" and (.command | contains("herdr-agent-state.sh"))) and
+        all(.hooks[][].hooks[].command; contains("herdr-agent-resume") | not)
       ' ${home.home.file.".codex/hooks.json".source}
       touch "$out"
     ''

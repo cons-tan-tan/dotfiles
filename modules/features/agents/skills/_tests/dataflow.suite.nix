@@ -80,17 +80,6 @@ let
       inherit inputs lib;
     }).flake.modules.homeManager.agent-skills-local
   ];
-  profiled = homeFor [
-    {
-      dotfiles.agentSkillContributions = [
-        {
-          name = "commit";
-          provenance = "local";
-          definition.root = repoRoot + "/agents/skills/commit";
-        }
-      ];
-    }
-  ];
 in
 if caseName != null then
   throw "agent-skills-dataflow has no failure cases"
@@ -117,19 +106,9 @@ else
         otherLocalSkill = true;
       };
     };
-    tests.testCommitUsesRuntimeDistribution = {
-      expr = {
-        commonAgents = profiled.home.file ? ".agents/skills/commit";
-        commonClaude = profiled.home.file ? ".claude/skills/commit";
-        hasSelector = lib.isDerivation profiled.dotfiles.agentSkills.commitProfiles.selector;
-        emptyHome = pingu.dotfiles.agentSkills.commitProfiles;
-      };
-      expected = {
-        commonAgents = false;
-        commonClaude = false;
-        hasSelector = true;
-        emptyHome = null;
-      };
+    tests.testCommitSkillUsesSameSourceForBothDestinations = {
+      expr = toString repositorySkills.home.file.".claude/skills/commit".source;
+      expected = toString repositorySkills.home.file.".agents/skills/commit".source;
     };
     tests.testMergedSkillsAreRenderedAndIsolated = {
       expr = {

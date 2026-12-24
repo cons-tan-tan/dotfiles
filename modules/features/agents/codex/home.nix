@@ -22,7 +22,6 @@
       };
       herdrHookCommand = herdrSettings.mkSessionHookCommand herdrHookPath;
 
-      commitProfiles = config.dotfiles.agentSkills.commitProfiles;
       codex = pkgs.dotfilesPackages.codex.mkWrappedPackage { };
       agentPackageSources = import ../base/_interface/package-sources.nix;
       agentConfigHelper = pkgs.callPackage agentPackageSources.configHelper { };
@@ -66,33 +65,22 @@
               > "$out"
           '';
 
-      managedHookManifest = jsonFormat.generate "codex-managed-hook-manifest.json" (
-        [
-          {
-            eventName = "sessionStart";
-            handlerType = "command";
-            matcher = null;
-            command = herdrHookCommand;
-            timeoutSec = 10;
-          }
-          {
-            eventName = "preToolUse";
-            handlerType = "command";
-            matcher = "Bash";
-            command = commandPolicy.guardHook.command;
-            timeoutSec = 10;
-          }
-        ]
-        # CLI overrides disable OSC 7577. SessionStart also sees the restored cwd
-        # when the terminal launches the native binary directly.
-        ++ lib.optional (commitProfiles != null) {
+      managedHookManifest = jsonFormat.generate "codex-managed-hook-manifest.json" [
+        {
           eventName = "sessionStart";
           handlerType = "command";
           matcher = null;
-          command = lib.getExe commitProfiles.codexHook;
+          command = herdrHookCommand;
           timeoutSec = 10;
         }
-      );
+        {
+          eventName = "preToolUse";
+          handlerType = "command";
+          matcher = "Bash";
+          command = commandPolicy.guardHook.command;
+          timeoutSec = 10;
+        }
+      ];
 
       hooksConfig = pkgs.callPackage ./_packages/hooks-config.nix {
         inherit
@@ -136,10 +124,6 @@
       # Codex's skill scanner follows directory symlinks but skips symlinked SKILL.md
       # files, so link the directory without recursive expansion.
       home.file.".codex/skills/herdr".source = pkgs.dotfilesPackages.herdr.agent.skill;
-
-      home.file.".codex/skills/commit" = lib.mkIf (commitProfiles != null) {
-        source = commitProfiles.codexSkill;
-      };
 
       # Keep config.toml writable for Codex's runtime-owned settings. Run the
       # entire transaction through HM's dry-run boundary, after linkGeneration
