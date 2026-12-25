@@ -282,7 +282,6 @@ YAML
     [.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@"))] as $hestia
     | (
       .runs.using == "composite"
-      and .inputs."upstream-cache-filter".default == "true"
       and .inputs."filter-drv-closures".default == "false"
       and .inputs."wait-manifest-version".default == "0"
       and ([.runs.steps[] | select(
@@ -293,7 +292,9 @@ YAML
         .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
       ))
       and $hestia[0].uses == ("Mic92/hestia@" + $hestia[0].with.version)
-      and $hestia[0].with."upstream-cache-filter" == "${{ inputs.upstream-cache-filter }}"
+      and $hestia[0].with."upstream-cache-filter" == "true"
+      and $hestia[0].with."upstream-cache-key-names" == null
+      and $hestia[0].with."local-key-names" == null
       and $hestia[0].with."filter-drv-closures" == "${{ inputs.filter-drv-closures }}"
       and $hestia[0].with."wait-manifest-version" == "${{ inputs.wait-manifest-version }}"
     )
@@ -414,15 +415,13 @@ YAML
 }
 
 @test "system lane keeps public substituters" {
-  local expected_substituters expected_keys expected_hestia_key_names
+  local expected_substituters expected_keys
   expected_substituters=$(jq -r 'map(if .ciPriority then "\(.url)?priority=\(.ciPriority)" else .url end) | join(" ")' "$CACHE_SETTINGS")
   expected_keys=$(jq -r 'map(.publicKey) | join(" ")' "$CACHE_SETTINGS")
-  expected_hestia_key_names=$(jq -r '["cache.nixos.org-1", (.[] | .publicKey | split(":")[0])] | join(" ")' "$CACHE_SETTINGS")
 
   run env \
     EXPECTED_SUBSTITUTERS="$expected_substituters" \
     EXPECTED_KEYS="$expected_keys" \
-    EXPECTED_HESTIA_KEY_NAMES="$expected_hestia_key_names" \
     yq -e '
       ([.runs.steps[] | select(
         (.uses // "") | test("^nixbuild/nix-quick-install-action@")
@@ -437,12 +436,7 @@ YAML
           == "extra-trusted-public-keys = " + strenv(EXPECTED_KEYS)),
         ($nix_conf_lines[2] == "http2 = false"),
         (.outputs."nix-extra-substituters".value
-          == strenv(EXPECTED_SUBSTITUTERS)),
-        (([.runs.steps[] | select(
-          (.uses // "") | test("^Mic92/hestia@")
-        )][0].with."upstream-cache-key-names" | sub("[[:space:]]+"; " "))
-          == "${{ inputs.upstream-cache-filter == '\''true'\'' && '\''"
-            + strenv(EXPECTED_HESTIA_KEY_NAMES) + "'\'' || '\'''\'' }}")
+          == strenv(EXPECTED_SUBSTITUTERS))
       ] | all
     ' "$HESTIA_SETUP_ACTION"
   [ "$status" -eq 0 ]
