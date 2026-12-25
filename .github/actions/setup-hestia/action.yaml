@@ -39,9 +39,9 @@ runs:
           # HTTP/2 cache transfers stalled until the 90-minute CI limit.
           http2 = false
     - name: Start Hestia
-      uses: Mic92/hestia@v3.1.0
+      uses: Mic92/hestia@v3.2.0
       with:
-        version: v3.1.0
+        version: v3.2.0
         upstream-cache-filter: ${{ inputs.upstream-cache-filter }}
         upstream-cache-key-names: >-
           ${{ inputs.upstream-cache-filter == 'true'

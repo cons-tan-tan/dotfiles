@@ -228,11 +228,18 @@ YAML
   [ "$status" -ne 0 ]
 }
 
-@test "cache GC does not check out the repository" {
+@test "cache GC runs the standalone action serially on the default branch and forwards dry-run" {
   run yq -e '
-    ([.. | select(kind == "map") | select(
-      (.uses // "") | test("^actions/checkout@")
-    )] | length) == 0
+    .on.workflow_dispatch.inputs."dry-run".type == "boolean"
+    and .concurrency.group == "hestia-gc"
+    and .concurrency."cancel-in-progress" == false
+    and .jobs.gc.if == "github.ref == format('\''refs/heads/{0}'\'', github.event.repository.default_branch)"
+    and (.jobs.gc.steps | length) == 1
+    and (.jobs.gc.steps[0] | (
+      .uses == ("Mic92/hestia/gc@" + .with.version)
+      and .with.binary == null
+      and .with."dry-run" == "${{ inputs.dry-run }}"
+    ))
   ' "$CACHE_GC_WORKFLOW"
   [ "$status" -eq 0 ]
 }
@@ -260,17 +267,14 @@ YAML
   [ "$status" -eq 0 ]
 }
 
-@test "Hestia workflow versions stay aligned" {
-  local cache_gc_action
-  local matrix_action
-  local setup_action
-  setup_action=$(yq -r '.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@")) | .uses' "$HESTIA_SETUP_ACTION")
+@test "Hestia setup, matrix and GC use the same release" {
+  local version matrix_action gc_version
+  version=$(yq -r '.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@")) | .with.version' "$HESTIA_SETUP_ACTION")
   matrix_action=$(yq -r '.jobs.evaluate.steps[] | select(.id == "hestia-matrix") | .uses' "$HESTIA_WORKFLOW")
-  cache_gc_action=$(yq -r '.jobs.gc.steps[] | select((.uses // "") == "$/.github/actions/setup-hestia") | .uses' "$CACHE_GC_WORKFLOW")
+  gc_version=$(yq -r '.jobs.gc.steps[0].with.version' "$CACHE_GC_WORKFLOW")
 
-  [ "$cache_gc_action" = '$/.github/actions/setup-hestia' ]
-  [ "${setup_action##*@}" = "${matrix_action##*@}" ]
-  [ "$(yq -r '.jobs.gc.steps[] | select(.uses == "$/.github/actions/setup-hestia") | .with."upstream-cache-filter"' "$CACHE_GC_WORKFLOW")" = "false" ]
+  [ "$matrix_action" = "Mic92/hestia/matrix@$version" ]
+  [ "$gc_version" = "$version" ]
 }
 
 @test "Hestia setup action composes Nix and Hestia" {
@@ -288,6 +292,7 @@ YAML
       and ($hestia[0].with | (
         .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
       ))
+      and $hestia[0].uses == ("Mic92/hestia@" + $hestia[0].with.version)
       and $hestia[0].with."upstream-cache-filter" == "${{ inputs.upstream-cache-filter }}"
       and $hestia[0].with."filter-drv-closures" == "${{ inputs.filter-drv-closures }}"
       and $hestia[0].with."wait-manifest-version" == "${{ inputs.wait-manifest-version }}"
@@ -345,7 +350,6 @@ YAML
       and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
         | length) == 1
       and ($evaluate | length) == 1
-      and ($evaluate[0].uses | test("^Mic92/hestia/matrix@"))
       and $evaluate[0].with.flake == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
       and $evaluate[0].with."attr-prefix" == "lib.hestiaJobs.ci.${{ inputs.system }}"
       and ($evaluate[0].with."nix-eval-jobs"
