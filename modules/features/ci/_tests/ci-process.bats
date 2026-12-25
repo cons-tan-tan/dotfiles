@@ -183,38 +183,85 @@ SH
   done
 }
 
-@test "system build preserves prefetch fallback and the build exit code" {
+setup_hestia_build() {
   local stub_dir="$BATS_TEST_TMPDIR/build-stubs"
-  local trace="$BATS_TEST_TMPDIR/build-trace"
-  local installables='/nix/store/first.drv^* /nix/store/second.drv^*'
-  local codes prefetch_status build_status
   mkdir -p "$stub_dir"
+  export PATH="$stub_dir:$PATH"
+  export BUILD_TRACE="$BATS_TEST_TMPDIR/build-trace"
+  export HESTIA_BIN="$stub_dir/hestia"
+  export INSTALLABLES='/nix/store/first.drv^* /nix/store/second.drv^*'
+  export HESTIA_ATTR_PREFIX=lib.hestiaJobs.ci.x86_64-linux
+  export PREFETCH_STATUS=0 CHECK_STATUS=0 MISSING_DRV="" GIT_STATUS=0 EVAL_STATUS=0 BUILD_STATUS=0
+
   write_bash_stub "$stub_dir/hestia" <<'SH'
 printf 'hestia %s\n' "$*" >>"$BUILD_TRACE"
 exit "$PREFETCH_STATUS"
 SH
+  write_bash_stub "$stub_dir/nix-store" <<'SH'
+printf 'nix-store %s\n' "$*" >>"$BUILD_TRACE"
+if [[ -n $MISSING_DRV ]]; then
+  printf '%s\n' "$MISSING_DRV"
+fi
+exit "$CHECK_STATUS"
+SH
+  write_bash_stub "$stub_dir/git" <<'SH'
+printf 'git %s\n' "$*" >>"$BUILD_TRACE"
+exit "$GIT_STATUS"
+SH
   write_bash_stub "$stub_dir/nix" <<'SH'
 printf 'nix %s\n' "$*" >>"$BUILD_TRACE"
+if [[ $1 == eval ]]; then
+  printf '{"different":"/nix/store/different.drv"}\n'
+  exit "$EVAL_STATUS"
+fi
 exit "$BUILD_STATUS"
 SH
-  for codes in 0:0 42:0 0:27 42:27; do
-    prefetch_status=${codes%:*}
-    build_status=${codes#*:}
-    : >"$trace"
-    run env \
-      PATH="$stub_dir:$PATH" \
-      HESTIA_BIN="$stub_dir/hestia" \
-      INSTALLABLES="$installables" \
-      BUILD_TRACE="$trace" \
-      PREFETCH_STATUS="$prefetch_status" \
-      BUILD_STATUS="$build_status" \
+}
+
+@test "successful prefetch builds directly without checking or re-evaluating derivations" {
+  setup_hestia_build
+  run env BUILD_STATUS=27 python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+  [ "$status" -eq 27 ]
+  [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
+nix build --no-link $INSTALLABLES" ]
+}
+
+@test "failed prefetch with all derivations present uses normal substitution" {
+  setup_hestia_build
+  run env PREFETCH_STATUS=42 python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+  [ "$status" -eq 0 ]
+  [[ $output == *"falling back to normal Nix substitution"* ]]
+  [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
+nix-store --check-validity --print-invalid /nix/store/first.drv /nix/store/second.drv
+nix build --no-link $INSTALLABLES" ]
+}
+
+@test "a missing non-first derivation restores the system once and builds the original row" {
+  setup_hestia_build
+  local system
+  for system in x86_64-linux aarch64-darwin; do
+    : >"$BUILD_TRACE"
+    run env PREFETCH_STATUS=42 MISSING_DRV=/nix/store/second.drv BUILD_STATUS=27 \
+      HESTIA_ATTR_PREFIX="lib.hestiaJobs.ci.$system" python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+    [ "$status" -eq 27 ]
+    [[ $output == *"re-evaluating lib.hestiaJobs.ci.$system"* ]]
+    [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
+nix-store --check-validity --print-invalid /nix/store/first.drv /nix/store/second.drv
+git sparse-checkout disable
+nix eval --json .#lib.hestiaJobs.ci.$system --apply jobs: builtins.mapAttrs (_: job: job.drvPath) jobs
+nix build --no-link $INSTALLABLES" ]
+  done
+}
+
+@test "failed store query, checkout or evaluation stops recovery before the build" {
+  setup_hestia_build
+  local failure
+  for failure in CHECK_STATUS=31 GIT_STATUS=32 EVAL_STATUS=33; do
+    : >"$BUILD_TRACE"
+    run env PREFETCH_STATUS=42 MISSING_DRV=/nix/store/second.drv "$failure" \
       python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
-    [ "$status" -eq "$build_status" ]
-    [ "$(sed -n '1p' "$trace")" = "hestia prefetch $installables" ]
-    [ "$(sed -n '2p' "$trace")" = "nix build --no-link $installables" ]
-    if [[ $prefetch_status -ne 0 ]]; then
-      [[ $output == *"falling back to normal Nix substitution"* ]]
-    fi
+    [ "$status" -eq "${failure#*=}" ]
+    [[ $(<"$BUILD_TRACE") != *"nix build"* ]]
   done
 }
 

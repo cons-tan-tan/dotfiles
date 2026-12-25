@@ -351,8 +351,9 @@ YAML
       and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
         | length) == 1
       and ($evaluate | length) == 1
-      and $evaluate[0].with.flake == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
-      and $evaluate[0].with."attr-prefix" == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and .env.HESTIA_ATTR_PREFIX == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and $evaluate[0].with.flake == ".#${{ env.HESTIA_ATTR_PREFIX }}"
+      and $evaluate[0].with."attr-prefix" == "${{ env.HESTIA_ATTR_PREFIX }}"
       and ($evaluate[0].with."nix-eval-jobs"
         == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
       and ($validate | length) == 1
@@ -409,6 +410,7 @@ YAML
         == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
       and ($checkout[0].with."persist-credentials" == false)
       and $checkout[0].with."sparse-checkout" == "modules/features/ci/_scripts"
+      and ([.jobs.build.steps[] | .run // "" | test("git sparse-checkout disable|nix eval ")] | any | not)
     )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]

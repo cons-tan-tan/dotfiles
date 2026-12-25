@@ -89,23 +89,24 @@ class BuildTests(unittest.TestCase):
                 ["nix", "build", "--no-link", *installables], check=False
             )
 
-    def test_prefetch_failure_falls_back_and_build_status_is_preserved(self):
+    def test_only_failed_prefetch_needs_recovery_and_build_status_is_preserved(self):
         installables = ["/nix/store/root.drv^*"]
+        prefix = "lib.hestiaJobs.ci.x86_64-linux"
         for prefetch_code, build_code in ((42, 0), (0, 42), (42, 42), (0, 0)):
             with (
                 self.subTest(prefetch=prefetch_code, build=build_code),
                 patch("run_hestia_build.run_prefetch", return_value=prefetch_code),
+                patch("run_hestia_build.recover_prefetch") as recover,
                 patch("run_hestia_build.run_build", return_value=build_code) as build,
-                patch("run_hestia_build.sys.stderr", new=StringIO()) as error,
             ):
                 self.assertEqual(
-                    run_matrix_build("/bin/hestia", installables), build_code
+                    run_matrix_build("/bin/hestia", installables, prefix), build_code
                 )
+                if prefetch_code:
+                    recover.assert_called_once_with(installables, prefix)
+                else:
+                    recover.assert_not_called()
                 build.assert_called_once_with(installables)
-                self.assertEqual(
-                    "falling back to normal Nix substitution" in error.getvalue(),
-                    prefetch_code != 0,
-                )
 
     def test_prefetch_spawn_failure_does_not_hide_broken_setup(self):
         with (
@@ -113,7 +114,11 @@ class BuildTests(unittest.TestCase):
             patch("run_hestia_build.run_build") as build,
             self.assertRaises(OSError),
         ):
-            run_matrix_build("/bin/hestia", ["/nix/store/root.drv^*"])
+            run_matrix_build(
+                "/bin/hestia",
+                ["/nix/store/root.drv^*"],
+                "lib.hestiaJobs.ci.x86_64-linux",
+            )
         build.assert_not_called()
 
 

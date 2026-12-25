@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  HESTIA_ATTR_PREFIX: lib.hestiaJobs.ci.${{ inputs.system }}
+
 jobs:
   evaluate:
     name: evaluate
@@ -41,12 +44,12 @@ jobs:
         id: hestia-matrix
         uses: Mic92/hestia/matrix@v3.2.0
         with:
-          flake: ".#lib.hestiaJobs.ci.${{ inputs.system }}"
+          flake: ".#${{ env.HESTIA_ATTR_PREFIX }}"
           # Hestia still defaults to macOS 14 for aarch64-darwin.
           runner-map: aarch64-darwin=macos-latest
           # 16 GB runner上で評価workerの再起動を避けつつ、OSとNix daemon用に4 GBを残す。
           nix-eval-jobs: python3 modules/features/ci/_scripts/capture_hestia_eval.py
-          attr-prefix: "lib.hestiaJobs.ci.${{ inputs.system }}"
+          attr-prefix: ${{ env.HESTIA_ATTR_PREFIX }}
       - id: optimized-matrix
         name: Optimize system matrix
         shell: bash
@@ -96,13 +99,6 @@ jobs:
         env:
           NIX_EXTRA_SUBSTITUTERS: ${{ steps.setup-hestia.outputs.nix-extra-substituters }}
         run: bash modules/features/ci/_scripts/verify_binary_substituters.sh
-      # Hestia can still reference evicted packs (Mic92/hestia#162).
-      - name: Restore macOS build definitions from the checked-out revision
-        if: inputs.system == 'aarch64-darwin' && contains(matrix.name, 'darwin-configurations')
-        run: |
-          git sparse-checkout disable
-          nix eval --json '.#lib.hestiaJobs.ci.aarch64-darwin' \
-            --apply 'jobs: builtins.mapAttrs (_: job: job.drvPath) jobs' > /dev/null
       - name: Prefetch derivation closure and build
         env:
           INSTALLABLES: ${{ matrix.installables }}
