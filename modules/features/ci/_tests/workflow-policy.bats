@@ -228,11 +228,18 @@ YAML
   [ "$status" -ne 0 ]
 }
 
-@test "cache GC does not check out the repository" {
+@test "cache GC runs the standalone action serially on the default branch and forwards dry-run" {
   run yq -e '
-    ([.. | select(kind == "map") | select(
-      (.uses // "") | test("^actions/checkout@")
-    )] | length) == 0
+    .on.workflow_dispatch.inputs."dry-run".type == "boolean"
+    and .concurrency.group == "hestia-gc"
+    and .concurrency."cancel-in-progress" == false
+    and .jobs.gc.if == "github.ref == format('\''refs/heads/{0}'\'', github.event.repository.default_branch)"
+    and (.jobs.gc.steps | length) == 1
+    and (.jobs.gc.steps[0] | (
+      .uses == ("Mic92/hestia/gc@" + .with.version)
+      and .with.binary == null
+      and .with."dry-run" == "${{ inputs.dry-run }}"
+    ))
   ' "$CACHE_GC_WORKFLOW"
   [ "$status" -eq 0 ]
 }
@@ -260,17 +267,14 @@ YAML
   [ "$status" -eq 0 ]
 }
 
-@test "Hestia workflow versions stay aligned" {
-  local cache_gc_action
-  local matrix_action
-  local setup_action
-  setup_action=$(yq -r '.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@")) | .uses' "$HESTIA_SETUP_ACTION")
+@test "Hestia setup, matrix and GC use the same release" {
+  local version matrix_action gc_version
+  version=$(yq -r '.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@")) | .with.version' "$HESTIA_SETUP_ACTION")
   matrix_action=$(yq -r '.jobs.evaluate.steps[] | select(.id == "hestia-matrix") | .uses' "$HESTIA_WORKFLOW")
-  cache_gc_action=$(yq -r '.jobs.gc.steps[] | select((.uses // "") == "$/.github/actions/setup-hestia") | .uses' "$CACHE_GC_WORKFLOW")
+  gc_version=$(yq -r '.jobs.gc.steps[0].with.version' "$CACHE_GC_WORKFLOW")
 
-  [ "$cache_gc_action" = '$/.github/actions/setup-hestia' ]
-  [ "${setup_action##*@}" = "${matrix_action##*@}" ]
-  [ "$(yq -r '.jobs.gc.steps[] | select(.uses == "$/.github/actions/setup-hestia") | .with."upstream-cache-filter"' "$CACHE_GC_WORKFLOW")" = "false" ]
+  [ "$matrix_action" = "Mic92/hestia/matrix@$version" ]
+  [ "$gc_version" = "$version" ]
 }
 
 @test "Hestia setup action composes Nix and Hestia" {
@@ -278,7 +282,6 @@ YAML
     [.runs.steps[] | select((.uses // "") | test("^Mic92/hestia@"))] as $hestia
     | (
       .runs.using == "composite"
-      and .inputs."upstream-cache-filter".default == "true"
       and .inputs."filter-drv-closures".default == "false"
       and .inputs."wait-manifest-version".default == "0"
       and ([.runs.steps[] | select(
@@ -288,7 +291,10 @@ YAML
       and ($hestia[0].with | (
         .binary == null and (.version | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
       ))
-      and $hestia[0].with."upstream-cache-filter" == "${{ inputs.upstream-cache-filter }}"
+      and $hestia[0].uses == ("Mic92/hestia@" + $hestia[0].with.version)
+      and $hestia[0].with."upstream-cache-filter" == "true"
+      and $hestia[0].with."upstream-cache-key-names" == null
+      and $hestia[0].with."local-key-names" == null
       and $hestia[0].with."filter-drv-closures" == "${{ inputs.filter-drv-closures }}"
       and $hestia[0].with."wait-manifest-version" == "${{ inputs.wait-manifest-version }}"
     )
@@ -345,9 +351,9 @@ YAML
       and ([.jobs.evaluate.steps[] | select(.wait == "checkout")]
         | length) == 1
       and ($evaluate | length) == 1
-      and ($evaluate[0].uses | test("^Mic92/hestia/matrix@"))
-      and $evaluate[0].with.flake == ".#lib.hestiaJobs.ci.${{ inputs.system }}"
-      and $evaluate[0].with."attr-prefix" == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and .env.HESTIA_ATTR_PREFIX == "lib.hestiaJobs.ci.${{ inputs.system }}"
+      and $evaluate[0].with.flake == ".#${{ env.HESTIA_ATTR_PREFIX }}"
+      and $evaluate[0].with."attr-prefix" == "${{ env.HESTIA_ATTR_PREFIX }}"
       and ($evaluate[0].with."nix-eval-jobs"
         == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
       and ($validate | length) == 1
@@ -404,21 +410,20 @@ YAML
         == "${{ steps.setup-hestia.outputs.nix-extra-substituters }}"
       and ($checkout[0].with."persist-credentials" == false)
       and $checkout[0].with."sparse-checkout" == "modules/features/ci/_scripts"
+      and ([.jobs.build.steps[] | .run // "" | test("git sparse-checkout disable|nix eval ")] | any | not)
     )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]
 }
 
 @test "system lane keeps public substituters" {
-  local expected_substituters expected_keys expected_hestia_key_names
+  local expected_substituters expected_keys
   expected_substituters=$(jq -r 'map(if .ciPriority then "\(.url)?priority=\(.ciPriority)" else .url end) | join(" ")' "$CACHE_SETTINGS")
   expected_keys=$(jq -r 'map(.publicKey) | join(" ")' "$CACHE_SETTINGS")
-  expected_hestia_key_names=$(jq -r '["cache.nixos.org-1", (.[] | .publicKey | split(":")[0])] | join(" ")' "$CACHE_SETTINGS")
 
   run env \
     EXPECTED_SUBSTITUTERS="$expected_substituters" \
     EXPECTED_KEYS="$expected_keys" \
-    EXPECTED_HESTIA_KEY_NAMES="$expected_hestia_key_names" \
     yq -e '
       ([.runs.steps[] | select(
         (.uses // "") | test("^nixbuild/nix-quick-install-action@")
@@ -433,12 +438,7 @@ YAML
           == "extra-trusted-public-keys = " + strenv(EXPECTED_KEYS)),
         ($nix_conf_lines[2] == "http2 = false"),
         (.outputs."nix-extra-substituters".value
-          == strenv(EXPECTED_SUBSTITUTERS)),
-        (([.runs.steps[] | select(
-          (.uses // "") | test("^Mic92/hestia@")
-        )][0].with."upstream-cache-key-names" | sub("[[:space:]]+"; " "))
-          == "${{ inputs.upstream-cache-filter == '\''true'\'' && '\''"
-            + strenv(EXPECTED_HESTIA_KEY_NAMES) + "'\'' || '\'''\'' }}")
+          == strenv(EXPECTED_SUBSTITUTERS))
       ] | all
     ' "$HESTIA_SETUP_ACTION"
   [ "$status" -eq 0 ]

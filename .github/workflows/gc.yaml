@@ -24,18 +24,14 @@ jobs:
     # workflow_dispatchでは任意のrefを選べるが、Hestia GCはデフォルトブランチのcache viewを基準に実行する必要がある。
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Allow time to scan accumulated manifests during both planning and commit.
+    timeout-minutes: 90
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Set up Nix and Hestia
-        uses: $/.github/actions/setup-hestia
-        with:
-          upstream-cache-filter: "false"
       - name: Run Hestia garbage collection
-        run: |
-          "$HESTIA_BIN" gc \
-            ${{ inputs.dry-run && '--dry-run' || '' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+        uses: Mic92/hestia/gc@v3.2.0
+        with:
+          version: v3.2.0
+          dry-run: ${{ inputs.dry-run }}
