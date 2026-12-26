@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: Prepares a branch, commits changes, pushes, and creates or updates a pull request. Use when the user asks to create or open a PR ("create a PR", "push this up and open a PR").
+description: Prepares a branch, commits changes, pushes, and creates or updates a pull request. Use when the user asks to open a PR or update an existing PR with branch changes.
 ---
 
 # Create PR
@@ -46,6 +46,14 @@ Keep only details that help reviewers understand the problem, evaluate a decisio
 
 Leave routine CI status to GitHub checks. When testing adds context beyond CI, describe what you observed and any important verification gaps. For comparisons, identify the actual baseline and limit claims in both title and body to what the measurements support. Omit routine command lists and skip the Testing section when it adds no context unless the template requires it.
 
+## PR Artifacts
+
+Some reviewers cannot open PR artifacts. Keep the PR reviewable without them. For example, an artifact can hold the full benchmark report while the body gives the baseline, result, and limitations.
+
+Publish a new artifact only if the user explicitly requests or approves it. If you recommend one, briefly explain in chat what it would show and how it would help reviewers. Proceed with the PR without waiting for a reply.
+
+When updating a PR, you may refresh stale evidence in an existing artifact without a separate request. This exception applies only if the purpose stays the same and you have verified that the authenticated user both opened the PR and created that artifact.
+
 ## Workflow
 
 1. Inspect the current branch, status, target repository, and push remote. Check for an open PR matching the target repository and head repository/branch.
@@ -64,12 +72,13 @@ Leave routine CI status to GitHub checks. When testing adds context beyond CI, d
    - From draft to diff, test each claim against the implementation and evidence, including reused text. Look for a counterexample before generalizing across inputs or environments. Trace operational instructions as written, checking prerequisites and defaults.
    - Read the title alone for each affected reviewer. If a major effect is visible only in the body, revise the title so they can recognize it in the PR list. Check that the opening explains the whole change and its purpose before giving supporting details.
 
-7. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos. Prefer Markdown references to local paths in the body so alt text survives upload. For an existing PR, add media with `gh pr edit` or `gh pr comment`. See the [attachment documentation](https://gh.io/gh-attach).
+7. When visual evidence helps review and `gh pr create --help` lists `--attach`, attach real local screenshots or short videos to the PR body. Prefer Markdown references to local paths so alt text survives upload. For an existing PR, use `gh pr edit`. Post a separate comment only if requested. See the [attachment documentation](https://gh.io/gh-attach).
 
 8. Confirm the base and head match the reviewed diff, then publish:
 
    - Use `--body-file` (file or stdin) for multiline bodies. Do not encode line breaks as literal `\n` sequences in `--body`.
    - Use `gh-stack` only when requested or when the branch is already stacked; follow its skill for branch relationships and publication. Apply the same review to generated titles and bodies, preserving stack footers.
    - For an ordinary PR, push to the selected remote and create the PR with the prepared title and body, or update the matching open PR.
+   - Once the PR exists, follow the `gh-pr-artifact` skill for authorized artifact changes. For a refresh, use `edit` with the verified artifact number and the commit the evidence describes. `publish` can create a new artifact if the original is missing.
 
-9. Report the PR URL and current validation status. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
+9. Report the PR URL and current validation status. Report any artifact changes or failures separately. If publishing fails, inspect the error and remote state before retrying only the unfinished operation. A partial attachment failure can leave a successfully created PR.
