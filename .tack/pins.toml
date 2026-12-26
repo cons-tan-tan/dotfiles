@@ -12,6 +12,10 @@ tag = "v{version}"
 type = "fixed"
 tag = "v{version}"
 
+[groups.gh-pr-artifact]
+type = "fixed"
+tag = "v{version}"
+
 [groups.herdr]
 type = "fixed"
 tag = "v{version}"
@@ -113,6 +117,27 @@ url = "github:denful/flake-file"
 
 [inputs.flake-parts]
 url = "github:hercules-ci/flake-parts"
+
+[inputs.gh-pr-artifact-aarch64-darwin]
+group = "gh-pr-artifact"
+url = "https://github.com/github/gh-pr-artifact/releases/download/{tag}/darwin-arm64"
+
+[inputs.gh-pr-artifact-aarch64-linux]
+group = "gh-pr-artifact"
+url = "https://github.com/github/gh-pr-artifact/releases/download/{tag}/linux-arm64"
+
+[inputs.gh-pr-artifact-skill]
+group = "gh-pr-artifact"
+url = "github:github/gh-pr-artifact"
+type = "fetch"
+
+[inputs.gh-pr-artifact-x86_64-darwin]
+group = "gh-pr-artifact"
+url = "https://github.com/github/gh-pr-artifact/releases/download/{tag}/darwin-amd64"
+
+[inputs.gh-pr-artifact-x86_64-linux]
+group = "gh-pr-artifact"
+url = "https://github.com/github/gh-pr-artifact/releases/download/{tag}/linux-amd64"
 
 [inputs.herdr-aarch64-darwin]
 group = "herdr"

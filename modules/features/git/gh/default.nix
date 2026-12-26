@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   ...
 }:
 {
@@ -17,6 +18,7 @@
             pkgs.gh-actions-lock
             pkgs.gh-do
             pkgs.gh-poi
+            pkgs.dotfilesPackages.gh-pr-artifact
             pkgs.gh-stack
           ];
         };
@@ -66,6 +68,11 @@
       }
     ];
     dotfiles.agentSkillContributions = [
+      {
+        name = "gh-pr-artifact";
+        provenance = "external";
+        definition.root = "${inputs.gh-pr-artifact-skill}/skills/gh-pr-artifact";
+      }
       {
         name = "gh-stack";
         provenance = "external";

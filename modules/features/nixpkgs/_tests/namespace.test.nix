@@ -9,6 +9,7 @@ let
     "curl-fetch"
     "difit"
     "gh-api-get"
+    "gh-pr-artifact"
     "gha-diag"
     "ghq-fetch-all"
     "modern-web-guidance"

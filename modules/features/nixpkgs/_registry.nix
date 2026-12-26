@@ -82,6 +82,9 @@ in
   };
   curl-fetch = safeFetch.curlFetch;
   gh-api-get = ghApiGet;
+  gh-pr-artifact = pkgs.callPackage gitPackageSources.ghPrArtifact {
+    release = releaseFor "gh-pr-artifact";
+  };
   gha-diag = pkgs.callPackage ciPackageSources.ghaDiag { };
   ghq-fetch-all = pkgs.callPackage gitPackageSources.ghqFetchAll { };
   hunk = import agentPackageSources.hunk {
