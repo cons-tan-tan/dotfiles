@@ -24,6 +24,11 @@
     "fast-nix-gc": "github:Mic92/fast-nix-gc",
     "flake-file": "github:denful/flake-file",
     "flake-parts": "github:hercules-ci/flake-parts",
+    "gh-pr-artifact-aarch64-darwin": "https://github.com/github/gh-pr-artifact/releases/download/{tag}/darwin-arm64",
+    "gh-pr-artifact-aarch64-linux": "https://github.com/github/gh-pr-artifact/releases/download/{tag}/linux-arm64",
+    "gh-pr-artifact-skill": "github:github/gh-pr-artifact",
+    "gh-pr-artifact-x86_64-darwin": "https://github.com/github/gh-pr-artifact/releases/download/{tag}/darwin-amd64",
+    "gh-pr-artifact-x86_64-linux": "https://github.com/github/gh-pr-artifact/releases/download/{tag}/linux-amd64",
     "herdr-aarch64-darwin": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-macos-aarch64",
     "herdr-aarch64-linux": "https://github.com/herdrdev/herdr/releases/download/{tag}/herdr-linux-aarch64",
     "herdr-agent-resume": "github:mikhailsal/herdr-agent-resume",
@@ -277,6 +282,53 @@
     "narHash": "sha256-Ljl9I/IJyDOIfWQtXod8f81JnDgc4HoveQrobekrtX4=",
     "lastModified": 1796169493,
     "public": true
+  },
+  "gh-pr-artifact-aarch64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/darwin-arm64",
+    "sha256": "sha256-LXiiLtDXzlTPQUldyFGWrclknU8x7g2YVVKIrLsNEQ4=",
+    "unpack": "file",
+    "tag": "v0.5.1",
+    "version": "0.5.1"
+  },
+  "gh-pr-artifact-aarch64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/linux-arm64",
+    "sha256": "sha256-9LrzFZSYGt6usODavrYGOC/rFWl+4dvnLCnqMQUifSE=",
+    "unpack": "file",
+    "tag": "v0.5.1",
+    "version": "0.5.1"
+  },
+  "gh-pr-artifact-skill": {
+    "type": "github",
+    "owner": "github",
+    "repo": "gh-pr-artifact",
+    "rev": "623c37aff99ce6b672a6aae52a7d004f62298146",
+    "narHash": "sha256-dhGbMOHe7HMd13Tw+r9sNnRVd/uQ0Awl8AHurOLXfho=",
+    "lastModified": 1796951010,
+    "archive": {
+      "hash": "sha256-8gQC1lNJpdCLXF25srHTfZoWyuYWZPpGyTq/cLfi3gI=",
+      "outHash": "sha256-gAoHcwzYoV2fJCYP0P8xVwdPAmFxm5qC0YtQIex7KkI="
+    },
+    "public": true,
+    "tag": "v0.5.1",
+    "version": "0.5.1"
+  },
+  "gh-pr-artifact-x86_64-darwin": {
+    "type": "fixed",
+    "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/darwin-amd64",
+    "sha256": "sha256-QouNE7olg78gKUgJHOU4A8aDNet+HF/9Jew+SgqcYOA=",
+    "unpack": "file",
+    "tag": "v0.5.1",
+    "version": "0.5.1"
+  },
+  "gh-pr-artifact-x86_64-linux": {
+    "type": "fixed",
+    "url": "https://github.com/github/gh-pr-artifact/releases/download/v0.5.1/linux-amd64",
+    "sha256": "sha256-NtIwf7mR03Uutsh8z94ZESiOsg+qEGLP3F3BpimQ4SY=",
+    "unpack": "file",
+    "tag": "v0.5.1",
+    "version": "0.5.1"
   },
   "herdr-aarch64-darwin": {
     "type": "fixed",
