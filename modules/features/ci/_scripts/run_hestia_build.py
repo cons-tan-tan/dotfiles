@@ -8,18 +8,6 @@ import subprocess
 import sys
 
 
-def run_prefetch(hestia_bin: str, installables: list[str]) -> int:
-    return subprocess.run(
-        [hestia_bin, "prefetch", *installables], check=False
-    ).returncode
-
-
-def run_build(installables: list[str]) -> int:
-    return subprocess.run(
-        ["nix", "build", "--no-link", *installables], check=False
-    ).returncode
-
-
 def recover_prefetch(installables: list[str], attr_prefix: str) -> None:
     # A failed import may already have registered some or all of a grouped row.
     drv_paths = [value.removesuffix("^*") for value in installables]
@@ -56,12 +44,6 @@ def recover_prefetch(installables: list[str], attr_prefix: str) -> None:
     )
 
 
-def run_matrix_build(hestia_bin: str, installables: list[str], attr_prefix: str) -> int:
-    if run_prefetch(hestia_bin, installables) != 0:
-        recover_prefetch(installables, attr_prefix)
-    return run_build(installables)
-
-
 def required(name: str) -> str:
     value = os.environ.get(name)
     if not value:
@@ -73,9 +55,15 @@ def main() -> int:
     installables = shlex.split(required("INSTALLABLES"))
     if not installables:
         raise ValueError("Hestia build has no installables")
-    return run_matrix_build(
-        required("HESTIA_BIN"), installables, required("HESTIA_ATTR_PREFIX")
-    )
+    hestia_bin = required("HESTIA_BIN")
+    attr_prefix = required("HESTIA_ATTR_PREFIX")
+
+    prefetch = subprocess.run([hestia_bin, "prefetch", *installables], check=False)
+    if prefetch.returncode != 0:
+        recover_prefetch(installables, attr_prefix)
+    return subprocess.run(
+        ["nix", "build", "--no-link", *installables], check=False
+    ).returncode
 
 
 if __name__ == "__main__":

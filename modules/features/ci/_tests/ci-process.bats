@@ -212,72 +212,95 @@ SH
 }
 
 setup_hestia_build() {
+  bats_require_minimum_version 1.5.0
   local stub_dir="$BATS_TEST_TMPDIR/build-stubs"
   mkdir -p "$stub_dir"
+  first_drv=/nix/store/00000000000000000000000000000000-first.drv
+  second_drv=/nix/store/11111111111111111111111111111111-second.drv
   export PATH="$stub_dir:$PATH"
   export BUILD_TRACE="$BATS_TEST_TMPDIR/build-trace"
   export HESTIA_BIN="$stub_dir/hestia"
-  export INSTALLABLES='/nix/store/first.drv^* /nix/store/second.drv^*'
+  export INSTALLABLES="'$first_drv^*' $second_drv^*"
   export HESTIA_ATTR_PREFIX=lib.hestiaJobs.ci.x86_64-linux
   export PREFETCH_STATUS=0 CHECK_STATUS=0 MISSING_DRV="" GIT_STATUS=0 EVAL_STATUS=0 BUILD_STATUS=0
 
-  write_bash_stub "$stub_dir/hestia" <<'SH'
-printf 'hestia %s\n' "$*" >>"$BUILD_TRACE"
-exit "$PREFETCH_STATUS"
+  local tool
+  for tool in hestia nix-store git nix; do
+    write_bash_stub "$stub_dir/$tool" <<'SH'
+tool=${0##*/}
+jq -cn --args '$ARGS.positional' -- "$tool" "$@" >>"$BUILD_TRACE"
+case "$tool" in
+  hestia) exit "$PREFETCH_STATUS" ;;
+  nix-store)
+    if [[ -n $MISSING_DRV ]]; then
+      printf '%s\n' "$MISSING_DRV"
+    fi
+    exit "$CHECK_STATUS"
+    ;;
+  git) exit "$GIT_STATUS" ;;
+  nix)
+    if [[ $1 == eval ]]; then
+      printf '{"different":"/nix/store/different.drv"}\n'
+      exit "$EVAL_STATUS"
+    fi
+    exit "$BUILD_STATUS"
+    ;;
+esac
 SH
-  write_bash_stub "$stub_dir/nix-store" <<'SH'
-printf 'nix-store %s\n' "$*" >>"$BUILD_TRACE"
-if [[ -n $MISSING_DRV ]]; then
-  printf '%s\n' "$MISSING_DRV"
-fi
-exit "$CHECK_STATUS"
-SH
-  write_bash_stub "$stub_dir/git" <<'SH'
-printf 'git %s\n' "$*" >>"$BUILD_TRACE"
-exit "$GIT_STATUS"
-SH
-  write_bash_stub "$stub_dir/nix" <<'SH'
-printf 'nix %s\n' "$*" >>"$BUILD_TRACE"
-if [[ $1 == eval ]]; then
-  printf '{"different":"/nix/store/different.drv"}\n'
-  exit "$EVAL_STATUS"
-fi
-exit "$BUILD_STATUS"
-SH
+  done
+}
+
+run_hestia_build() {
+  : >"$BUILD_TRACE"
+  run --separate-stderr env "$@" python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+}
+
+assert_build_trace() {
+  jq -es --arg first "$first_drv" --arg second "$second_drv" \
+    --arg prefix "$HESTIA_ATTR_PREFIX" --args '
+    [$first + "^*", $second + "^*"] as $installables |
+    {
+      prefetch: (["hestia", "prefetch"] + $installables),
+      check: ["nix-store", "--check-validity", "--print-invalid", $first, $second],
+      checkout: ["git", "sparse-checkout", "disable"],
+      eval: ["nix", "eval", "--json", (".#" + $prefix), "--apply",
+             "jobs: builtins.mapAttrs (_: job: job.drvPath) jobs"],
+      build: (["nix", "build", "--no-link"] + $installables)
+    } as $calls |
+    . == [$ARGS.positional[] | $calls[.]]
+  ' -- "$@" <"$BUILD_TRACE"
 }
 
 @test "successful prefetch builds directly without checking or re-evaluating derivations" {
   setup_hestia_build
-  run env BUILD_STATUS=27 python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
-  [ "$status" -eq 27 ]
-  [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
-nix build --no-link $INSTALLABLES" ]
+  local build_status
+  for build_status in 0 27; do
+    run_hestia_build BUILD_STATUS="$build_status"
+    [ "$status" -eq "$build_status" ]
+    assert_build_trace prefetch build
+  done
 }
 
 @test "failed prefetch with all derivations present uses normal substitution" {
   setup_hestia_build
-  run env PREFETCH_STATUS=42 python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
-  [ "$status" -eq 0 ]
-  [[ $output == *"falling back to normal Nix substitution"* ]]
-  [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
-nix-store --check-validity --print-invalid /nix/store/first.drv /nix/store/second.drv
-nix build --no-link $INSTALLABLES" ]
+  local build_status
+  for build_status in 0 27; do
+    run_hestia_build PREFETCH_STATUS=42 BUILD_STATUS="$build_status"
+    [ "$status" -eq "$build_status" ]
+    [[ $stderr == *"falling back to normal Nix substitution"* ]]
+    assert_build_trace prefetch check build
+  done
 }
 
 @test "a missing non-first derivation restores the system once and builds the original row" {
   setup_hestia_build
   local system
   for system in x86_64-linux aarch64-darwin; do
-    : >"$BUILD_TRACE"
-    run env PREFETCH_STATUS=42 MISSING_DRV=/nix/store/second.drv BUILD_STATUS=27 \
-      HESTIA_ATTR_PREFIX="lib.hestiaJobs.ci.$system" python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+    HESTIA_ATTR_PREFIX="lib.hestiaJobs.ci.$system"
+    run_hestia_build PREFETCH_STATUS=42 MISSING_DRV="$second_drv" BUILD_STATUS=27
     [ "$status" -eq 27 ]
-    [[ $output == *"re-evaluating lib.hestiaJobs.ci.$system"* ]]
-    [ "$(<"$BUILD_TRACE")" = "hestia prefetch $INSTALLABLES
-nix-store --check-validity --print-invalid /nix/store/first.drv /nix/store/second.drv
-git sparse-checkout disable
-nix eval --json .#lib.hestiaJobs.ci.$system --apply jobs: builtins.mapAttrs (_: job: job.drvPath) jobs
-nix build --no-link $INSTALLABLES" ]
+    [[ $stderr == *"re-evaluating $HESTIA_ATTR_PREFIX"* ]]
+    assert_build_trace prefetch check checkout eval build
   done
 }
 
@@ -285,12 +308,35 @@ nix build --no-link $INSTALLABLES" ]
   setup_hestia_build
   local failure
   for failure in CHECK_STATUS=31 GIT_STATUS=32 EVAL_STATUS=33; do
-    : >"$BUILD_TRACE"
-    run env PREFETCH_STATUS=42 MISSING_DRV=/nix/store/second.drv "$failure" \
-      python3 "$CI_SCRIPT_DIR/run_hestia_build.py"
+    run_hestia_build PREFETCH_STATUS=42 MISSING_DRV="$second_drv" "$failure"
     [ "$status" -eq "${failure#*=}" ]
-    [[ $(<"$BUILD_TRACE") != *"nix build"* ]]
+    case "$failure" in
+    CHECK_STATUS=*) assert_build_trace prefetch check ;;
+    GIT_STATUS=*) assert_build_trace prefetch check checkout ;;
+    EVAL_STATUS=*) assert_build_trace prefetch check checkout eval ;;
+    esac
   done
+}
+
+@test "missing Hestia build settings stop before prefetch" {
+  setup_hestia_build
+  local name
+  for name in INSTALLABLES HESTIA_BIN HESTIA_ATTR_PREFIX; do
+    run_hestia_build "$name="
+    [ "$status" -eq 1 ]
+    [ "$stderr" = "error: missing environment variable: $name" ]
+    [ ! -s "$BUILD_TRACE" ]
+  done
+}
+
+@test "missing Hestia executable stops before prefetch recovery or build" {
+  setup_hestia_build
+  local missing="$BATS_TEST_TMPDIR/missing-hestia"
+  run_hestia_build HESTIA_BIN="$missing"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ $stderr == "error: "*"$missing"* ]]
+  [ ! -s "$BUILD_TRACE" ]
 }
 
 @test "system matrix validation requires a matching manifest registration" {
