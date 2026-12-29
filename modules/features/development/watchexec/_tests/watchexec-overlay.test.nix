@@ -1,50 +1,60 @@
 let
   overlay = import ../_overlays {
-    mkPinnedAsset =
-      {
-        pin,
-        system,
-        ...
-      }:
-      {
-        asset = pin.assets.${system};
-      };
     pin = {
       version = "1.2.3";
       assets.aarch64-darwin = {
         target = "aarch64-apple-darwin";
-        hash = "sha256-test";
+        hash = "sha256-arm";
+      };
+      assets.x86_64-darwin = {
+        target = "x86_64-apple-darwin";
+        hash = "sha256-intel";
       };
     };
     updateScript = "/nix/store/update-watchexec";
   };
-  result = overlay { marker = "final"; } {
-    lib = {
-      optionalAttrs = condition: attrs: if condition then attrs else { };
-      sourceTypes.binaryNativeCode = "binary";
-    };
-    stdenv.hostPlatform = {
-      system = "aarch64-darwin";
-      isDarwin = true;
-    };
-    stdenvNoCC.mkDerivation = attrs: attrs;
-    fetchurl = attrs: attrs;
-    watchexec.meta.origin = "prev";
-  };
+  packageFor =
+    system:
+    (overlay { } {
+      lib.sourceTypes.binaryNativeCode = "binary";
+      stdenv.hostPlatform = {
+        inherit system;
+        isDarwin = true;
+      };
+      stdenvNoCC.mkDerivation = attrs: attrs;
+      fetchurl = attrs: attrs;
+      watchexec.meta.origin = "prev";
+    }).watchexec;
+  arm = packageFor "aarch64-darwin";
 in
 {
   testDerivesMetadataFromPreviousPackage = {
-    expr = result.watchexec.meta.origin;
-    expected = "prev";
+    expr = arm.meta;
+    expected = {
+      origin = "prev";
+      sourceProvenance = [ "binary" ];
+    };
   };
 
   testUsesPinnedReleaseAsset = {
-    expr = result.watchexec.src.url;
-    expected = "https://github.com/watchexec/watchexec/releases/download/v1.2.3/watchexec-1.2.3-aarch64-apple-darwin.tar.xz";
+    expr = {
+      aarch64 = arm.src;
+      x86_64 = (packageFor "x86_64-darwin").src;
+    };
+    expected = {
+      aarch64 = {
+        url = "https://github.com/watchexec/watchexec/releases/download/v1.2.3/watchexec-1.2.3-aarch64-apple-darwin.tar.xz";
+        hash = "sha256-arm";
+      };
+      x86_64 = {
+        url = "https://github.com/watchexec/watchexec/releases/download/v1.2.3/watchexec-1.2.3-x86_64-apple-darwin.tar.xz";
+        hash = "sha256-intel";
+      };
+    };
   };
 
   testPublishesPackageOwnedUpdater = {
-    expr = result.watchexec.passthru;
+    expr = arm.passthru;
     expected = {
       updateScript = "/nix/store/update-watchexec";
       updateScriptDescription = "Update pinned Watchexec Darwin release assets";

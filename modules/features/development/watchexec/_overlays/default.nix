@@ -1,5 +1,4 @@
 {
-  mkPinnedAsset,
   pin,
   updateScript ? null,
 }:
@@ -22,11 +21,7 @@ let
     };
   inherit (prev.stdenv.hostPlatform) system;
   inherit (pin) version;
-  pinnedAsset = mkPinnedAsset {
-    inherit pin system;
-    label = "watchexec";
-  };
-  asset = pinnedAsset.asset;
+  asset = pin.assets.${system} or (throw "watchexec: unsupported system '${system}'");
   assetName = "watchexec-${version}-${asset.target}.tar.xz";
   darwinPackage = prev.stdenvNoCC.mkDerivation {
     pname = "watchexec";
