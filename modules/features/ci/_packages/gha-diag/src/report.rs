@@ -181,10 +181,12 @@ pub struct CheckedFileEvidence {
 }
 
 pub fn report_path(root: &Path, file: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .replace('\\', "/")
+    let path = file.strip_prefix(root).unwrap_or(file).to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -234,6 +236,18 @@ pub fn sanitize_log_text(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn report_paths_distinguish_literal_backslashes_from_separators() {
+        let root = Path::new("/repo");
+        for relative in [
+            r".github/workflows\reusable.yaml",
+            ".github/workflows/reusable.yaml",
+        ] {
+            assert_eq!(report_path(root, &root.join(relative)), relative);
+        }
+    }
 
     #[test]
     fn text_diagnostics_cannot_inject_log_lines_or_terminal_controls() {
