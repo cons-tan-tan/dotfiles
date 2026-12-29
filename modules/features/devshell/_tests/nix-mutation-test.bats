@@ -142,6 +142,16 @@ run_mutation_test() {
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
+
+  local invalid_tmpdir="$outer/tmp:space"
+  mkdir "$invalid_tmpdir"
+  TMPDIR="$invalid_tmpdir" run_mutation_test \
+    --operator boolean \
+    --test-command 'touch "$TMPDIR/started"'
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot represent temporary directory in GIT_CEILING_DIRECTORIES"* ]]
+  [ ! -e "$invalid_tmpdir/started" ]
 }
 
 @test "reset restores equal-size mutations even when their timestamps match the source" {

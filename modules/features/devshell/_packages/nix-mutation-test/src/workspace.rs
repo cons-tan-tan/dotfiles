@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -28,7 +29,8 @@ pub struct TestOutput {
 }
 
 pub struct Workspace {
-    temporary: TempDir,
+    _temporary: TempDir,
+    git_ceiling: OsString,
     snapshot: PathBuf,
     work: PathBuf,
     git_local_vars: String,
@@ -47,6 +49,9 @@ impl Workspace {
         if temporary_path.starts_with(root) {
             return Err("temporary directory must be outside the repository root".to_owned());
         }
+        let git_ceiling = std::env::join_paths([&temporary_path]).map_err(|error| {
+            format!("cannot represent temporary directory in GIT_CEILING_DIRECTORIES: {error}")
+        })?;
 
         let vars = Command::new("git")
             .args(["rev-parse", "--local-env-vars"])
@@ -61,7 +66,8 @@ impl Workspace {
         }
 
         let workspace = Self {
-            temporary,
+            _temporary: temporary,
+            git_ceiling,
             snapshot: temporary_path.join("snapshot"),
             work: temporary_path.join("work"),
             git_local_vars: String::from_utf8(vars.stdout)
@@ -139,7 +145,7 @@ impl Workspace {
         let mut command_process = self.bash(command);
         command_process
             .current_dir(&self.work)
-            .env("GIT_CEILING_DIRECTORIES", self.temporary.path())
+            .env("GIT_CEILING_DIRECTORIES", &self.git_ceiling)
             .env("NIX_MUTATION_ID", mutation_id)
             .env("NIX_MUTATION_KIND", mutation_kind)
             .env("NIX_MUTATION_TARGET", target)
