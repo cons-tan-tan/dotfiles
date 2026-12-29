@@ -19,4 +19,29 @@ in
     );
     expected = [ "deployWindowsCompanionStatic" ];
   };
+
+  testSharedDirectoriesAndFileSiblingsAreAccepted = {
+    expr = builtins.attrNames (
+      deploy.mkActivations {
+        root = "/mnt/c/Users/test";
+        deployments.tool = {
+          directories = [ ".config" ];
+          files = [ { destination = ".config/settings"; } ];
+        };
+        staticResources.shared = {
+          directories = [
+            ".config"
+            ".config/settings.d"
+            ".config/templates"
+            ".config/shared/nested"
+          ];
+          trees = [ { destination = ".config/templates"; } ];
+        };
+      }
+    );
+    expected = [
+      "deployWindowsCompanion"
+      "deployWindowsCompanionStatic"
+    ];
+  };
 }

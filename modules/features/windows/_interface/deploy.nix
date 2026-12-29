@@ -4,24 +4,27 @@ let
   findCollisions =
     resources:
     let
-      claim = owner: kind: item: {
-        inherit (item) destination;
-        inherit owner kind;
-      };
+      claim = owner: kind: destination: { inherit owner kind destination; };
       claims = lib.concatLists (
         lib.mapAttrsToList (
           owner: resource:
-          map (claim owner "file") (resource.files or [ ]) ++ map (claim owner "tree") (resource.trees or [ ])
+          map (file: claim owner "file" file.destination) (resource.files or [ ])
+          ++ map (tree: claim owner "tree" tree.destination) (resource.trees or [ ])
+          ++ map (claim owner "directory") (resource.directories or [ ])
         ) resources
       );
-      overlaps =
-        left: right: left == right || lib.hasPrefix "${left}/" right || lib.hasPrefix "${right}/" left;
+      blocks =
+        parent: child:
+        (parent.kind == "file" || (parent.kind == "tree" && child.kind != "directory"))
+        && (
+          parent.destination == child.destination || lib.hasPrefix "${parent.destination}/" child.destination
+        );
     in
     lib.concatLists (
       lib.imap0 (
         index: left:
         map (right: { inherit left right; }) (
-          builtins.filter (right: overlaps left.destination right.destination) (lib.drop (index + 1) claims)
+          builtins.filter (right: blocks left right || blocks right left) (lib.drop (index + 1) claims)
         )
       ) claims
     );
