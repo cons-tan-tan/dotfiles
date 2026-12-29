@@ -267,6 +267,40 @@ state_field() {
   [ "$status" -eq 0 ]
 }
 
+@test "an unreadable state fails without querying Nix or replacing the baseline" {
+  set_store_size 100
+  run record_growth
+  [ "$status" -eq 0 ]
+
+  local state="$STATE_DIRECTORY/state"
+  cp "$state" "$BATS_TEST_TMPDIR/original"
+  chmod 000 "$state"
+  if [[ -r $state ]]; then
+    skip "the test user can read files with mode 000"
+  fi
+
+  run check_growth
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read Nix store growth state"* ]]
+  [ "$(wc -l <"$FAKE_NIX_CALLS")" -eq 1 ]
+  [ ! -r "$state" ]
+  chmod 0640 "$state"
+  cmp -s "$state" "$BATS_TEST_TMPDIR/original"
+}
+
+@test "accepts a valid state without a final newline" {
+  set_store_size 100
+  run record_growth
+  [ "$status" -eq 0 ]
+  truncate -s -1 "$STATE_DIRECTORY/state"
+
+  run check_growth
+
+  [ "$status" -eq 1 ]
+  [ "$(wc -l <"$FAKE_NIX_CALLS")" -eq 1 ]
+}
+
 @test "recovers a corrupt state and requests immediate cleanup" {
   set_store_size 100
   run record_growth
@@ -293,6 +327,11 @@ state_field() {
 
   [ "$status" -eq 0 ]
   [ "$(state_field 2)" -eq 170 ]
+
+  : >"$STATE_DIRECTORY/state"
+  run check_growth
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"moved invalid Nix store growth state"* ]]
 }
 
 @test "serializes concurrent state updates with a portable lock" {
