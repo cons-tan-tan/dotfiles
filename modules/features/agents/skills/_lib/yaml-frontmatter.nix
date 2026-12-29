@@ -14,25 +14,7 @@ rec {
       builtins.replaceStrings utf8ContinuationBytes (map (_: "") utf8ContinuationBytes) text
     );
 
-  trimLeft =
-    text:
-    if lib.hasPrefix " " text then
-      trimLeft (lib.removePrefix " " text)
-    else if lib.hasPrefix "\t" text then
-      trimLeft (lib.removePrefix "\t" text)
-    else
-      text;
-
-  trimRight =
-    text:
-    if lib.hasSuffix " " text then
-      trimRight (lib.removeSuffix " " text)
-    else if lib.hasSuffix "\t" text then
-      trimRight (lib.removeSuffix "\t" text)
-    else
-      text;
-
-  trimWhitespace = text: trimRight (trimLeft text);
+  trimWhitespace = line: lib.addContextFrom line (lib.trim line);
 
   normalizeDescription =
     text:
@@ -71,7 +53,7 @@ rec {
               ];
           in
           if !quoted && character == "#" && previousIsWhitespace then
-            trimRight (builtins.substring 0 index normalized)
+            trimWhitespace (builtins.substring 0 index normalized)
           else if quoted && quote == "'" && character == "'" && nextCharacter == "'" then
             scan (index + 2) true false
           else if character == quote && !escaped then
@@ -228,7 +210,7 @@ rec {
         state: line:
         let
           name = fieldName line;
-          trimmed = trimLeft line;
+          trimmed = trimWhitespace line;
           supported =
             name != null
             || trimmed == ""

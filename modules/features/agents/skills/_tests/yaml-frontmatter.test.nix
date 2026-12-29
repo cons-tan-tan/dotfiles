@@ -192,6 +192,24 @@ in
     expected = "Slack automation CLI for AI agents. Use when Slack interaction is required.";
   };
 
+  testNormalizeDescriptionTrimsLongMixedPadding = {
+    expr =
+      let
+        padding = lib.strings.replicate 6000 " \t";
+      in
+      fm.normalizeDescription "${padding}あ🙂 text あ${padding}";
+    expected = "あ🙂 text あ";
+  };
+
+  testTrimWhitespacePreservesStoreContext =
+    let
+      path = builtins.toFile "description" "";
+    in
+    {
+      expr = builtins.getContext (fm.trimWhitespace "\t${path} ");
+      expected = builtins.getContext path;
+    };
+
   testSetFrontmatterFieldWithFrontmatter = {
     expr = fm.setFrontmatterField "disable-model-invocation" "true" withFm;
     expected = "---\ndisable-model-invocation: true\nname: demo\n---\nbody line\n";
