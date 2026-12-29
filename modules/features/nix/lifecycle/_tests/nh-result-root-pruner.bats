@@ -13,7 +13,7 @@ setup() {
 make_result_root() {
   local name=$1
   local age=$2
-  local result="$BATS_TEST_TMPDIR/project/$name"
+  local result="${3:-$BATS_TEST_TMPDIR/project}/$name"
 
   ln -s /nix/store/test-output "$result"
   touch -h -d "$age" "$result"
@@ -76,6 +76,42 @@ make_result_root() {
   [ -L "$direnv_result" ]
   [ -L "$layout_result" ]
   [ -L "$current_home" ]
+}
+
+@test "keeps direnv results reached through parent aliases" {
+  local project="$BATS_TEST_TMPDIR/project"
+  mkdir -p "$project/direnv/layouts"
+  ln -s "$project/.direnv" "$project/hidden"
+  ln -s "$project/direnv/layouts" "$project/layouts"
+  make_result_root result "8 days ago" "$project/hidden"
+  make_result_root result-dev "8 days ago" "$project/layouts"
+
+  run "$PRUNER" --dry-run
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+
+  run "$PRUNER"
+  [ "$status" -eq 0 ]
+  [ -L "$project/.direnv/result" ]
+  [ -L "$project/direnv/layouts/result-dev" ]
+}
+
+@test "removes ordinary results through a parent alias and reports the registered path" {
+  local parent="$BATS_TEST_TMPDIR/project/"$'.direnv\n'
+  local alias_path="$BATS_TEST_TMPDIR/alias"
+  mkdir "$parent"
+  ln -s "$parent" "$alias_path"
+  make_result_root result "8 days ago" "$alias_path"
+
+  run "$PRUNER" --dry-run
+  [ "$status" -eq 0 ]
+  [ "$output" = "would remove $alias_path/result" ]
+  [ -L "$parent/result" ]
+
+  run "$PRUNER"
+  [ "$status" -eq 0 ]
+  [ "$output" = "removed $alias_path/result" ]
+  [ ! -L "$parent/result" ]
 }
 
 @test "ignores result links that do not point directly into the Nix store" {
@@ -244,4 +280,18 @@ SH
 
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "fails when find cannot read the gcroot registry" {
+  chmod u-r "$NH_GCROOTS_DIR"
+  if [[ -r $NH_GCROOTS_DIR ]]; then
+    chmod u+r "$NH_GCROOTS_DIR"
+    skip "the current user can still read the registry"
+  fi
+
+  run env LC_ALL=C "$PRUNER"
+  chmod u+r "$NH_GCROOTS_DIR"
+
+  [[ "$output" == *"find:"*"$NH_GCROOTS_DIR"*": Permission denied"* ]]
+  [ "$status" -ne 0 ]
 }

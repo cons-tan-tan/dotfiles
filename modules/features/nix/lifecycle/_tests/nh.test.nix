@@ -42,57 +42,56 @@ let
         }
       ];
     }).config;
-  standaloneLinuxWithOsConfig = evaluate {
-    environment = "linux";
-    osConfig = { };
-    standalone = true;
+  cleanupOwnership =
+    settings:
+    let
+      config = evaluate settings;
+    in
+    {
+      clean = config.programs.nh.clean.enable;
+      service = config.systemd.user.services ? nh-clean;
+      resultRoots = config.systemd.user.services ? nh-clean-result-roots;
+    };
+  enabled = {
+    clean = true;
+    service = true;
+    resultRoots = true;
   };
-  integratedWslWithoutOsConfig = evaluate {
-    environment = "wsl";
-    osConfig = null;
-    standalone = false;
-  };
-  standaloneWslWithoutOsConfig = evaluate {
-    environment = "wsl";
-    osConfig = null;
-    standalone = true;
+  disabled = {
+    clean = false;
+    service = false;
+    resultRoots = false;
   };
 in
 {
   testCleanupOwnershipDoesNotDependOnOsConfigPresence = {
     expr = {
-      standaloneLinuxWithOsConfig = {
-        clean = standaloneLinuxWithOsConfig.programs.nh.clean.enable;
-        service = standaloneLinuxWithOsConfig.systemd.user.services ? nh-clean;
-        resultRoots = standaloneLinuxWithOsConfig.systemd.user.services ? nh-clean-result-roots;
+      standaloneLinuxWithOsConfig = cleanupOwnership {
+        environment = "linux";
+        osConfig = { };
+        standalone = true;
       };
-      integratedWslWithoutOsConfig = {
-        clean = integratedWslWithoutOsConfig.programs.nh.clean.enable;
-        service = integratedWslWithoutOsConfig.systemd.user.services ? nh-clean;
-        resultRoots = integratedWslWithoutOsConfig.systemd.user.services ? nh-clean-result-roots;
+      integratedLinuxWithOsConfig = cleanupOwnership {
+        environment = "linux";
+        osConfig = { };
+        standalone = false;
       };
-      standaloneWslWithoutOsConfig = {
-        clean = standaloneWslWithoutOsConfig.programs.nh.clean.enable;
-        service = standaloneWslWithoutOsConfig.systemd.user.services ? nh-clean;
-        resultRoots = standaloneWslWithoutOsConfig.systemd.user.services ? nh-clean-result-roots;
+      integratedWslWithoutOsConfig = cleanupOwnership {
+        environment = "wsl";
+        osConfig = null;
+        standalone = false;
+      };
+      standaloneWslWithoutOsConfig = cleanupOwnership {
+        environment = "wsl";
+        osConfig = null;
+        standalone = true;
       };
     };
     expected = {
-      standaloneLinuxWithOsConfig = {
-        clean = true;
-        service = true;
-        resultRoots = true;
-      };
-      integratedWslWithoutOsConfig = {
-        clean = false;
-        service = false;
-        resultRoots = false;
-      };
-      standaloneWslWithoutOsConfig = {
-        clean = false;
-        service = false;
-        resultRoots = false;
-      };
+      standaloneLinuxWithOsConfig = enabled;
+      integratedLinuxWithOsConfig = disabled;
+      integratedWslWithoutOsConfig = disabled;
+      standaloneWslWithoutOsConfig = disabled;
     };
   };
 }

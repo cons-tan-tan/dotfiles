@@ -97,7 +97,8 @@ def eligible(path, cutoff, in_use, mounts):
 def remove_if_still_idle(path, identity, cutoff):
     # npm allocates a fresh random name for each operation. Isolate the old
     # entry so a new file created at the original name can never be removed.
-    staging = Path(tempfile.mkdtemp(prefix=".npm-gc-", dir="."))
+    # Keep rollback relative to the inspected directory even if it is renamed.
+    staging = Path(os.path.basename(tempfile.mkdtemp(prefix=".npm-gc-", dir=".")))
     staged = staging / path.name
     try:
         path.rename(staged)

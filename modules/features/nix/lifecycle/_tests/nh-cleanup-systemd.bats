@@ -82,14 +82,6 @@ invoke_installer() {
   [ -x "$INSTALLER" ]
   grep -Fqx "User=constantan" "$SERVICE"
   grep -Fqx "Environment=HOME=/home/constantan" "$SERVICE"
-  grep -Eq '^ExecStartPre=\+/nix/store/.+/bin/install -d -o root -g root -m 0755 /run/nh-cleanup-systemd$' \
-    "$SERVICE"
-  grep -Eq '^ExecStartPre=\+/nix/store/.+/bin/touch /run/nh-cleanup-systemd/cleanup.lock$' \
-    "$SERVICE"
-  grep -Eq '^ExecStartPre=\+/nix/store/.+/bin/chown constantan /run/nh-cleanup-systemd/cleanup.lock$' \
-    "$SERVICE"
-  grep -Eq '^ExecStartPre=\+/nix/store/.+/bin/chmod 0600 /run/nh-cleanup-systemd/cleanup.lock$' \
-    "$SERVICE"
   grep -Eq '^ExecStart=/nix/store/.+/bin/flock --exclusive /run/nh-cleanup-systemd/cleanup.lock /nix/store/.+/bin/nh-clean-growth-runner check /var/lib/nix-store-growth-checker$' \
     "$SERVICE"
   grep -Fqx "StateDirectory=nix-store-growth-checker" "$SERVICE"
@@ -184,11 +176,18 @@ invoke_installer() {
   [ "$output" = $'systemctl stop nh-clean.timer\nsystemctl start nh-clean.timer' ]
 }
 
-@test "system services serialize cleanup on the shared lock" {
-  grep -Eq '^ExecStart=/nix/store/.+/bin/flock --exclusive /run/nh-cleanup-systemd/cleanup.lock ' \
-    "$SERVICE"
-  grep -Eq '^ExecStart=/nix/store/.+/bin/flock --exclusive /run/nh-cleanup-systemd/cleanup.lock ' \
-    "$RESULT_ROOT_SERVICE"
+@test "both system services prepare the shared cleanup lock in order" {
+  local unit
+  local prefix='^ExecStartPre=\+/nix/store/[^/[:space:]]+/bin/'
+  for unit in "$SERVICE" "$RESULT_ROOT_SERVICE"; do
+    run grep -E '^[[:space:]]*ExecStartPre[[:space:]]*=' "$unit"
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 4 ]
+    [[ ${lines[0]} =~ $prefix"install -d -o root -g root -m 0755 /run/nh-cleanup-systemd"$ ]]
+    [[ ${lines[1]} =~ $prefix"touch /run/nh-cleanup-systemd/cleanup.lock"$ ]]
+    [[ ${lines[2]} =~ $prefix"chown constantan /run/nh-cleanup-systemd/cleanup.lock"$ ]]
+    [[ ${lines[3]} =~ $prefix"chmod 0600 /run/nh-cleanup-systemd/cleanup.lock"$ ]]
+  done
 }
 
 @test "installer waits through every non-terminal oneshot state" {

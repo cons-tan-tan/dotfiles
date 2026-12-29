@@ -157,17 +157,15 @@ write_state() {
 }
 
 read_state() {
-  local version extra
+  local line version extra
 
   [[ -f $state_file ]] || return 1
-  version=
-  baseline_bytes=
-  previous_mtime=
-  last_success_epoch=
-  last_trigger_epoch=
-  extra=
-  IFS=$'\t' read -r version baseline_bytes previous_mtime last_success_epoch last_trigger_epoch extra \
-    <"$state_file" || true
+  # Unlike read, head distinguishes an unterminated final line from an I/O error.
+  if ! line=$(head -n 1 -- "$state_file"); then
+    echo "cannot read Nix store growth state: $state_file" >&2
+    exit 2
+  fi
+  IFS=$'\t' read -r version baseline_bytes previous_mtime last_success_epoch last_trigger_epoch extra <<<"$line"
   [[ $version == 2 && -n $previous_mtime && -z $extra ]] &&
     is_uint63 "$baseline_bytes" && is_uint63 "$last_success_epoch" &&
     is_uint63 "$last_trigger_epoch"
