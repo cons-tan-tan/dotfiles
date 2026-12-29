@@ -6,7 +6,7 @@ let
       printf 'alpha:%s\n' "$*" >>"''${UPDATE_PINS_TEST_LOG:?}"
       if [[ ''${UPDATE_PINS_TEST_TOUCH:-} == alpha ]]; then
         root=$(git rev-parse --show-toplevel)
-        printf 'changed\n' >"$root/managed-pin"
+        printf 'header\nchanged\nbaseline\n' >"$root/managed-pin"
       fi
     '';
   };

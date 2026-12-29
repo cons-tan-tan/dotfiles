@@ -3,12 +3,17 @@
 DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/features/*}}
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
+pin_contents() {
+  # Without context, git apply can replace the last matching line instead.
+  printf 'header\n%s\nbaseline\n' "$1"
+}
+
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
   init_test_repo "$BATS_TEST_TMPDIR/repo"
   export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig"
   cd "$BATS_TEST_TMPDIR/repo" || return
-  printf 'baseline\n' >managed-pin
+  pin_contents baseline >managed-pin
   git add -- managed-pin
   git -c user.email=update-pins-test@example.invalid -c user.name='update-pins test' \
     commit --quiet -m 'update-pins baseline'
@@ -71,17 +76,18 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"managed pins are out of date"* ]]
   [[ "$output" == *" M managed-pin"* ]]
-  [ "$(<managed-pin)" = baseline ]
+  pin_contents baseline | cmp - managed-pin
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
 }
 
-@test "normal mode applies an update even with forced colors and disabled diff prefixes" {
+@test "normal mode updates the intended line regardless of Git diff settings" {
   git config --global color.ui always
   git config --global diff.noprefix true
+  git config --global diff.context 0
   export UPDATE_PINS_TEST_TOUCH=alpha
-  run "$UPDATE_PINS_TEST_BIN" alpha
+  run env GIT_DIFF_OPTS=--unified=0 "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
-  printf 'changed\n' | cmp - managed-pin
+  pin_contents changed | cmp - managed-pin
 }
 
 @test "check mode isolates the clone from caller Git paths" {
@@ -89,7 +95,7 @@ setup() {
   run env GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" "$UPDATE_PINS_TEST_BIN" --check alpha
   [ "$status" -eq 1 ]
   [[ "$output" == *" M managed-pin"* ]]
-  [ "$(<managed-pin)" = baseline ]
+  pin_contents baseline | cmp - managed-pin
 }
 
 @test "normal mode discards changes when a later target fails" {
@@ -97,5 +103,5 @@ setup() {
   export UPDATE_PINS_TEST_FAIL=beta
   run "$UPDATE_PINS_TEST_BIN" alpha beta
   [ "$status" -eq 42 ]
-  [ "$(<managed-pin)" = baseline ]
+  pin_contents baseline | cmp - managed-pin
 }

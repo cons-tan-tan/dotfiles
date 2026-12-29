@@ -102,7 +102,9 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
     exit 1
   fi
 
-  git diff --binary --default-prefix --no-color --no-ext-diff --no-textconv HEAD -- >"$patch_file"
+  # GIT_DIFF_OPTS takes precedence over --unified on the command line.
+  GIT_DIFF_OPTS=--unified=3 git diff --binary --default-prefix \
+    --no-color --no-ext-diff --no-textconv HEAD -- >"$patch_file"
 )
 
 if $check || [[ ! -s $patch_file ]]; then
