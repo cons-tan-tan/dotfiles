@@ -17,7 +17,7 @@
     ];
     text = ''
       PIN="$2" yq -o=json '.inputs[strenv(PIN)].url' .tack/pins.toml |
-        jq -c --args '$ARGS.positional + [.]' -- tack "$@" >>"$UPDATE_CALLS"
+        jq -cn --args '$ARGS.positional + [inputs]' -- tack "$@" >>"$UPDATE_CALLS"
     '';
   };
 }
