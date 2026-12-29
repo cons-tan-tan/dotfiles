@@ -26,18 +26,31 @@ assert_link_rejected() {
   printf 'keep\n' | cmp - "$target/item"
 }
 
-@test "creates the Freedesktop trash directories with private permissions" {
-  chmod 02700 "$BATS_TEST_TMPDIR"
-
-  run env TRASH_DIRECTORY="$TRASH_DIRECTORY" bash "$SCRIPT"
+assert_private_directories() {
+  local trash=$1
+  run env TRASH_DIRECTORY="$trash" bash "$SCRIPT"
 
   [ "$status" -eq 0 ]
-  [ "$(file_mode "$BATS_TEST_TMPDIR")" = 2700 ]
-  [ -d "$TRASH_DIRECTORY/files" ]
-  [ -d "$TRASH_DIRECTORY/info" ]
-  [ "$(file_mode "$TRASH_DIRECTORY")" = 700 ]
-  [ "$(file_mode "$TRASH_DIRECTORY/files")" = 700 ]
-  [ "$(file_mode "$TRASH_DIRECTORY/info")" = 700 ]
+  [ -d "$trash/files" ]
+  [ -d "$trash/info" ]
+  [ "$(file_mode "$trash")" = 700 ]
+  [ "$(file_mode "$trash/files")" = 700 ]
+  [ "$(file_mode "$trash/info")" = 700 ]
+}
+
+@test "creates the Freedesktop trash directories with private permissions" {
+  assert_private_directories "$TRASH_DIRECTORY"
+}
+
+@test "clears inherited setgid on trash directories while preserving the parent mode" {
+  local parent="$BATS_TEST_TMPDIR/data"
+  mkdir "$parent"
+  if ! chmod 02700 "$parent" || [[ ! -g $parent ]]; then
+    skip "the test environment does not allow setgid on directories"
+  fi
+
+  assert_private_directories "$parent/Trash"
+  [ "$(file_mode "$parent")" = 2700 ]
 }
 
 @test "is idempotent and preserves existing trash entries" {
