@@ -5,7 +5,7 @@ use crate::language_server::{
 use crate::report::{
     CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence, Hardening,
     LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, Report, Runtime, Severity, Tool,
-    format_text, language_server_metadata, report_path, sanitize_log_text, sha256,
+    format_text, language_server_metadata, sanitize_log_text, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -166,17 +166,21 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
 
     let mut diagnostics = Vec::new();
     let mut evidence = Vec::with_capacity(files.len());
-    for input in &files {
-        let file = &input.path;
+    for input in files {
         let bytes = input.read()?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| format!("GitHub Actions file is not valid UTF-8: {}", file.display()))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            format!(
+                "GitHub Actions file is not valid UTF-8: {}",
+                input.path.display()
+            )
+        })?;
+        let hash = sha256(&bytes);
+        diagnostics.extend(client.diagnose(&input, text)?);
         evidence.push(CheckedFileEvidence {
-            path: report_path(&root, file),
-            sha256: sha256(&bytes),
+            path: input.report_path,
+            sha256: hash,
             kind: input.kind,
         });
-        diagnostics.extend(client.diagnose(file, text)?);
     }
     let read_dependencies = additional_dependencies(&evidence, client.finish()?)?;
     diagnostics.sort_by(|left, right| {

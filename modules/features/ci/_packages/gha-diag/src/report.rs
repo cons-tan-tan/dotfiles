@@ -1,7 +1,6 @@
 use crate::discovery::DocumentKind;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use std::sync::OnceLock;
 
 pub const LANGUAGE_SERVER_BUNDLE: &[u8] = include_bytes!("../vendor/cli.bundle.cjs");
@@ -180,15 +179,6 @@ pub struct CheckedFileEvidence {
     pub kind: DocumentKind,
 }
 
-pub fn report_path(root: &Path, file: &Path) -> String {
-    let path = file.strip_prefix(root).unwrap_or(file).to_string_lossy();
-    if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.into_owned()
-    }
-}
-
 pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -236,18 +226,6 @@ pub fn sanitize_log_text(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn report_paths_distinguish_literal_backslashes_from_separators() {
-        let root = Path::new("/repo");
-        for relative in [
-            r".github/workflows\reusable.yaml",
-            ".github/workflows/reusable.yaml",
-        ] {
-            assert_eq!(report_path(root, &root.join(relative)), relative);
-        }
-    }
 
     #[test]
     fn text_diagnostics_cannot_inject_log_lines_or_terminal_controls() {

@@ -1,5 +1,7 @@
-use crate::discovery::{MAX_DOCUMENT_BYTES, is_supported_yaml, read_limited};
-use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
+use crate::discovery::{
+    MAX_DOCUMENT_BYTES, ResolvedInput, is_supported_yaml, read_limited, report_path,
+};
+use crate::report::{Diagnostic, Severity, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -359,12 +361,16 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }))
     }
 
-    pub fn diagnose(&mut self, file: &Path, text: &str) -> Result<Vec<Diagnostic>, String> {
-        let uri = Url::from_file_path(file)
+    pub fn diagnose(
+        &mut self,
+        input: &ResolvedInput,
+        text: &str,
+    ) -> Result<Vec<Diagnostic>, String> {
+        let uri = Url::from_file_path(&input.path)
             .map_err(|_| {
                 format!(
                     "cannot convert GitHub Actions file path to URI: {}",
-                    file.display()
+                    input.path.display()
                 )
             })?
             .to_string();
@@ -395,7 +401,7 @@ impl Client {
             if params.get("uri").and_then(Value::as_str) != Some(uri.as_str()) {
                 continue;
             }
-            break parse_diagnostics(&self.root, file, params)?;
+            break parse_diagnostics(&input.report_path, params)?;
         };
 
         self.send(json!({
@@ -577,7 +583,7 @@ fn read_dependency(
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(None);
     };
-    let display = report_path(root, &path);
+    let display = report_path(root, &path)?;
     let hash = sha256(text.as_bytes());
     if let Some(previous) = dependencies.get(&display) {
         verify_dependency_hash(&display, previous, &hash)?;
@@ -596,8 +602,7 @@ pub fn verify_dependency_hash(path: &str, previous: &str, current: &str) -> Resu
     Ok(())
 }
 
-fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
-    let display = report_path(root, file);
+fn parse_diagnostics(display: &str, params: &Value) -> Result<Vec<Diagnostic>, String> {
     let values = params
         .get("diagnostics")
         .and_then(Value::as_array)
@@ -631,7 +636,7 @@ fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Dia
                 other => other.to_string(),
             });
             Ok(Diagnostic {
-                file: display.clone(),
+                file: display.to_owned(),
                 severity,
                 message: value
                     .get("message")
@@ -761,6 +766,25 @@ mod tests {
             client.read_dependencies,
             BTreeMap::from([("action.YML".to_owned(), sha256(b"name: first"))])
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_dependency_names_are_not_recorded_lossily() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let file = root.join(OsStr::from_bytes(b"\xff.yaml"));
+        fs::write(&file, "name: fixture").unwrap();
+        let uri = Url::from_file_path(file).unwrap();
+        let mut dependencies = BTreeMap::new();
+        assert_eq!(
+            read_dependency(&root, uri.as_str(), &mut dependencies).unwrap_err(),
+            "repository-relative path is not valid UTF-8"
+        );
+        assert!(dependencies.is_empty());
     }
 
     #[test]
