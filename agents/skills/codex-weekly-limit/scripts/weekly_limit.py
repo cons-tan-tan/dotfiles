@@ -110,11 +110,15 @@ def weekly_limit(live):
         if not isinstance(window, dict) or window.get(duration) != 7 * 24 * 60:
             continue
         used = window.get(usage)
+        if used is None:
+            continue
         if type(used) not in (int, float) or not 0 <= used < math.inf:
             raise SystemExit("Invalid weekly usage percentage.")
         reset = window.get(reset_at)
         if reset is not None:
             try:
+                if type(reset) not in (int, float):
+                    raise TypeError
                 if reset <= datetime.now(UTC).timestamp():
                     raise SystemExit("Weekly reset has already passed.")
                 reset = datetime.fromtimestamp(reset).astimezone().isoformat()

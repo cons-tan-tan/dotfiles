@@ -64,15 +64,26 @@ assert_latest_rejected() {
   jq -e '.remaining_percent == 100 and has("resets_at") and .resets_at == null' <<<"$output"
 }
 
+@test "missing weekly usage only falls back within the latest snapshot" {
+  for primary in '{window_minutes: 10080}' '{window_minutes: 10080, used_percent: null}'; do
+    jq -c ".payload.rate_limits.primary = $primary" <<<"$snapshot" >"$log"
+    run_snapshot
+    [ "$status" -eq 0 ]
+    jq -e '.remaining_percent == 87.5' <<<"$output"
+  done
+  assert_latest_rejected '.payload.rate_limits.primary = {window_minutes: 10080} |
+    .payload.rate_limits.secondary.used_percent = null' "Codex did not report a weekly limit."
+}
+
 @test "missing, invalid and naive latest timestamps produce a diagnostic" {
   for edit in 'del(.timestamp)' '.timestamp = "invalid"' '.timestamp |= rtrimstr("Z")'; do
     assert_latest_rejected "$edit" "Invalid session snapshot timestamp."
   done
 }
 
-@test "invalid weekly usage never falls back to an older reading" {
-  for usage in -1 1e999 true null '"invalid"'; do
-    assert_latest_rejected ".payload.rate_limits.secondary.used_percent = $usage" "Invalid weekly usage percentage."
+@test "invalid weekly usage never falls back to a secondary or older reading" {
+  for usage in -1 1e999 true '"invalid"'; do
+    assert_latest_rejected ".payload.rate_limits.primary = {window_minutes: 10080, used_percent: $usage}" "Invalid weekly usage percentage."
   done
 }
 
@@ -80,5 +91,7 @@ assert_latest_rejected() {
   assert_latest_rejected '.timestamp = ((now - 960) | todate)' "Stale session snapshot. Try --live."
   assert_latest_rejected '.timestamp = ((now + 60) | todate)' "Stale session snapshot. Try --live."
   assert_latest_rejected '.payload.rate_limits.secondary.resets_at = (now - 60)' "Weekly reset has already passed."
-  assert_latest_rejected '.payload.rate_limits.secondary.resets_at = "invalid"' "Invalid weekly reset timestamp."
+  for reset in true false '"invalid"'; do
+    assert_latest_rejected ".payload.rate_limits.secondary.resets_at = $reset" "Invalid weekly reset timestamp."
+  done
 }
