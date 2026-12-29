@@ -1,5 +1,6 @@
 let
   pin = builtins.fromJSON (builtins.readFile ../../_packages/shellfirm/pin.json);
+  packageLock = fromTOML (builtins.readFile ../../_packages/shellfirm/Cargo.lock);
   manifest = fromTOML (builtins.readFile ../../_packages/command-guard/Cargo.toml);
   lock = fromTOML (builtins.readFile ../../_packages/command-guard/Cargo.lock);
   shellfirmPackages = builtins.filter (
@@ -12,6 +13,13 @@ let
   ) lock.package;
 in
 {
+  testShellfirmSourceLockMatchesPin = {
+    expr = map (package: package.version) (
+      builtins.filter (package: package.name == "shellfirm" && !(package ? source)) packageLock.package
+    );
+    expected = [ pin.version ];
+  };
+
   testShellfirmPinManifestAndGuardLockStaySynchronized = {
     expr =
       manifest.dependencies.shellfirm.version == "=${pin.version}"

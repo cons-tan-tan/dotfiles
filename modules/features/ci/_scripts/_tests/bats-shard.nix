@@ -11,6 +11,7 @@
   ];
   nativeBuildInputs = [
     pkgs.coreutils
+    pkgs.gitMinimal
     pkgs.gnugrep
     pkgs.gnutar
     pkgs.gzip

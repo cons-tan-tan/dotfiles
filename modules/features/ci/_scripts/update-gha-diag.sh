@@ -4,7 +4,7 @@ set -euo pipefail
 
 fail() {
   printf 'gha-diag: %s\n' "$1" >&2
-  exit 1
+  exit "${2:-1}"
 }
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -113,12 +113,9 @@ defer_signal() {
 source_checkout="$temporary/languageservices"
 mkdir -p "$temporary/home"
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
-  -c core.hooksPath=/dev/null \
-  clone --filter=blob:none --no-checkout \
+  -c core.hooksPath=/dev/null -c advice.detachedHead=false \
+  clone --quiet --depth=1 --no-tags --revision="$git_head" \
   https://github.com/actions/languageservices.git "$source_checkout"
-GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
-  -C "$source_checkout" -c core.hooksPath=/dev/null \
-  checkout --detach "$git_head"
 test "$(git -C "$source_checkout" rev-parse HEAD)" = "$git_head"
 test "$(jq -er .version "$source_checkout/languageserver/package.json")" = "$version"
 
@@ -142,8 +139,12 @@ if [[ $actual_integrity != "$integrity" ]]; then
   fail "npm artifact integrity mismatch"
 fi
 
-test "$(tar -tf "$archive" | grep -Fxc 'package/dist/cli.bundle.cjs')" -eq 1
-test "$(tar -tf "$archive" | grep -Fxc 'package/LICENSE')" -eq 1
+tar -tf "$archive" >"$temporary/members" || fail "cannot list the language server archive" "$?"
+for member in package/dist/cli.bundle.cjs package/LICENSE; do
+  if ! count=$(grep -Fxc "$member" "$temporary/members") || [[ $count != 1 ]]; then
+    fail "expected one language server bundle and one license"
+  fi
+done
 if ! tar -xOf "$archive" package/dist/cli.bundle.cjs |
   head -c 16777217 >"$temporary/published-cli.bundle.cjs"; then
   fail "cannot safely extract the language server bundle"
