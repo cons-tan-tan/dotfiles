@@ -142,12 +142,16 @@ in
       guardCommand = "/store/guard --policy /store/policy";
       hooksFor = options: (fixture.mkSettings ({ inherit guardCommand; } // options)).hooks;
       resumeHook = event: "resume ${event}";
+      guard = (handler guardCommand) // {
+        matcher = "Bash";
+      };
       guarded = shared // {
-        PreToolUse = [ ((handler guardCommand) // { matcher = "Bash"; }) ] ++ shared.PreToolUse;
+        PreToolUse = [ guard ] ++ shared.PreToolUse;
       };
     in
     {
       expr = {
+        configuredPreToolUse = (settingsLib.mkSettings { inherit guardCommand; }).hooks.PreToolUse;
         posix = hooksFor { };
         wsl = hooksFor {
           inherit resumeHook;
@@ -159,6 +163,7 @@ in
         };
       };
       expected = {
+        configuredPreToolUse = [ guard ] ++ (sharedSettings.hooks.PreToolUse or [ ]);
         posix = guarded;
         wsl = guarded // {
           SessionStart = [ (handler "resume SessionStart") ] ++ shared.SessionStart;
