@@ -51,6 +51,15 @@ let
     directoryAtFile = equal.directoryFirst;
     fileAboveRequiredDirectory = nested.fileFirst;
     directoryBelowFile = nested.directoryFirst;
+    requiredDirectoryBelowSyncedTree = {
+      expression = activations {
+        tool.trees = [ { destination = "a"; } ];
+        tool.directories = [ "a/cache" ];
+      } { };
+      expectedFragment = expectedCollision (claim "deployments/tool" "tree" "a") (
+        claim "deployments/tool" "directory" "a/cache"
+      );
+    };
     duplicateFileDestination = {
       expression = activations {
         first.files = [ { destination = ".config/shared"; } ];

@@ -13,12 +13,13 @@ let
           ++ map (claim owner "directory") (resource.directories or [ ])
         ) resources
       );
+      # Tree sync keeps the root directory but can delete any descendant.
       blocks =
         parent: child:
-        (parent.kind == "file" || (parent.kind == "tree" && child.kind != "directory"))
-        && (
-          parent.destination == child.destination || lib.hasPrefix "${parent.destination}/" child.destination
-        );
+        if parent.destination == child.destination then
+          parent.kind == "file" || (parent.kind == "tree" && child.kind != "directory")
+        else
+          parent.kind != "directory" && lib.hasPrefix "${parent.destination}/" child.destination;
     in
     lib.concatLists (
       lib.imap0 (
