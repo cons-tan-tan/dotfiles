@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -25,18 +26,28 @@ def session_snapshot():
                 continue
             try:
                 event = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 continue  # The current record may still be in flight.
-            if event.get("type") != "event_msg":
-                continue
-            payload = event["payload"]
-            limits = payload.get("rate_limits") or {}
-            if (
-                payload.get("type") == "token_count"
-                and limits.get("limit_id") == "codex"
-            ):
-                latest = datetime.fromisoformat(event["timestamp"]), limits
-    return latest
+            match event:
+                case {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "rate_limits": {"limit_id": "codex"} as limits,
+                    },
+                }:
+                    latest = event.get("timestamp"), limits
+    if latest is None:
+        return None
+
+    timestamp, limits = latest
+    try:
+        observed = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        observed = None
+    if observed is None or observed.tzinfo is None:
+        raise SystemExit("Invalid session snapshot timestamp.")
+    return observed, limits
 
 
 def live_limits():
@@ -95,19 +106,25 @@ def weekly_limit(live):
             raise SystemExit("Stale session snapshot. Try --live.")
 
     for slot in ("primary", "secondary"):
-        window = limits.get(slot) or {}
-        if window.get(duration) != 7 * 24 * 60 or window.get(usage) is None:
+        window = limits.get(slot)
+        if not isinstance(window, dict) or window.get(duration) != 7 * 24 * 60:
             continue
+        used = window.get(usage)
+        if type(used) not in (int, float) or not 0 <= used < math.inf:
+            raise SystemExit("Invalid weekly usage percentage.")
         reset = window.get(reset_at)
-        if reset is not None and reset <= datetime.now(UTC).timestamp():
-            raise SystemExit("Weekly reset has already passed.")
+        if reset is not None:
+            try:
+                if reset <= datetime.now(UTC).timestamp():
+                    raise SystemExit("Weekly reset has already passed.")
+                reset = datetime.fromtimestamp(reset).astimezone().isoformat()
+            except (TypeError, ValueError, OverflowError, OSError):
+                raise SystemExit("Invalid weekly reset timestamp.") from None
         return {
             "source": "live" if live else "session",
             "observed_at": observed.astimezone().isoformat(timespec="seconds"),
-            "remaining_percent": max(0, 100 - window[usage]),
-            "resets_at": datetime.fromtimestamp(reset).astimezone().isoformat()
-            if reset
-            else None,
+            "remaining_percent": max(0, 100 - used),
+            "resets_at": reset,
         }
     raise SystemExit("Codex did not report a weekly limit.")
 
