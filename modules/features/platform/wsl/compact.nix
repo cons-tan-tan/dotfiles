@@ -11,7 +11,7 @@
       script = "Documents/PowerShell/Compact-WslDisk.ps1";
     in
     {
-      key = "modules/features/platform/wsl/compact.nix#homeManager.platform-wsl";
+      key = __curPos.file + "#homeManager.platform-wsl";
       config = lib.mkIf windows.enable {
         dotfiles.windows.deployments.wsl-compact.files = [
           {

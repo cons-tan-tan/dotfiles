@@ -9,7 +9,7 @@
       };
     in
     {
-      key = "modules/features/input-methods/mozkey.nix#darwin.input-methods-mozkey";
+      key = __curPos.file + "#darwin.input-methods-mozkey";
 
       system.activationScripts.postActivation.text = ''
         mozkey_is_installed() {

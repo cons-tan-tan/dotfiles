@@ -23,7 +23,7 @@
       };
     in
     {
-      key = "modules/features/agents/pi/home.nix#homeManager.agent-pi";
+      key = __curPos.file + "#homeManager.agent-pi";
 
       programs.pi-coding-agent = {
         enable = true;

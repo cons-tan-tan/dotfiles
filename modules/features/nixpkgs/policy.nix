@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   flake.modules.homeManager.home-base = {
-    key = "modules/features/nixpkgs/policy.nix#homeManager.home-base";
+    key = __curPos.file + "#homeManager.home-base";
     options.dotfiles.unfreePackages = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

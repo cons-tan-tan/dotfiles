@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.security-ssh = {
-    key = "modules/features/security/ssh.nix#homeManager.security-ssh";
+    key = __curPos.file + "#homeManager.security-ssh";
     # Secrets remain a runtime concern of the apply-secrets app. The store
     # only owns the Include stub and the non-secret common fragment.
     home.file.".ssh/config".text = ''

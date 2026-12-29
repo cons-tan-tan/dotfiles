@@ -80,7 +80,7 @@
       };
     in
     {
-      key = "modules/features/agents/claude/home.nix#homeManager.agent-claude";
+      key = __curPos.file + "#homeManager.agent-claude";
 
       programs.claude-code = {
         enable = true;

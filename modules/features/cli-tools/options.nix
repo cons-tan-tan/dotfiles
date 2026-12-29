@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   flake.modules.homeManager.cli-tools-consumer = {
-    key = "modules/features/cli-tools/options.nix#homeManager.cli-tools-consumer";
+    key = __curPos.file + "#homeManager.cli-tools-consumer";
     options.dotfiles.cliTools = lib.mkOption {
       type = lib.types.listOf lib.types.attrs;
       default = [ ];

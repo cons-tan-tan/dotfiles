@@ -29,7 +29,7 @@ in
       resultRootPruner = pkgs.callPackage ./_packages/result-root-pruner { };
     in
     {
-      key = "modules/features/nix/lifecycle/default.nix#homeManager.nix-lifecycle";
+      key = __curPos.file + "#homeManager.nix-lifecycle";
 
       programs.nh = {
         enable = true;
@@ -76,7 +76,7 @@ in
     };
 
   flake.modules.homeManager.nix-lifecycle-wsl = {
-    key = "modules/features/nix/lifecycle/default.nix#homeManager.nix-lifecycle-wsl";
+    key = __curPos.file + "#homeManager.nix-lifecycle-wsl";
     imports = [
       config.flake.modules.homeManager.nix-lifecycle
     ];
@@ -119,7 +119,7 @@ in
       };
     in
     {
-      key = "modules/features/nix/lifecycle/default.nix#nixos.nix-lifecycle-wsl";
+      key = __curPos.file + "#nixos.nix-lifecycle-wsl";
 
       # The system generation owns root cleanup; interactive nh remains HM-owned.
       programs.nh.clean.enable = false;

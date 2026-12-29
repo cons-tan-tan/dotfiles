@@ -13,7 +13,7 @@ in
       trashEmpty = lib.getExe' pkgs.trash-cli "trash-empty";
     in
     {
-      key = "modules/features/trash/darwin.nix#homeManager.trash-darwin";
+      key = __curPos.file + "#homeManager.trash-darwin";
 
       launchd.agents.trash-gc = {
         enable = true;

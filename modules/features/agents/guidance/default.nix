@@ -59,7 +59,7 @@
       !(builtins.hasAttr implementationFile ruleEntries)
     ) "agents/context/rules/${implementationFile} is generated from simplify";
     {
-      key = "modules/features/agents/guidance/default.nix#homeManager.agent-guidance";
+      key = __curPos.file + "#homeManager.agent-guidance";
 
       home.file = {
         ".agents/context".source = context;

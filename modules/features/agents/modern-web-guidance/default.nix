@@ -1,6 +1,6 @@
 _: {
   flake.modules.homeManager.agent-modern-web-guidance = {
-    key = "modules/features/agents/modern-web-guidance/default.nix#homeManager.agent-modern-web-guidance";
+    key = __curPos.file + "#homeManager.agent-modern-web-guidance";
     imports = [
       (
         { pkgs, ... }:

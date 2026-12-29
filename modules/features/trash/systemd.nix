@@ -9,7 +9,7 @@ in
       scheduleHourString = lib.fixedWidthString 2 "0" (toString scheduleHour);
     in
     {
-      key = "modules/features/trash/systemd.nix#homeManager.trash-systemd";
+      key = __curPos.file + "#homeManager.trash-systemd";
 
       systemd.user.services.trash-gc = {
         Unit.Description = "Empty trash entries older than ${toString retentionDays} days";

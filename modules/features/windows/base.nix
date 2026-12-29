@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.windows-base = {
-    key = "modules/features/windows/base.nix#homeManager.windows-base";
+    key = __curPos.file + "#homeManager.windows-base";
     imports = [
       (
         {

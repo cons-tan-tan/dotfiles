@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-ax = {
-    key = "modules/features/agents/ax.nix#homeManager.agent-ax";
+    key = __curPos.file + "#homeManager.agent-ax";
     imports = [
       (
         { pkgs, ... }:

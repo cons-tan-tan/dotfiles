@@ -8,7 +8,7 @@ let
 in
 {
   flake.modules.homeManager.agent-command-policy-defaults = {
-    key = "modules/features/agents/base/default.nix#homeManager.agent-command-policy-defaults";
+    key = __curPos.file + "#homeManager.agent-command-policy-defaults";
     dotfiles.agentCommandPolicyContributions = [
       {
         owner = "feature/agents/command-policy/defaults";
@@ -44,7 +44,7 @@ in
   };
 
   flake.modules.homeManager.agents-base = {
-    key = "modules/features/agents/base/default.nix#homeManager.agents-base";
+    key = __curPos.file + "#homeManager.agents-base";
     imports = [
       config.flake.modules.homeManager.agent-command-policy-defaults
       (

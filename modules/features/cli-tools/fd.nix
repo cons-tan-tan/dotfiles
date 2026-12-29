@@ -150,7 +150,7 @@ let
 in
 {
   flake.modules.homeManager.cli-tools = {
-    key = "modules/features/cli-tools/fd.nix#homeManager.cli-tools";
+    key = __curPos.file + "#homeManager.cli-tools";
     dotfiles.cliTools = [
       {
         id = "fd";

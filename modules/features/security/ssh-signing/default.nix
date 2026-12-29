@@ -6,7 +6,7 @@
       sshenc = pkgs.callPackage ./_packages/sshenc { };
     in
     {
-      key = "modules/features/security/ssh-signing/default.nix#homeManager.security-ssh-signing";
+      key = __curPos.file + "#homeManager.security-ssh-signing";
 
       home.packages = [ sshenc ];
 

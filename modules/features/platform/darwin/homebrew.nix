@@ -1,6 +1,6 @@
 _: {
   flake.modules.darwin.platform-homebrew = {
-    key = "modules/features/platform/darwin/homebrew.nix#darwin.platform-homebrew";
+    key = __curPos.file + "#darwin.platform-homebrew";
     homebrew = {
       enable = true;
       onActivation = {

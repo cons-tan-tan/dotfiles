@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.homeManager.git-wt = {
-    key = "modules/features/git/git-wt.nix#homeManager.git-wt";
+    key = __curPos.file + "#homeManager.git-wt";
     imports = [
       config.flake.modules.homeManager.git
       (

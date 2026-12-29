@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.homeManager.agents-default = {
-    key = "modules/features/agents/default.nix#homeManager.agents-default";
+    key = __curPos.file + "#homeManager.agents-default";
     imports = [
       config.flake.modules.homeManager.agents-base
       config.flake.modules.homeManager.agent-skills

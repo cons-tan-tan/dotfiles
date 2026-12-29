@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.shell-zoxide = {
-    key = "modules/features/shell/zoxide.nix#homeManager.shell-zoxide";
+    key = __curPos.file + "#homeManager.shell-zoxide";
     imports = [
       { programs.zoxide.enable = true; }
     ];

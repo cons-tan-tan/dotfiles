@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.darwin.platform-darwin = {
-    key = "modules/features/platform/darwin/default.nix#darwin.platform-darwin";
+    key = __curPos.file + "#darwin.platform-darwin";
     imports = [
       config.flake.modules.darwin.platform-homebrew
       config.flake.modules.darwin.input-methods-mozkey
@@ -13,7 +13,7 @@
   };
 
   flake.modules.homeManager.platform-darwin = {
-    key = "modules/features/platform/darwin/default.nix#homeManager.platform-darwin";
+    key = __curPos.file + "#homeManager.platform-darwin";
     imports = [
       config.flake.modules.homeManager.platform-context
       config.flake.modules.homeManager.media-aqua-voice

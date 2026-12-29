@@ -23,7 +23,7 @@
       source = validateSettings "claude-windows-settings.json" raw;
     in
     {
-      key = "modules/features/agents/claude/windows.nix#homeManager.agent-claude";
+      key = __curPos.file + "#homeManager.agent-claude";
       config = lib.mkIf config.dotfiles.platform.windows.enable {
         dotfiles.windows = {
           deployments.claude.files = [

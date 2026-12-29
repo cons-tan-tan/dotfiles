@@ -7,7 +7,7 @@
       windows = platform.windows;
     in
     {
-      key = "modules/features/platform/context.nix#homeManager.platform-context";
+      key = __curPos.file + "#homeManager.platform-context";
 
       options.dotfiles.platform = lib.mkOption {
         internal = true;

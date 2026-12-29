@@ -1,6 +1,6 @@
 _: {
   flake.modules.homeManager.platform-ghostty = { pkgs, ... }: {
-    key = "modules/features/platform/darwin/ghostty.nix#homeManager.platform-ghostty";
+    key = __curPos.file + "#homeManager.platform-ghostty";
 
     programs.ghostty = {
       enable = true;

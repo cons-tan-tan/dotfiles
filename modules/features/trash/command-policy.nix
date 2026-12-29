@@ -25,7 +25,7 @@ let
 in
 {
   flake.modules.homeManager.trash = {
-    key = "modules/features/trash/command-policy.nix#homeManager.trash";
+    key = __curPos.file + "#homeManager.trash";
     dotfiles.agentCommandPolicyContributions = [
       {
         owner = "feature/trash";

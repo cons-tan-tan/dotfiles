@@ -42,7 +42,7 @@ let
 in
 {
   flake.modules.homeManager.safe-deletion = {
-    key = "modules/features/safe-deletion.nix#homeManager.safe-deletion";
+    key = __curPos.file + "#homeManager.safe-deletion";
     imports = [
       config.flake.modules.homeManager.trash
     ];

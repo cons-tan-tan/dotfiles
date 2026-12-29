@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-bee = {
-    key = "modules/features/agents/bee/default.nix#homeManager.agent-bee";
+    key = __curPos.file + "#homeManager.agent-bee";
     imports = [
       ({ pkgs, ... }: {
         home.packages = [ pkgs.dotfilesPackages.bee ];

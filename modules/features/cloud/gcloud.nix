@@ -9,7 +9,7 @@
       };
     in
     {
-      key = "modules/features/cloud/gcloud.nix#homeManager.cloud-gcloud";
+      key = __curPos.file + "#homeManager.cloud-gcloud";
 
       home.packages = [ pkgs.google-cloud-sdk ];
       xdg.configFile = lib.mapAttrs' (name: settings: {

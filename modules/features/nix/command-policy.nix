@@ -185,7 +185,7 @@ let
 in
 {
   flake.modules.homeManager.nix-default = {
-    key = "modules/features/nix/command-policy.nix#homeManager.nix-default";
+    key = __curPos.file + "#homeManager.nix-default";
     dotfiles.agentCommandPolicyContributions = [
       {
         owner = "feature/nix/command-policy";

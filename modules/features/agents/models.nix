@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   flake.modules.homeManager.agents-base = {
-    key = "modules/features/agents/models.nix#homeManager.agents-base";
+    key = __curPos.file + "#homeManager.agents-base";
     options.dotfiles.agentModels = lib.mkOption {
       type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
       description = "Shared model choices for agent features.";

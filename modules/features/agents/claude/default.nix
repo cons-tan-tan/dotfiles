@@ -11,7 +11,7 @@ in
       ...
     }:
     {
-      key = "modules/features/agents/claude/default.nix#homeManager.agent-claude";
+      key = __curPos.file + "#homeManager.agent-claude";
       imports = [
         hm.agents-base
         hm.agent-herdr

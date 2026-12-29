@@ -26,17 +26,17 @@ let
 in
 {
   flake.modules.homeManager.agent-skills-external = {
-    key = "modules/features/agents/skills/default.nix#homeManager.agent-skills-external";
+    key = __curPos.file + "#homeManager.agent-skills-external";
     dotfiles.agentSkillContributions = entries "external" externalDefinitions;
   };
 
   flake.modules.homeManager.agent-skills-local = {
-    key = "modules/features/agents/skills/default.nix#homeManager.agent-skills-local";
+    key = __curPos.file + "#homeManager.agent-skills-local";
     dotfiles.agentSkillContributions = entries "local" localDefinitions;
   };
 
   flake.modules.homeManager.agent-skills-consumer = {
-    key = "modules/features/agents/skills/default.nix#homeManager.agent-skills-consumer";
+    key = __curPos.file + "#homeManager.agent-skills-consumer";
     imports = [
       (
         {
@@ -114,7 +114,7 @@ in
   };
 
   flake.modules.homeManager.agent-skills = {
-    key = "modules/features/agents/skills/default.nix#homeManager.agent-skills";
+    key = __curPos.file + "#homeManager.agent-skills";
     imports = [
       config.flake.modules.homeManager.agent-skills-external
       config.flake.modules.homeManager.agent-skills-local

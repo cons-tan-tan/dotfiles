@@ -5,7 +5,7 @@
 }:
 {
   flake.modules.homeManager.gh = { pkgs, ... }: {
-    key = "modules/features/git/gh/default.nix#homeManager.gh";
+    key = __curPos.file + "#homeManager.gh";
     imports = [
       config.flake.modules.homeManager.git
       ({ pkgs, ... }: {

@@ -16,7 +16,7 @@
       shims = ".local/lib/kache/shims";
     in
     {
-      key = "modules/features/development/kache/default.nix#homeManager.development-kache";
+      key = __curPos.file + "#homeManager.development-kache";
 
       home.packages = [ kache ];
       programs.cargo = {

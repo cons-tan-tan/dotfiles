@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-imozuru = {
-    key = "modules/features/agents/imozuru.nix#homeManager.agent-imozuru";
+    key = __curPos.file + "#homeManager.agent-imozuru";
     imports = [
       (
         { pkgs, ... }:

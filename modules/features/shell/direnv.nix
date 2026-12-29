@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.shell-direnv = {
-    key = "modules/features/shell/direnv.nix#homeManager.shell-direnv";
+    key = __curPos.file + "#homeManager.shell-direnv";
     imports = [ inputs.direnv-instant.homeModules.direnv-instant ];
 
     programs = {

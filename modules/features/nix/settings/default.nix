@@ -18,7 +18,7 @@ in
   flake.modules.nixos.nix-settings-wsl =
     { config, lib, ... }:
     {
-      key = "modules/features/nix/settings/default.nix#nixos.nix-settings-wsl";
+      key = __curPos.file + "#nixos.nix-settings-wsl";
 
       nix.settings =
         (mkSettings {

@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.homeManager.home-base = {
-    key = "modules/features/home-base.nix#homeManager.home-base";
+    key = __curPos.file + "#homeManager.home-base";
     home = {
       stateVersion = "24.11";
       sessionVariables.TZ = "Asia/Tokyo";
@@ -15,7 +15,7 @@
   };
 
   flake.modules.homeManager.common-home = {
-    key = "modules/features/home-base.nix#homeManager.common-home";
+    key = __curPos.file + "#homeManager.common-home";
     imports = [
       config.flake.modules.homeManager.home-base
       config.flake.modules.homeManager.nix-default

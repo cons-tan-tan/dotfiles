@@ -2,7 +2,7 @@
   flake.modules.homeManager.security-secrets =
     { pkgs, ... }:
     {
-      key = "modules/features/security/secrets/default.nix#homeManager.security-secrets";
+      key = __curPos.file + "#homeManager.security-secrets";
 
       home.packages = [
         pkgs.sops

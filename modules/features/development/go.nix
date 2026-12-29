@@ -2,7 +2,7 @@
   flake.modules.homeManager.development-go =
     { pkgs, ... }:
     {
-      key = "modules/features/development/go.nix#homeManager.development-go";
+      key = __curPos.file + "#homeManager.development-go";
 
       home.packages = [ pkgs.go ];
     };

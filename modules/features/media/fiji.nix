@@ -1,6 +1,6 @@
 {
   flake.modules.darwin.media-fiji = {
-    key = "modules/features/media/fiji.nix#darwin.media-fiji";
+    key = __curPos.file + "#darwin.media-fiji";
     homebrew.casks = [ "fiji" ];
   };
 }

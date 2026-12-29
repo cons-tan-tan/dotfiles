@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-difit = {
-    key = "modules/features/agents/difit/default.nix#homeManager.agent-difit";
+    key = __curPos.file + "#homeManager.agent-difit";
     imports = [
       ({ pkgs, ... }: {
         home.packages = [ pkgs.dotfilesPackages.difit ];
