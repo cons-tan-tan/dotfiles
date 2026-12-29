@@ -240,7 +240,6 @@ enum OriginRole {
     Executable,
     Argument,
     Operator,
-    Separator,
 }
 
 #[derive(Debug, Clone)]
@@ -264,13 +263,13 @@ impl Projection {
         if candidate.is_empty() {
             return false;
         }
-        self.origins
-            .iter()
-            .filter(|origin| ranges_overlap(&origin.range, &candidate))
-            .find(|origin| origin.role != OriginRole::Separator)
-            .is_some_and(|origin| {
-                matches!(origin.role, OriginRole::Executable | OriginRole::Operator)
-            })
+        let index = self
+            .origins
+            .partition_point(|origin| origin.range.end <= candidate.start);
+        self.origins.get(index).is_some_and(|origin| {
+            origin.range.start < candidate.end
+                && matches!(origin.role, OriginRole::Executable | OriginRole::Operator)
+        })
     }
 
     fn push_token(&mut self, value: &str, role: OriginRole) {
@@ -279,12 +278,7 @@ impl Projection {
 
     fn push_piece(&mut self, value: &str, role: OriginRole) {
         if !self.text.is_empty() {
-            let start = self.text.len();
             self.text.push(' ');
-            self.origins.push(OriginRange {
-                range: start..self.text.len(),
-                role: OriginRole::Separator,
-            });
         }
         let start = self.text.len();
         self.text.push_str(value);
@@ -293,10 +287,6 @@ impl Projection {
             role,
         });
     }
-}
-
-fn ranges_overlap(left: &Range<usize>, right: &Range<usize>) -> bool {
-    left.start < right.end && right.start < left.end
 }
 
 pub fn parse(source: &str) -> Result<ParsedShell> {
@@ -958,7 +948,11 @@ mod tests {
         let projection = parsed.pipelines[0].projection();
         assert_eq!(projection.text(), "curl https://example.com/install | bash");
         let operator = projection.text().find('|').unwrap();
+        assert!(!projection.is_executable_match(1..1));
         assert!(!projection.is_executable_match(5..operator));
+        assert!(!projection.is_executable_match(5..operator + 1));
+        assert!(!projection.is_executable_match(operator - 1..operator));
+        assert!(projection.is_executable_match(operator - 1..operator + 1));
         assert!(projection.is_executable_match(operator..operator + 1));
         assert!(projection.is_executable_match(operator + 2..projection.text().len()));
     }
