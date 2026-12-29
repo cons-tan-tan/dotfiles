@@ -44,20 +44,6 @@ let
         entry
     else
       throw "app entry ${builtins.toJSON name} must be either a shell app or a custom app with validation";
-
-  duplicateNames = import ../../../_lib/duplicate-names.nix { inherit lib; };
-  validateNames = import ./validation-names.nix;
-
-  namesForMerge =
-    appSet:
-    if !builtins.isAttrs appSet || !(appSet ? apps) || !(appSet ? validationsByName) then
-      throw "merged app sets must contain apps and validationsByName"
-    else
-      (validateNames {
-        context = "merged input app set";
-        inherit (appSet) apps;
-        validations = appSet.validationsByName;
-      }).appNames;
 in
 {
   mkAppSet =
@@ -75,19 +61,5 @@ in
       {
         apps = lib.mapAttrs (_: entry: entry.app) normalizedEntries;
         validationsByName = lib.mapAttrs (_: entry: entry.validation) normalizedEntries;
-      };
-
-  mergeAppSets =
-    appSets:
-    let
-      # Each input has the same keys for both projections.
-      duplicates = duplicateNames (lib.concatMap namesForMerge appSets);
-    in
-    if duplicates != [ ] then
-      throw "app and validation names must be unique across app sets: apps=${builtins.toJSON duplicates}, validations=${builtins.toJSON duplicates}"
-    else
-      {
-        apps = lib.mergeAttrsList (map (appSet: appSet.apps) appSets);
-        validationsByName = lib.mergeAttrsList (map (appSet: appSet.validationsByName) appSets);
       };
 }

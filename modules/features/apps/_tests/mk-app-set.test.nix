@@ -5,10 +5,6 @@ let
     name = "fixture-app";
     text = "true";
   };
-  secondFixtureScript = pkgs.writeShellApplication {
-    name = "second-fixture-app";
-    text = "true";
-  };
   customValidation = pkgs.writeText "custom-app-validation" "validated";
   customApp = {
     type = "app";
@@ -25,27 +21,23 @@ let
         description = "Fixture application";
         script = fixtureScript;
       };
-      second = {
-        description = "Second fixture application";
-        script = secondFixtureScript;
-      };
     };
   };
-  otherFixture = appSet.mkAppSet {
-    entries.other = {
-      description = "Other fixture application";
-      script = secondFixtureScript;
-    };
-  };
-  mergedFixture = appSet.mergeAppSets [
-    fixture
-    otherFixture
+  expectedNames = [
+    "custom"
+    "fixture"
   ];
 in
 {
   testAppsAndValidationsHaveExactNames = {
-    expr = builtins.attrNames fixture.apps == builtins.attrNames fixture.validationsByName;
-    expected = true;
+    expr = {
+      apps = builtins.attrNames fixture.apps;
+      validationsByName = builtins.attrNames fixture.validationsByName;
+    };
+    expected = {
+      apps = expectedNames;
+      validationsByName = expectedNames;
+    };
   };
 
   testListingAppsLeavesDerivationContentsLazy = {
@@ -88,21 +80,4 @@ in
       validation = customValidation.drvPath;
     };
   };
-
-  testAppSetsMergeExactAppsAndValidations = {
-    expr = {
-      appNames = builtins.attrNames mergedFixture.apps;
-      exact = builtins.attrNames mergedFixture.apps == builtins.attrNames mergedFixture.validationsByName;
-    };
-    expected = {
-      appNames = [
-        "custom"
-        "fixture"
-        "other"
-        "second"
-      ];
-      exact = true;
-    };
-  };
-
 }

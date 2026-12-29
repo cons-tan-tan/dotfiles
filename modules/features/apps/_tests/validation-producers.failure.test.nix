@@ -30,6 +30,13 @@ let
       });
       expectedFragment = ''public app and validation names must match exactly: apps=["orphan"], validations=[]'';
     };
+    validationWithoutPublicApp = {
+      expression = force (validateNames {
+        apps = { };
+        validations.orphan = validation;
+      });
+      expectedFragment = ''public app and validation names must match exactly: apps=[], validations=["orphan"]'';
+    };
   };
 in
 if caseName == null then cases else cases.${caseName}.expression

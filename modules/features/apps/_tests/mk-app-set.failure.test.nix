@@ -17,12 +17,6 @@ let
     meta.description = "Custom fixture application";
     program = "/bin/true";
   };
-  fixture = appSet.mkAppSet {
-    entries.fixture = {
-      description = "Fixture application";
-      script = fixtureScript;
-    };
-  };
   force = value: builtins.deepSeq value true;
   cases = {
     missingCustomValidation = {
@@ -166,56 +160,6 @@ let
         }).apps
       );
       expectedFragment = "mkAppSet expects exactly an entries attribute";
-    };
-
-    duplicateNamesAcrossAppSets = {
-      expression = force (
-        (appSet.mergeAppSets [
-          fixture
-          (appSet.mkAppSet {
-            entries.fixture = {
-              description = "Duplicate fixture application";
-              script = fixtureScript;
-            };
-          })
-        ]).apps
-      );
-      expectedFragment = "app and validation names must be unique across app sets";
-    };
-
-    malformedMergedAppSet = {
-      expression = force (
-        (appSet.mergeAppSets [
-          fixture
-          {
-            apps.unvalidated = customApp;
-            validationsByName = { };
-          }
-        ]).apps
-      );
-      expectedFragment = "merged input app set app and validation names must match exactly";
-    };
-
-    mergedAppSetWithoutApps = {
-      expression = force (
-        (appSet.mergeAppSets [
-          {
-            validationsByName = { };
-          }
-        ]).apps
-      );
-      expectedFragment = "merged app sets must contain apps and validationsByName";
-    };
-
-    mergedAppSetWithoutValidations = {
-      expression = force (
-        (appSet.mergeAppSets [
-          {
-            apps = { };
-          }
-        ]).apps
-      );
-      expectedFragment = "merged app sets must contain apps and validationsByName";
     };
   };
 in

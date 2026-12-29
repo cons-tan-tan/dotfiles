@@ -25,15 +25,15 @@ in
   config.perSystem =
     { config, pkgs, ... }:
     let
-      names = validateNames {
+      validationNames = validateNames {
         apps = config.apps;
         validations = config.dotfiles.appValidations;
       };
       gate = pkgs.linkFarm "app-scripts" config.dotfiles.appValidations // {
         paths = builtins.attrValues config.dotfiles.appValidations;
-        inherit (names) validationNames;
+        inherit validationNames;
       };
-      producer = builtins.seq names (
+      producer = builtins.seq validationNames (
         ciCheck.mkBuildProducer {
           owner = "app validation checks";
           entries.app-scripts = ciCheck.buildEntry (ciCheck.targets.bySystem {
