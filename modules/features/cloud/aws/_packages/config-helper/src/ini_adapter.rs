@@ -85,11 +85,15 @@ fn validate_entries(
 ) -> Result<Option<LoginSession>> {
     let mut keys = BTreeSet::new();
     let mut login_session = None;
-    // The editor indexes all entries, including indented children.
+    let mut top_level_indent = None;
+    // AWS treats rows deeper than the last option as continuations.
+    // The editor still counts them when indexing entries.
     for (index, entry) in entries.enumerate() {
-        if is_indented(&entry) {
+        let indent = indentation(&entry);
+        if top_level_indent.is_some_and(|level| indent > level) {
             continue;
         }
+        top_level_indent = Some(indent);
         let key = entry.key().ok_or_else(|| {
             AppError::new(format!("aws-config-helper: missing key in {location}"))
         })?;
@@ -112,11 +116,12 @@ fn validate_entries(
     Ok(login_session)
 }
 
-fn is_indented(entry: &Entry) -> bool {
+fn indentation(entry: &Entry) -> usize {
     entry
         .syntax()
         .first_token()
-        .is_some_and(|token| token.kind() == SyntaxKind::WHITESPACE)
+        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+        .map_or(0, |token| token.text().len())
 }
 
 fn normalize_key(key: &str) -> Result<String> {
@@ -399,12 +404,14 @@ mod tests {
             ("[plugins]\n", "section [plugins]"),
             ("[profile dev]\n", "section [profile dev]"),
         ] {
-            let source = format!("{header}Region = one\nregion = two\n");
-            let error = parse_document(&source).unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                format!("aws-config-helper: duplicate top-level key region in {location}")
-            );
+            for indent in ["", "  "] {
+                let source = format!("{header}{indent}Region = one\n{indent}region = two\n");
+                let error = parse_document(&source).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    format!("aws-config-helper: duplicate top-level key region in {location}")
+                );
+            }
         }
     }
 
@@ -413,12 +420,15 @@ mod tests {
         let baseline = concat!(
             "[profile unmanaged]\nlogin_session = keep\n\n",
             "[default]\nregion = one\n\n",
-            "[profile dev]\ns3 =\n  login_session = nested\n",
-            "LOGIN_SESSION = old # keep\n",
+            "[profile dev]\n  s3 =\n    login_session = nested\n",
+            "  LOGIN_SESSION = old # keep\n",
         );
         let current = concat!(
-            "[default]\nlogin_session = first\n",
-            "[profile \"dev\"]\nlogin_session = second\n",
+            "[default]\n\tlogin_session = first\n",
+            "[profile \"dev\"]\n  region = two\n  s3 =\n",
+            "      max_concurrent_requests = 3\n",
+            "    login_session = child\n",
+            "  login_session = second\n",
             "[profile unmanaged]\nlogin_session = ignore\n",
         );
         let managed = ["profile dev".to_string(), "default".to_string()];
@@ -428,8 +438,8 @@ mod tests {
             concat!(
                 "[profile unmanaged]\nlogin_session = keep\n\n",
                 "[default]\nregion = one\nlogin_session = first\n\n",
-                "[profile dev]\ns3 =\n  login_session = nested\n",
-                "LOGIN_SESSION = second # keep\n",
+                "[profile dev]\n  s3 =\n    login_session = nested\n",
+                "  LOGIN_SESSION = second # keep\n",
             )
         );
         assert_eq!(reconcile(&output, current, &managed).unwrap(), output);
