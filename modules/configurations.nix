@@ -20,7 +20,7 @@ let
   linuxHomedir = "/home/${username}";
   linuxSource = checkout linuxHomedir;
   hm = config.flake.modules.homeManager;
-  inherit (import ./features/nixpkgs/_interface) mkPkgs mkOverlayPlan;
+  inherit (import ./features/nixpkgs/_interface) mkPkgs mkOverlays;
   standaloneModules = {
     linux = hm.linux;
     wsl = hm.standalone-wsl;
@@ -90,7 +90,7 @@ let
   # Integrated Home Manager shares the host package set. Keep allowances tied
   # to the selected user features instead of enabling every unfree package.
   hostPackages = system: { config, ... }: {
-    nixpkgs.overlays = (mkOverlayPlan { inherit inputs system; }).overlays;
+    nixpkgs.overlays = mkOverlays { inherit inputs system; };
     nixpkgs.config.allowUnfreePredicate =
       package:
       lib.elem (lib.getName package) config.home-manager.users.${username}.dotfiles.unfreePackages;
