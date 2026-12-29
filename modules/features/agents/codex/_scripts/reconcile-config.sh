@@ -21,7 +21,22 @@ case "$2" in
   ;;
 esac
 
+codex_config_identity() {
+  if [[ -e $config_path || -L $config_path ]]; then
+    stat -Lc '%d:%i:%s:%y:%z' -- "$config_path"
+  else
+    printf '%s\n' absent
+  fi
+}
+
+# Codex can save its own settings while the candidate is merged and validated.
+before=$(codex_config_identity)
 "$config_helper" merge "$config_path" "$merge_payload" "$candidate"
 taplo check "$candidate"
 taplo check --schema "file://$config_schema" "$candidate"
-mv -f -- "$candidate" "$config_path"
+after=$(codex_config_identity)
+if [[ $before != "$after" ]]; then
+  echo "codex-config-reconcile: config changed during reconciliation" >&2
+  exit 1
+fi
+mv -fT -- "$candidate" "$config_path"
