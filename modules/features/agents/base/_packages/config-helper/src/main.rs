@@ -56,10 +56,6 @@ fn run_main() -> Result<u8> {
             let response = app_server::fetch_hooks_list(&codex_bin, &cwd)?;
             hook_state::build_payload_for_specs(&response, &specs, &hooks_json_path)
         }
-        Command::ClaudeSelectIntegration { settings } => {
-            let settings = read_json(&settings, "Claude settings")?;
-            transforms::claude_select_integration(&settings)
-        }
         Command::ClaudeRewriteSessionCommand { command, settings } => {
             let settings = read_json(&settings, "Claude settings")?;
             transforms::claude_rewrite_session_command(&settings, &command)
@@ -68,16 +64,6 @@ fn run_main() -> Result<u8> {
             let base = read_json(&base, "Claude base settings")?;
             let herdr = read_json(&herdr, "Claude Herdr settings")?;
             transforms::claude_merge_settings(&base, &herdr)
-        }
-        Command::CodexExtractHookState { config } => {
-            let config = fs::read_to_string(&config)
-                .map_err(|error| AppError::io("read Codex config TOML", &config, error))?;
-            transforms::codex_extract_hook_state_from_toml(&config)
-        }
-        Command::CodexRekeyHookState { hooks_path, state } => {
-            let state = read_json(&state, "Codex hook state")?;
-            let hooks_path = hook_state::validated_hook_source(&hooks_path)?;
-            transforms::codex_rekey_hook_state(&state, hooks_path)
         }
         Command::CodexApplyHookManifest { manifest, hooks } => {
             let specs = read_hook_manifest(&manifest)?;
