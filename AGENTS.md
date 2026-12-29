@@ -5,7 +5,6 @@
 - [`README.md`](README.md): setup, supported hosts, and the canonical clone path.
 - [`docs/testing.md`](docs/testing.md): choosing a test layer and assertion style.
 - [`secrets/README.md`](secrets/README.md): encrypted secret operations.
-- `AGENTS.md` is the source of repository agent instructions; `CLAUDE.md` is a compatibility symlink.
 
 ## Verification
 
