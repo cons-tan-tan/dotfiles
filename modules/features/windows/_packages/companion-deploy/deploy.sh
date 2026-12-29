@@ -15,10 +15,12 @@ if [[ $root == "$username" || -z $username || $username == */* || $username == .
   exit 1
 fi
 
-if [[ ! -d $root || -L $root || $(realpath -e -- "$root") != "$root" ]]; then
-  echo "windows-companion-deploy: unsafe or missing Windows home: $root" >&2
-  exit 1
-fi
+validate_root() {
+  if [[ ! -d $root || -L $root || $(realpath -e -- "$root") != "$root" ]]; then
+    echo "windows-companion-deploy: unsafe or missing Windows home: $root" >&2
+    return 1
+  fi
+}
 
 validate_relative() {
   local value=$1
@@ -116,6 +118,7 @@ validate_tree_destination() {
   fi
 }
 
+validate_root
 jq --raw-output0 '.directories[] | strings' "$manifest" |
   while IFS= read -r -d '' relative; do
     ensure_directory "$relative"
@@ -159,6 +162,7 @@ jq -c '.trees[]' "$manifest" | while IFS= read -r tree; do
       exit 1
     fi
     [[ -n $changes ]] || continue
+    validate_root
     validate_tree_destination "$target"
   fi
   staging_prefix="${target%/*}/.${target##*/}"

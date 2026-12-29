@@ -93,6 +93,17 @@ assert_no_stages() {
   [ ! -e "$ROOT/root tree/skip me" ]
   [ "$(cat "$ROOT/parent/second/skip me")" = second ]
   assert_no_stages
+
+  printf 'stale\n' >"$ROOT/root tree/skip me"
+  touch -r "$SOURCE/one \"tree\"" "$ROOT/root tree"
+  # Visit the unchanged tree first so skipping it must still reach the stale file.
+  write_manifest '[]' "$(jq -c reverse <<<"$trees")"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ROOT/root tree/skip me" ]
+  [ "$(cat "$ROOT/root tree/keep")" = first ]
+  [ "$(cat "$ROOT/parent/second/skip me")" = second ]
+  assert_no_stages
 }
 
 @test "normalizes read-only source trees and skips unchanged DrvFS publications" {
@@ -122,7 +133,7 @@ assert_no_stages() {
   assert_no_stages
 }
 
-@test "repairs same-size edits and removes destination-only files despite matching mtimes" {
+@test "repairs same-size edits despite matching mtimes" {
   local target="$ROOT/tool"
   mkdir -p "$SOURCE/tree" "$target"
   printf 'good\n' >"$SOURCE/tree/keep"
@@ -136,12 +147,6 @@ assert_no_stages() {
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -eq 0 ]
   [ "$(cat "$target/keep")" = good ]
-
-  printf 'stale\n' >"$target/stale"
-  touch -r "$SOURCE/tree" "$target"
-  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
-  [ "$status" -eq 0 ]
-  [ ! -e "$target/stale" ]
   assert_no_stages
 }
 
@@ -153,8 +158,17 @@ assert_no_stages() {
   write_manifest '[]' "$trees"
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
+  [ ! -e "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE" ]
   [ "$(cat "$ROOT/.local/share/tool/keep")" = existing ]
+  assert_no_stages
+
+  # A fresh destination reaches staging without a comparison.
+  mv "$ROOT/.local/share/tool" "$ROOT/original"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE")" = 1 ]
+  [ ! -e "$ROOT/.local/share/tool" ]
   assert_no_stages
 }
 
