@@ -3,7 +3,5 @@ let
 in
 {
   inherit pin;
-  mkOverlay =
-    { mkPinnedAsset }:
-    import ./_overlays { inherit mkPinnedAsset pin; };
+  overlay = import ./_overlays { inherit pin; };
 }
