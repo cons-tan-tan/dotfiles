@@ -4,7 +4,12 @@
   repoRoot,
 }:
 let
-  inherit (import (repoRoot + "/modules/features/development/watchexec/_interface.nix")) overlay;
+  overlay = import (repoRoot + "/modules/features/development/watchexec/_overlays") {
+    pin = {
+      version = "1.2.3";
+      assets = { };
+    };
+  };
   result = overlay { } {
     stdenv.hostPlatform = {
       system = "i686-darwin";
