@@ -4,9 +4,8 @@ let
     name = "claude";
     derivationArgs.version = "2.1.157";
     text = ''
-      : "''${TEST_TMPDIR:?}"
-      printf 'path:%s\n' "$PATH" >"$TEST_TMPDIR/result"
-      printf 'arg:%s\n' "$@" >>"$TEST_TMPDIR/result"
+      [[ ''${PATH%%:*} == "${pkgs.nodejs}/bin" ]]
+      printf '%s\0' "$@" >"''${BATS_TEST_TMPDIR:?}/argv"
     '';
   };
   herdrPluginFixture = pkgs.runCommand "herdr-plugin-fixture" { } ''
@@ -21,13 +20,13 @@ in
 {
   group = "shellWrappers";
   nativeBuildInputs = [ pkgs.coreutils ];
-  environment.CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
+  environment = {
+    CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
+    CLAUDE_HERDR_PLUGIN_TEST = herdrPluginFixture;
+  };
   testFiles = [
     ./claude-hooks-migration.bats
     ./claude-wrapper.bats
   ];
-  sourceFiles = [
-    ../_scripts/migrate-hooks-directory.sh
-    ../_packages/claude-code/claude-wrapper.sh
-  ];
+  sourceFiles = [ ../_scripts/migrate-hooks-directory.sh ];
 }
