@@ -45,7 +45,7 @@ cleanup_active_stage() {
     if [[ -z $backup ]]; then
       remove_tree "$rollback_target"
     elif [[ -d $backup/original ]]; then
-      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete --delay-updates -- "$backup/original/" "$rollback_target/"; then
+      if ! chmod -R u+w -- "$rollback_target" || ! "$rsync_bin" -ac --delete -- "$backup/original/" "$rollback_target/"; then
         echo "windows-companion-deploy: rollback failed; recovery snapshot kept at $backup/original" >&2
         restored=0
         status=1
@@ -165,7 +165,8 @@ jq -c '.trees[]' "$manifest" | while IFS= read -r tree; do
 
   # DrvFS rejects renameat2 flags, so publish complete files with ordinary
   # same-directory renames and restore the snapshot on failure or signals.
-  if ! chmod -R u+w -- "$target" || ! "$rsync_bin" -aLc --chmod=u+w --delete-delay --delay-updates -- "$stage/" "$target/"; then
+  # --delay-updates would exclude .~tmp~ from both publication and rollback.
+  if ! chmod -R u+w -- "$target" || ! "$rsync_bin" -aLc --chmod=u+w --delete-delay -- "$stage/" "$target/"; then
     exit 1
   fi
   rollback_target=

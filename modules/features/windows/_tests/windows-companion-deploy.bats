@@ -128,13 +128,15 @@ assert_no_stages() {
 }
 
 prepare_tree_publication() {
-  mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
+  mkdir -p "$ROOT/.local/share/tool/.~tmp~" "$SOURCE/tree/.~tmp~"
   printf 'existing\n' >"$ROOT/.local/share/tool/keep"
+  printf 'original\n' >"$ROOT/.local/share/tool/.~tmp~/previous"
   ln -s keep "$ROOT/.local/share/tool/link"
   ln -s missing "$ROOT/.local/share/tool/dangling"
   chmod 400 "$ROOT/.local/share/tool/keep"
   chmod 500 "$ROOT/.local/share/tool"
   printf 'replacement\n' >"$SOURCE/tree/keep"
+  printf 'new\n' >"$SOURCE/tree/.~tmp~/item"
   trees=$(jq -nc --arg source "$SOURCE/tree" \
     '[{source: $source, destination: ".local/share/tool", excludes: []}]')
   write_manifest '[]' "$trees"
@@ -143,10 +145,22 @@ prepare_tree_publication() {
 assert_original_tree() {
   local tree=$1
   [ "$(cat "$tree/keep")" = existing ]
+  [ "$(cat "$tree/.~tmp~/previous")" = original ]
+  [ ! -e "$tree/.~tmp~/item" ]
   [ "$(readlink "$tree/link")" = keep ]
   [ "$(readlink "$tree/dangling")" = missing ]
   [ "$(stat -c '%a' "$tree/keep")" = 400 ]
   [ "$(stat -c '%a' "$tree")" = 500 ]
+}
+
+@test "publishes user files under rsync's .~tmp~ directory name" {
+  prepare_tree_publication
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$ROOT/.local/share/tool/.~tmp~/item")" = new ]
+  [ ! -e "$ROOT/.local/share/tool/.~tmp~/previous" ]
+  assert_no_stages
 }
 
 @test "restores the existing tree when publication fails" {
