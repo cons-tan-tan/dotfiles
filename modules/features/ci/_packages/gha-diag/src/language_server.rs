@@ -1,4 +1,4 @@
-use crate::discovery::is_supported_yaml;
+use crate::discovery::{MAX_DOCUMENT_BYTES, is_supported_yaml, read_limited};
 use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +14,6 @@ use url::Url;
 pub const MAX_LSP_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LSP_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_LSP_HEADER_LINES: usize = 32;
-const MAX_READ_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 const MAX_NODE_INSPECTION_OUTPUT_BYTES: u64 = 1024 * 1024;
 
@@ -190,12 +189,6 @@ fn receive_limited_output(
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|_| format!("{description} {stream} capture timed out"))?
         .map_err(|error| format!("cannot read {description} {stream}: {error}"))
-}
-
-fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 pub struct Client {
@@ -563,10 +556,10 @@ fn requested_yaml(root: &Path, raw_uri: &str) -> Option<(PathBuf, Vec<u8>)> {
         return None;
     }
     let metadata = fs::metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
         return None;
     }
-    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_READ_FILE_BYTES).ok()?;
+    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_DOCUMENT_BYTES).ok()?;
     Some((path, bytes))
 }
 
@@ -578,7 +571,7 @@ fn read_dependency(
     let Some((path, bytes)) = requested_yaml(root, raw_uri) else {
         return Ok(None);
     };
-    if bytes.len() as u64 > MAX_READ_FILE_BYTES {
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err("requested YAML file grew beyond the size limit while being read".to_owned());
     }
     let Ok(text) = String::from_utf8(bytes) else {
@@ -587,15 +580,20 @@ fn read_dependency(
     let display = report_path(root, &path);
     let hash = sha256(text.as_bytes());
     if let Some(previous) = dependencies.get(&display) {
-        if previous != &hash {
-            return Err(format!(
-                "read dependency changed while diagnostics were running: {display}"
-            ));
-        }
+        verify_dependency_hash(&display, previous, &hash)?;
     } else {
         dependencies.insert(display, hash);
     }
     Ok(Some(text))
+}
+
+pub fn verify_dependency_hash(path: &str, previous: &str, current: &str) -> Result<(), String> {
+    if previous != current {
+        return Err(format!(
+            "read dependency changed while diagnostics were running: {path}"
+        ));
+    }
+    Ok(())
 }
 
 fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
@@ -777,7 +775,7 @@ mod tests {
         fs::write(root.join("invalid.yaml"), [0xff]).unwrap();
         fs::File::create(root.join("large.yaml"))
             .unwrap()
-            .set_len(MAX_READ_FILE_BYTES + 1)
+            .set_len(MAX_DOCUMENT_BYTES + 1)
             .unwrap();
         for file in [
             external,

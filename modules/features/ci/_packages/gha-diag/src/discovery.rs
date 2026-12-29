@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
@@ -27,6 +27,37 @@ impl DocumentKind {
 pub struct ResolvedInput {
     pub path: PathBuf,
     pub kind: DocumentKind,
+}
+
+impl ResolvedInput {
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        let bytes = fs::File::open(&self.path)
+            .and_then(|file| read_limited(file, MAX_DOCUMENT_BYTES))
+            .map_err(|error| {
+                format!(
+                    "cannot read GitHub Actions file {}: {error}",
+                    self.path.display()
+                )
+            })?;
+        check_input_size(&self.path, bytes.len() as u64)?;
+        Ok(bytes)
+    }
+}
+
+fn check_input_size(path: &Path, size: u64) -> Result<(), String> {
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "input file exceeds the {MAX_DOCUMENT_BYTES} byte limit: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub fn discover(root: &Path) -> io::Result<Vec<PathBuf>> {
@@ -244,13 +275,7 @@ pub fn resolve_inputs(root: &Path, inputs: &[PathBuf]) -> Result<Vec<ResolvedInp
                 candidate.display()
             ));
         }
-        if metadata.len() > MAX_DOCUMENT_BYTES {
-            return Err(format!(
-                "input file exceeds the {} byte limit: {}",
-                MAX_DOCUMENT_BYTES,
-                candidate.display()
-            ));
-        }
+        check_input_size(&candidate, metadata.len())?;
         if !is_supported_yaml(&canonical) {
             return Err(format!("input file is not YAML: {}", candidate.display()));
         }
@@ -439,6 +464,21 @@ mod tests {
         let error = resolve_inputs(root.path(), &[PathBuf::from("action.yml")])
             .expect_err("must reject symbolic link");
         assert!(error.contains("symbolic link"));
+    }
+
+    #[test]
+    fn enforces_the_document_limit_when_an_input_grows_after_discovery() {
+        let root = tempfile::tempdir().unwrap();
+        let file = fs::File::create(root.path().join("action.yml")).unwrap();
+        let inputs = resolve_inputs(root.path(), &[]).unwrap();
+
+        file.set_len(MAX_DOCUMENT_BYTES).unwrap();
+        assert_eq!(inputs[0].read().unwrap().len() as u64, MAX_DOCUMENT_BYTES);
+        file.set_len(MAX_DOCUMENT_BYTES + 1).unwrap();
+        let Err(error) = inputs[0].read() else {
+            panic!("must reject a growing input");
+        };
+        assert!(error.contains("input file exceeds"));
     }
 
     #[test]
