@@ -170,12 +170,23 @@ in
     expected = [ ];
   };
 
-  testBroadUnfreeDetectionAllowsNarrowOrDisabledPolicies = {
-    expr = map hasBroadUnfreePolicy [
+  testBroadUnfreeDetectionFindsEnabledPolicies = {
+    expr = builtins.filter (input: !(hasBroadUnfreePolicy input)) [
       ("allow" + "Unfree = true;")
       ("nixpkgs.config.allow" + "Unfree = lib.mkForce true;")
       ("config = { allow" + "Unfree = true; };")
       ("allow" + "Unfree =\n  lib.mkDefault true;")
+      "script = ''example''; allowUnfree /* policy */ = true;"
+      "allowUnfreePredicate = _: false;\nallowUnfree=true;"
+      "allowUnfree# policy\n = true;"
+      "allowUnfree/* policy */= true;"
+      "allowUnfree\n= true;"
+    ];
+    expected = [ ];
+  };
+
+  testBroadUnfreeDetectionAllowsNarrowOrDisabledPolicies = {
+    expr = builtins.filter hasBroadUnfreePolicy [
       ("allow" + "Unfree = false;")
       ("# allow" + "Unfree = true;")
       ("option = \"allow" + "Unfree = true;\";")
@@ -183,29 +194,7 @@ in
       ("allow" + "UnfreePredicate = package: package.pname == \"example\";")
       "unrelated = true;"
       "script = ''allowUnfree = true;'';"
-      "script = ''example''; allowUnfree /* policy */ = true;"
-      "allowUnfreePredicate = _: false;\nallowUnfree=true;"
-      "allowUnfree# policy\n = true;"
-      "allowUnfree/* policy */= true;"
-      "allowUnfree\n= true;"
     ];
-    expected = [
-      true
-      true
-      true
-      true
-      false
-      false
-      false
-      false
-      false
-      false
-      false
-      true
-      true
-      true
-      true
-      true
-    ];
+    expected = [ ];
   };
 }
