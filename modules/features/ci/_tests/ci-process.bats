@@ -114,7 +114,7 @@ SH
   run env \
     PATH="$stub_dir:$PATH" \
     CONFIGURED_SUBSTITUTERS="$configured_substituters" \
-    NIX_EXTRA_SUBSTITUTERS="https://cache.numtide.com https://nix-community.cachix.org" \
+    NIX_EXTRA_SUBSTITUTERS="https://cache.numtide.com?priority=50 https://nix-community.cachix.org" \
     bash "$SUBSTITUTER_CHECK_SCRIPT"
 }
 
@@ -345,13 +345,38 @@ nix build --no-link $INSTALLABLES" ]
   [[ "$output" == *"Hestia matrix exceeds the GitHub job output limit"* ]]
 }
 
-@test "system lane requires all binary substituters" {
+@test "system lane accepts binary substituters with optional root slashes" {
   run_substituter_check \
-    "https://cache.nixos.org https://cache.numtide.com https://nix-community.cachix.org http://127.0.0.1:37515"
+    "https://cache.nixos.org https://cache.numtide.com?priority=50 https://nix-community.cachix.org http://127.0.0.1:37515"
   [ "$status" -eq 0 ]
 
   run_substituter_check \
-    "https://cache.nixos.org https://cache.numtide.com https://nix-community.cachix.org"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"missing substituter: http://127.0.0.1:"* ]]
+    "http://127.0.0.1:1234/?priority=1 https://cache.nixos.org/ https://cache.numtide.com/?priority=50 https://nix-community.cachix.org/"
+  [ "$status" -eq 0 ]
+}
+
+@test "system lane requires complete public substituter hostnames and priorities" {
+  run_substituter_check \
+    "https://cache.nixos.org.invalid https://cache.numtide.com?priority=50 https://nix-community.cachix.org http://127.0.0.1:37515"
+  [ "$status" -eq 1 ]
+  [ "$output" = "missing substituter: https://cache.nixos.org" ]
+
+  run_substituter_check \
+    "https://cache.nixos.org https://cache.numtide.com?priority=500 https://nix-community.cachix.org http://127.0.0.1:37515"
+  [ "$status" -eq 1 ]
+  [ "$output" = "missing substituter: https://cache.numtide.com?priority=50" ]
+}
+
+@test "system lane requires a loopback substituter with a decimal port and reports only the missing endpoint" {
+  local public="https://cache.nixos.org https://cache.numtide.com?priority=50 https://nix-community.cachix.org"
+  local endpoint
+  for endpoint in \
+    "" \
+    "https://other.invalid/?next=http://127.0.0.1:37515" \
+    "http://127.0.0.1:invalid" \
+    "http://127.0.0.1:37515suffix"; do
+    run_substituter_check "$public $endpoint"
+    [ "$status" -eq 1 ]
+    [ "$output" = "missing substituter: http://127.0.0.1:" ]
+  done
 }
