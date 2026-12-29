@@ -4,37 +4,12 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  unset HESTIA_ORIGINAL_MATRIX "${!MATRIX_OPTIMIZER_@}"
+  unset "${!MATRIX_OPTIMIZER_@}"
   export PYTHONDONTWRITEBYTECODE=1
   EMPTY_MATRIX='{"include":[]}'
   LINUX_MATRIX=$(optimizer_matrix linux-a)
   CI_SCRIPT_DIR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts"
-  HESTIA_MATRIX_OPTIMIZER="$CI_SCRIPT_DIR/optimize_hestia_matrix.py"
-  HESTIA_MATRIX_VALIDATOR="$CI_SCRIPT_DIR/validate_hestia_matrix.py"
   SUBSTITUTER_CHECK_SCRIPT="$CI_SCRIPT_DIR/verify_binary_substituters.sh"
-}
-
-run_hestia_matrix_validation() {
-  local matrix=$1
-  local manifest_version=$2
-  local system=${3:-x86_64-linux}
-  local any_jobs=${4:-}
-  local matrix_output_max_chars=${5:-499000}
-  MATRIX_OUTPUT="$BATS_TEST_TMPDIR/matrix-output"
-  : >"$MATRIX_OUTPUT"
-
-  if [[ -z "$any_jobs" ]]; then
-    any_jobs=$(jq -r '.include | length > 0' <<<"$matrix" 2>/dev/null) || any_jobs=invalid
-  fi
-
-  run env \
-    GITHUB_OUTPUT="$MATRIX_OUTPUT" \
-    HESTIA_ANY_JOBS="$any_jobs" \
-    HESTIA_MANIFEST_VERSION="$manifest_version" \
-    HESTIA_MATRIX="$matrix" \
-    MATRIX_OUTPUT_MAX_CHARS="$matrix_output_max_chars" \
-    SYSTEM="$system" \
-    python3 "$HESTIA_MATRIX_VALIDATOR"
 }
 
 optimizer_matrix() {
@@ -46,10 +21,12 @@ optimizer_matrix() {
   ' "$@"
 }
 
-run_hestia_matrix_optimization() {
-  local matrix=$1
+run_hestia_matrix() {
+  local matrix=$1 any_jobs
+  shift
+  any_jobs=$(jq -r '.include | length > 0' <<<"$matrix" 2>/dev/null) || any_jobs=invalid
   local stub_dir="$BATS_TEST_TMPDIR/matrix-optimizer-stubs"
-  MATRIX_OUTPUT="$BATS_TEST_TMPDIR/optimized-matrix-output"
+  MATRIX_OUTPUT="$BATS_TEST_TMPDIR/matrix-output"
   MATRIX_SUMMARY="$BATS_TEST_TMPDIR/matrix-summary"
   : >"$MATRIX_OUTPUT"
   : >"$MATRIX_SUMMARY"
@@ -96,12 +73,27 @@ SH
   run env \
     GITHUB_OUTPUT="$MATRIX_OUTPUT" \
     GITHUB_STEP_SUMMARY="$MATRIX_SUMMARY" \
-    HESTIA_ANY_JOBS="$(jq -r '.include | length > 0' <<<"$matrix")" \
+    HESTIA_ANY_JOBS="$any_jobs" \
+    HESTIA_MANIFEST_VERSION=12 \
     HESTIA_MATRIX="$matrix" \
-    OPTIMIZER_FAILURE="${2:-}" \
+    MATRIX_OUTPUT_MAX_CHARS=499000 \
+    OPTIMIZER_FAILURE="" \
     PATH="$stub_dir:$PATH" \
     SYSTEM=x86_64-linux \
-    python3 "$HESTIA_MATRIX_OPTIMIZER"
+    "$@" python3 "$CI_SCRIPT_DIR/optimize_hestia_matrix.py"
+}
+
+assert_matrix_output() {
+  printf 'matrix=%s\nany-jobs=%s\nmanifest-version=%s\n' "$@" | cmp - "$MATRIX_OUTPUT"
+}
+
+assert_matrix_rejected() {
+  local reason=$1
+  shift
+  run_hestia_matrix "$@"
+  [ "$status" -eq 1 ]
+  [[ $output == *"error: $reason"* ]]
+  [ ! -s "$MATRIX_OUTPUT" ]
 }
 
 run_substituter_check() {
@@ -123,46 +115,40 @@ SH
     bash "$SUBSTITUTER_CHECK_SCRIPT"
 }
 
-@test "system matrix validation preserves nonempty and empty matrices" {
+@test "system matrix publishes empty and single groups without planning" {
   local linux_with_axis
   linux_with_axis=$(jq -c '.unexpected = ["axis"]' <<<"$LINUX_MATRIX")
 
-  run_hestia_matrix_validation "$linux_with_axis" 12
+  run_hestia_matrix "$linux_with_axis" OPTIMIZER_FAILURE=dry-run-failed
   [ "$status" -eq 0 ]
-  [ "$(sed -n 's/^any-jobs=//p' "$MATRIX_OUTPUT")" = true ]
-  [ "$(sed -n 's/^manifest-version=//p' "$MATRIX_OUTPUT")" -eq 12 ]
-  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$LINUX_MATRIX" ]
+  [[ $output != *"optimization skipped"* ]]
+  assert_matrix_output "$LINUX_MATRIX" true 12
+  [[ $(<"$MATRIX_SUMMARY") == *"Status: not_needed"* ]]
 
-  run_hestia_matrix_validation "$EMPTY_MATRIX" 0
+  run_hestia_matrix "$EMPTY_MATRIX" HESTIA_MANIFEST_VERSION=0 OPTIMIZER_FAILURE=dry-run-failed
   [ "$status" -eq 0 ]
-  [ "$(sed -n 's/^any-jobs=//p' "$MATRIX_OUTPUT")" = false ]
-  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$EMPTY_MATRIX" ]
+  [[ $output != *"optimization skipped"* ]]
+  assert_matrix_output "$EMPTY_MATRIX" false 0
+  [[ $(<"$MATRIX_SUMMARY") == *"Status: not_needed"* ]]
 }
 
 @test "system matrix optimization merges only beneficial static groups" {
-  local matrix
-  matrix=$(optimizer_matrix configurations eval-tests quality)
+  local matrix optimized
+  matrix=$(optimizer_matrix configurations eval-tests quality | jq -c '.include[0].extra = "α"')
+  optimized=$(jq -c '
+    .include |= [
+      (.[0] + {
+        name: "configurations+eval-tests",
+        installables: (.[0].installables + " " + .[1].installables)
+      }),
+      .[2]
+    ]
+  ' <<<"$matrix")
 
-  run_hestia_matrix_optimization "$matrix"
+  run_hestia_matrix "$matrix"
   [ "$status" -eq 0 ]
-  local optimized
-  optimized=$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")
-  run jq -e '
-    .include | length == 2
-    and .[0].name == "configurations+eval-tests"
-    and (.[0].installables | contains("configurations.drv^*"))
-    and (.[0].installables | contains("eval-tests.drv^*"))
-    and .[1].name == "quality"
-  ' <<<"$optimized"
-  [ "$status" -eq 0 ]
+  assert_matrix_output "$optimized" true 12
   [[ $(<"$MATRIX_SUMMARY") == *"Status: optimized; static groups: 3; build jobs: 2."* ]]
-
-  HESTIA_ORIGINAL_MATRIX="$matrix" run_hestia_matrix_validation "$optimized" 12
-  [ "$status" -eq 0 ]
-  HESTIA_ORIGINAL_MATRIX="$matrix" run_hestia_matrix_validation "${optimized/ubuntu-latest/self-hosted}" 12
-  [ "$status" -ne 0 ]
-  [[ $output == *"does not conserve Hestia assignments"* ]]
-  [ ! -s "$MATRIX_OUTPUT" ]
 }
 
 @test "system matrix optimization falls back after a dry-run failure or unreadable planning output" {
@@ -174,23 +160,11 @@ SH
     if [[ $failure == dry-run-failed ]]; then
       reason="Nix dry-run failed"
     fi
-    run_hestia_matrix_optimization "$matrix" "$failure"
+    run_hestia_matrix "$matrix" OPTIMIZER_FAILURE="$failure"
     [ "$status" -eq 0 ]
     [[ $output == "::warning::Hestia matrix optimization skipped: "*"$reason"* ]]
-    [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
+    assert_matrix_output "$matrix" true 12
     [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
-  done
-}
-
-@test "system matrix optimization skips Nix for empty and single groups" {
-  local matrix single
-  single=$(optimizer_matrix only)
-  for matrix in "$EMPTY_MATRIX" "$single"; do
-    run_hestia_matrix_optimization "$matrix" dry-run-failed
-    [ "$status" -eq 0 ]
-    [[ $output != *"optimization skipped"* ]]
-    [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
-    [[ $(<"$MATRIX_SUMMARY") == *"Status: not_needed"* ]]
   done
 }
 
@@ -198,15 +172,7 @@ SH
   local matrix
   matrix=$(optimizer_matrix only | jq -c '.include[0].installables += " /nix/store/extra.drv^*"')
 
-  run_hestia_matrix_optimization "$matrix"
-  [ "$status" -ne 0 ]
-  [[ $output == *"invalid Hestia installables for only"* ]]
-  [ ! -s "$MATRIX_OUTPUT" ]
-
-  run_hestia_matrix_validation "$matrix" 12
-  [ "$status" -ne 0 ]
-  [[ $output == *"invalid Hestia installables for only"* ]]
-  [ ! -s "$MATRIX_OUTPUT" ]
+  assert_matrix_rejected "invalid Hestia installables for only" "$matrix"
 }
 
 setup_hestia_build() {
@@ -351,68 +317,33 @@ assert_build_trace() {
 }
 
 @test "system matrix validation requires a matching manifest registration" {
+  local invalid="Hestia manifest version is invalid for its matrix"
+  assert_matrix_rejected "$invalid" "$(optimizer_matrix first second)" \
+    HESTIA_MANIFEST_VERSION=0 OPTIMIZER_FAILURE=dry-run-failed
+  [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
+  assert_matrix_rejected "$invalid" "$EMPTY_MATRIX" HESTIA_MANIFEST_VERSION=latest
+  assert_matrix_rejected "$invalid" "$LINUX_MATRIX" HESTIA_MANIFEST_VERSION=18446744073709551616
+  assert_matrix_rejected "Hestia any-jobs output does not match its matrix" "$LINUX_MATRIX" HESTIA_ANY_JOBS=false
 
-  run_hestia_matrix_validation "$LINUX_MATRIX" 0
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
-
-  run_hestia_matrix_validation "$LINUX_MATRIX" 12 x86_64-linux false
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia any-jobs output does not match its matrix"* ]]
+  run_hestia_matrix "$LINUX_MATRIX" HESTIA_MANIFEST_VERSION=18446744073709551615
+  [ "$status" -eq 0 ]
+  assert_matrix_output "$LINUX_MATRIX" true 18446744073709551615
 }
 
 @test "system matrix validation rejects malformed, mixed, and oversized inputs" {
-  local incomplete='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux"}]}'
-  local invalid_os
-  local mixed='{"include":[{"drvPath":"/nix/store/darwin-a.drv","system":"aarch64-darwin","name":"darwin-a","os":["macos-15"],"installables":"/nix/store/darwin-a.drv^*"}]}'
-  local duplicate='{"include":[{"drvPath":"/nix/store/shared.drv","system":"x86_64-linux","name":"first","os":["ubuntu-latest"],"installables":"/nix/store/shared.drv^*"},{"drvPath":"/nix/store/shared.drv","system":"x86_64-linux","name":"second","os":["ubuntu-latest"],"installables":"/nix/store/shared.drv^*"}]}'
-  local oversized
-
-  run_hestia_matrix_validation '{' 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix is not valid JSON"* ]]
-
-  run_hestia_matrix_validation '{}' 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix must contain an include array"* ]]
-
-  run_hestia_matrix_validation "$incomplete" 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix row has invalid build fields"* ]]
-
-  invalid_os=$(jq -c '.include[0].os = "ubuntu-latest"' <<<"$LINUX_MATRIX")
-  run_hestia_matrix_validation "$invalid_os" 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix row has invalid build fields"* ]]
-
-  run_hestia_matrix_validation "$duplicate" 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix contains duplicate drvPaths"* ]]
-
-  run_hestia_matrix_validation "$mixed" 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix row belongs to another system"* ]]
-
-  oversized=$(jq -cn '{include: [range(257) | {drvPath: ("/nix/store/" + tostring + ".drv"), system: "x86_64-linux", name: ("row-" + tostring), os: ["ubuntu-latest"], installables: ("/nix/store/" + tostring + ".drv^*")}]}')
-  run_hestia_matrix_validation "$oversized" 1
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix exceeds 256 rows"* ]]
-
-  run_hestia_matrix_validation "$EMPTY_MATRIX" latest
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
-
-  run_hestia_matrix_validation "$LINUX_MATRIX" 18446744073709551615
-  [ "$status" -eq 0 ]
-  [ "$(sed -n 's/^manifest-version=//p' "$MATRIX_OUTPUT")" = 18446744073709551615 ]
-
-  run_hestia_matrix_validation "$LINUX_MATRIX" 18446744073709551616
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia manifest version is invalid for its matrix"* ]]
-
-  run_hestia_matrix_validation "$LINUX_MATRIX" 1 x86_64-linux true 20
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Hestia matrix exceeds the GitHub job output limit"* ]]
+  assert_matrix_rejected "Hestia matrix is not valid JSON" '{'
+  assert_matrix_rejected "Hestia matrix must contain an include array" '{}'
+  assert_matrix_rejected "Hestia matrix row has invalid build fields" \
+    "$(jq -c 'del(.include[0].name)' <<<"$LINUX_MATRIX")"
+  assert_matrix_rejected "Hestia matrix row has invalid build fields" \
+    "$(jq -c '.include[0].os = "ubuntu-latest"' <<<"$LINUX_MATRIX")"
+  assert_matrix_rejected "Hestia matrix contains duplicate drvPaths" \
+    "$(jq -c '.include += .include' <<<"$LINUX_MATRIX")"
+  assert_matrix_rejected "Hestia matrix row belongs to another system" "$LINUX_MATRIX" SYSTEM=aarch64-darwin
+  assert_matrix_rejected "Hestia matrix exceeds 256 rows" \
+    "$(jq -c '.include = [range(257) as $i | .include[0]]' <<<"$LINUX_MATRIX")"
+  assert_matrix_rejected "Hestia matrix exceeds the GitHub job output limit" \
+    "$LINUX_MATRIX" MATRIX_OUTPUT_MAX_CHARS=20
 }
 
 @test "system lane accepts binary substituters with optional root slashes" {

@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 SCRIPT_DIR = Path(__file__).parents[1] / "_scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from hestia_matrix import matrix_assignments
 from optimize_hestia_matrix import (
     collect_group_plans,
     collect_missing_plan,
@@ -22,7 +23,6 @@ from optimize_hestia_matrix import (
     optimize_rows,
     query_requisites,
 )
-from validate_hestia_matrix import matrix_assignments, validate_conservation
 
 
 def drv(index: int, name: str) -> str:
@@ -57,7 +57,7 @@ class OptimizeRowsTests(unittest.TestCase):
             min_shared_derivations=minimum,
             min_shared_ratio=0.25,
         )
-        validate_conservation(original, result)
+        self.assertEqual(matrix_assignments(result), original)
         return result
 
     def test_merges_shared_work_within_the_derivation_count_limit(self):
@@ -327,26 +327,13 @@ class PlanCollectionTests(unittest.TestCase):
 
 
 class MatrixBoundaryTests(unittest.TestCase):
-    def test_conservation_rejects_missing_and_reassigned_work(self):
-        first = row("first", 1)
-        original = matrix_assignments([first, row("second", 2)])
-        with self.assertRaisesRegex(ValueError, "does not conserve"):
-            validate_conservation(original, [first])
-        with self.assertRaisesRegex(ValueError, "does not conserve"):
-            validate_conservation(original, [first, row("second", 2, os="self-hosted")])
-
     def test_duplicate_installables_cannot_hide_behind_an_unchanged_assignment(self):
-        first = row("first", 1)
-        second = row("second", 2)
-        original = matrix_assignments([first, second])
         duplicate = (drv(1, "first"),)
         with self.assertRaisesRegex(ValueError, "row contains duplicate installables"):
-            validate_conservation(
-                original, [row("first", 1, extra_roots=duplicate), second]
-            )
+            matrix_assignments([row("first", 1, extra_roots=duplicate)])
         with self.assertRaisesRegex(ValueError, "installable more than once"):
-            validate_conservation(
-                original, [first, row("second", 2, extra_roots=duplicate)]
+            matrix_assignments(
+                [row("first", 1), row("second", 2, extra_roots=duplicate)]
             )
 
     def test_row_must_schedule_its_representative(self):
@@ -374,33 +361,61 @@ class MatrixBoundaryTests(unittest.TestCase):
             matrix_assignments([row("first", 1, extra_roots=(second,))]),
         )
 
-    def run_optimizer(self, original, **overrides):
+    def run_optimizer(self, original, *, error=None, **overrides):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
             summary = Path(directory) / "summary"
             env = {
                 "HESTIA_MATRIX": json.dumps(original),
                 "HESTIA_ANY_JOBS": "true" if original["include"] else "false",
+                "HESTIA_MANIFEST_VERSION": "12",
                 "SYSTEM": "x86_64-linux",
                 "GITHUB_OUTPUT": str(output),
                 "GITHUB_STEP_SUMMARY": str(summary),
                 **overrides,
             }
             with patch.dict(os.environ, env, clear=True):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        main()
+                    self.assertFalse(output.exists())
+                    return
                 main()
-            matrix = json.loads(output.read_text().removeprefix("matrix="))
-            return matrix, summary.read_text()
+            first_line = output.read_text().splitlines()[0]
+            return json.loads(first_line.removeprefix("matrix=")), summary.read_text()
 
     def test_malformed_roots_fail_before_planning(self):
         invalid = row("first", 1, extra_roots=("/nix/store/extra.drv",))
-        with (
-            patch(
-                "optimize_hestia_matrix.collect_group_plans", return_value=None
-            ) as collect,
-            self.assertRaisesRegex(ValueError, "invalid Hestia installables for first"),
-        ):
-            self.run_optimizer({"include": [invalid, row("second", 2)]})
+        with patch("optimize_hestia_matrix.collect_group_plans") as collect:
+            self.run_optimizer(
+                {"include": [invalid, row("second", 2)]},
+                error="invalid Hestia installables for first",
+            )
         collect.assert_not_called()
+
+    def test_rejects_invalid_in_place_changes_before_publication(self):
+        first = row("first", 1, extra_roots=(drv(3, "extra"),))
+        original = {"include": [first, row("second", 2)]}
+        reassigned = "optimized matrix does not conserve Hestia assignments"
+        for change, error in (
+            ({"name": ""}, "Hestia matrix row has invalid build fields"),
+            ({"os": ["self-hosted"]}, reassigned),
+            ({"installables": drv(1, "first") + "^*"}, reassigned),
+        ):
+
+            def corrupt(rows, *_args, change=change, **_kwargs):
+                rows[0].update(change)
+                return rows
+
+            with (
+                self.subTest(change=change),
+                patch(
+                    "optimize_hestia_matrix.collect_group_plans",
+                    return_value=[frozenset()] * 2,
+                ),
+                patch("optimize_hestia_matrix.optimize_rows", side_effect=corrupt),
+            ):
+                self.run_optimizer(original, error=error)
 
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}
