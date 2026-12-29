@@ -1,6 +1,17 @@
 # SKILL.md 等の YAML frontmatter に対する汎用テキスト処理。
 # skill 固有の判断 (どのフィールドを許すか等) は skill-policy.nix に置く。
 { lib }:
+let
+  # Consume the result in order so each line can reuse the previous decision.
+  scanLines =
+    step: initial: lines:
+    let
+      scanned = lib.imap0 (
+        index: line: step (if index == 0 then initial else builtins.elemAt scanned (index - 1)) line
+      ) lines;
+    in
+    scanned;
+in
 rec {
   utf8Bom = builtins.fromJSON ''"\uFEFF"'';
 
@@ -14,25 +25,7 @@ rec {
       builtins.replaceStrings utf8ContinuationBytes (map (_: "") utf8ContinuationBytes) text
     );
 
-  trimLeft =
-    text:
-    if lib.hasPrefix " " text then
-      trimLeft (lib.removePrefix " " text)
-    else if lib.hasPrefix "\t" text then
-      trimLeft (lib.removePrefix "\t" text)
-    else
-      text;
-
-  trimRight =
-    text:
-    if lib.hasSuffix " " text then
-      trimRight (lib.removeSuffix " " text)
-    else if lib.hasSuffix "\t" text then
-      trimRight (lib.removeSuffix "\t" text)
-    else
-      text;
-
-  trimWhitespace = text: trimRight (trimLeft text);
+  trimWhitespace = line: lib.addContextFrom line (lib.trim line);
 
   normalizeDescription =
     text:
@@ -71,7 +64,7 @@ rec {
               ];
           in
           if !quoted && character == "#" && previousIsWhitespace then
-            trimRight (builtins.substring 0 index normalized)
+            trimWhitespace (builtins.substring 0 index normalized)
           else if quoted && quote == "'" && character == "'" && nextCharacter == "'" then
             scan (index + 2) true false
           else if character == quote && !escaped then
@@ -185,23 +178,18 @@ rec {
       fieldLine = "${key}: ${value}";
       hasField = line: lib.hasPrefix "${key}:" line;
       update =
-        state: line:
-        if state.skipContinuation && isContinuation line then
-          state
-        else
-          let
-            replace = hasField line;
-          in
-          {
-            skipContinuation = replace;
-            lines = state.lines ++ [ (if replace then fieldLine else line) ];
-          };
+        previous: line:
+        let
+          skip = previous.skipContinuation && isContinuation line;
+          replace = hasField line;
+        in
+        {
+          skipContinuation = skip || replace;
+          output = lib.optional (!skip) (if replace then fieldLine else line);
+        };
       updated =
         if lib.any hasField parsed.lines then
-          (lib.foldl' update {
-            skipContinuation = false;
-            lines = [ ];
-          } parsed.lines).lines
+          lib.concatMap (entry: entry.output) (scanLines update { skipContinuation = false; } parsed.lines)
         else
           [ fieldLine ] ++ parsed.lines;
     in
@@ -225,45 +213,44 @@ rec {
     let
       source = parseFrontmatter original;
       scan =
-        state: line:
+        previous: line:
         let
           name = fieldName line;
-          trimmed = trimLeft line;
+          trimmed = trimWhitespace line;
+        in
+        {
+          inherit line name;
+          seenField = name != null || previous.seenField;
           supported =
             name != null
+            || (previous.seenField && isContinuation line)
             || trimmed == ""
-            || lib.hasPrefix "#" trimmed
-            || (state.fields != [ ] && isContinuation line);
+            || lib.hasPrefix "#" trimmed;
           keep =
             if name != null then
               builtins.elem name allowedFields
             else
-              state.keep && (isContinuation line || lib.hasPrefix "#" line);
-        in
-        {
-          inherit keep;
-          lines = state.lines ++ lib.optional keep line;
-          fields = state.fields ++ lib.optional (name != null) name;
-          invalidLines = state.invalidLines ++ lib.optional (!supported) line;
+              previous.keep && (isContinuation line || lib.hasPrefix "#" line);
         };
-      result = lib.foldl' scan {
+      scanned = scanLines scan {
         keep = false;
-        lines = [ ];
-        fields = [ ];
-        invalidLines = [ ];
+        seenField = false;
       } source.lines;
+      invalidLines = lib.concatMap (entry: lib.optional (!entry.supported) entry.line) scanned;
+      names = lib.concatMap (entry: lib.optional (entry.name != null) entry.name) scanned;
+      keptLines = lib.concatMap (entry: lib.optional entry.keep entry.line) scanned;
     in
     {
       inherit (source) frontmatter;
       fields =
-        assert lib.assertMsg (result.invalidLines == [ ])
-          "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " result.invalidLines}";
-        lib.unique result.fields;
+        assert lib.assertMsg (invalidLines == [ ])
+          "skill frontmatter contains unsupported top-level syntax: ${lib.concatStringsSep ", " invalidLines}";
+        lib.unique names;
       filtered =
         if source.frontmatter == "" then
           original
         else
-          renderFrontmatter (lib.concatStringsSep "\n" result.lines) + source.body;
+          renderFrontmatter (lib.concatStringsSep "\n" keptLines) + source.body;
     };
 
   filterFrontmatterFields =

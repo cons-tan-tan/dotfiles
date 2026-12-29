@@ -1,14 +1,12 @@
 {
   libPath,
   manifestPath,
-  policyPath,
-  skillPolicyPath,
 }:
 let
   lib = import libPath;
   manifest = builtins.fromJSON (builtins.readFile manifestPath);
-  inherit (import skillPolicyPath { inherit lib; }) prepareSkill;
-  inherit (import policyPath { inherit lib; }) defaultInheritedFrontmatterFields;
+  inherit (import ./skill-policy.nix { inherit lib; }) prepareSkill;
+  inherit (import ../_data/policy.nix { inherit lib; }) defaultInheritedFrontmatterFields;
   body = manifest.body or null;
   bodyTransform =
     if body == null then
