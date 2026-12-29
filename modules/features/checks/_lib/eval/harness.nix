@@ -9,6 +9,7 @@
 let
   inherit (testDiscovery) checkName failureCheckName failureStem;
   failureCase = import ./failure-case.nix { inherit lib; };
+  failureSource = failureCase.source repoRoot;
 
   validateUniqueCheckNames =
     owner: names:
@@ -130,8 +131,7 @@ let
       caseNames = validatedFailureNames path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
       nixpkgsArgument = "${pkgs.path}";
-      repoRootArgument = "${repoRoot}";
-      suitePath = "${repoRootArgument}/${suiteRelativePath}";
+      suitePath = "${failureSource}/${suiteRelativePath}";
       runCases = lib.concatMapStringsSep "\n" (
         caseName:
         let
@@ -153,7 +153,7 @@ let
             ${lib.escapeShellArg suitePath} \
             --argstr caseName ${lib.escapeShellArg caseName} \
             --arg nixpkgsPath ${lib.escapeShellArg nixpkgsArgument} \
-            --arg repoRoot ${lib.escapeShellArg repoRootArgument} \
+            --arg repoRoot ${lib.escapeShellArg failureSource} \
             >"$stdout_file" 2>"$stderr_file"; then
             printf 'expected evaluation failure but succeeded: %s\n' "$case_label" >&2
             exit 1
