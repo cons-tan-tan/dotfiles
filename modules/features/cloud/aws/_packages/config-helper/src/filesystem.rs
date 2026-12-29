@@ -9,6 +9,7 @@ use crate::error::{AppError, Result};
 
 pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
+#[derive(Eq, PartialEq)]
 struct Snapshot {
     bytes: Vec<u8>,
     mode: Option<u32>,
@@ -99,10 +100,27 @@ impl TargetLock {
             )));
         }
         if self.current.bytes == content && self.current.mode == Some(0o600) {
+            self.ensure_unchanged()?;
             return Ok(false);
         }
         atomic_replace_with_hook(&self, content, |_| Ok(()))?;
         Ok(true)
+    }
+
+    fn ensure_unchanged(&self) -> Result<()> {
+        // External AWS clients do not take our lock.
+        validate_target(&self.target)?;
+        if read_regular_file(&self.target, true)? != self.current {
+            return Err(self.conflict());
+        }
+        Ok(())
+    }
+
+    fn conflict(&self) -> AppError {
+        AppError::new(format!(
+            "aws-config-helper: target changed during reconciliation: {}",
+            self.target.display()
+        ))
     }
 }
 
@@ -267,18 +285,16 @@ where
         .map_err(|error| AppError::io("sync", temporary.path(), error))?;
     before(PublishStage::Rename)
         .map_err(|error| AppError::io("prepare rename to", target, error))?;
-    // External AWS clients do not take our lock. Recheck just before publishing.
-    validate_target(target)?;
-    let latest = read_regular_file(target, true)?;
-    if latest.mode.is_some() != lock.current.mode.is_some() || latest.bytes != lock.current.bytes {
-        return Err(AppError::new(format!(
-            "aws-config-helper: target changed during reconciliation: {}",
-            target.display()
-        )));
+    if lock.current.mode.is_some() {
+        lock.ensure_unchanged()?;
+        temporary.persist(target)
+    } else {
+        temporary.persist_noclobber(target)
     }
-    temporary
-        .persist(target)
-        .map_err(|error| AppError::io("rename to", target, error.error))?;
+    .map_err(|error| match error.error.kind() {
+        io::ErrorKind::AlreadyExists => lock.conflict(),
+        _ => AppError::io("rename to", target, error.error),
+    })?;
     before(PublishStage::DirectorySync)
         .map_err(|error| AppError::committed("prepare directory sync for", directory, error))?;
     sync_directory(directory)
@@ -391,6 +407,37 @@ mod tests {
         }));
     }
 
+    fn assert_conflict(error: &AppError, target: &Path) {
+        assert!(!error.is_committed());
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "aws-config-helper: target changed during reconciliation: {}",
+                target.display()
+            )
+        );
+    }
+
+    #[test]
+    fn private_no_op_rejects_changes_to_content_or_mode() {
+        for (content, mode) in [("external", 0o600), ("same", 0o644)] {
+            let work = tempdir().unwrap();
+            let target = work.path().canonicalize().unwrap().join("config");
+            fs::write(&target, "same").unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+            let lock = TargetLock::acquire(&target).unwrap();
+
+            fs::write(&target, content).unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(mode)).unwrap();
+            let error = lock.publish(b"same").unwrap_err();
+
+            assert_conflict(&error, &target);
+            assert_eq!(fs::read_to_string(&target).unwrap(), content);
+            assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, mode);
+            assert_no_temporary_files(work.path());
+        }
+    }
+
     #[test]
     fn concurrent_edits_removals_and_creations_abort_publication() {
         for (initial, external) in [
@@ -416,14 +463,7 @@ mod tests {
             })
             .unwrap_err();
 
-            assert!(!error.is_committed());
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "aws-config-helper: target changed during reconciliation: {}",
-                    lock.target.display()
-                )
-            );
+            assert_conflict(&error, &lock.target);
             match external {
                 Some(value) => assert_eq!(fs::read_to_string(&target).unwrap(), value),
                 None => assert!(!target.try_exists().unwrap()),
