@@ -138,6 +138,7 @@ jq --raw-output0 '.files[] | .destination // ""' "$manifest" |
     validate_file_destination "$root/$destination"
   done
 
+validate_root
 jq --raw-output0 '.files[] | (.source // ""), (.destination // ""), (.mode // "0644")' "$manifest" |
   while IFS= read -r -d '' source; do
     IFS= read -r -d '' destination
