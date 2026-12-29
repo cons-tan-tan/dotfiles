@@ -94,7 +94,7 @@ pub fn load_and_preflight(
 
         let destination = home.join(&destination_relative);
         validate_destination(home, &destination_relative, number)?;
-        if !destinations.insert(destination_relative.clone()) {
+        if !destinations.insert(destination_relative) {
             return Err(AppError::Manifest(format!(
                 "entry {number}: duplicate dst '{}'",
                 raw.dst
@@ -110,6 +110,19 @@ pub fn load_and_preflight(
             mode,
             directory_mode,
         });
+    }
+
+    for (index, entry) in entries.iter().enumerate() {
+        for ancestor in Path::new(&entry.relative_destination).ancestors().skip(1) {
+            if destinations.contains(ancestor) {
+                return Err(AppError::Manifest(format!(
+                    "entry {}: dst '{}' conflicts with ancestor dst '{}'",
+                    index + 1,
+                    entry.relative_destination,
+                    ancestor.display()
+                )));
+            }
+        }
     }
 
     Ok(entries)
