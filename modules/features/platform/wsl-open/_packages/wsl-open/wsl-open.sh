@@ -12,12 +12,20 @@ if [[ ! -x $WSL_OPEN_HANDLER_BIN ]]; then
   exit 1
 fi
 
+capture_target() {
+  local result
+  # A final dot keeps command substitution from stripping newlines in the path.
+  result=$("$@" && printf .)
+  result=${result%.}
+  target=${result%$'\n'}
+}
+
 target=$1
 case "$target" in
 *://* | mailto:*) ;;
 *)
-  target=$("$WSL_OPEN_REALPATH_BIN" -- "$target")
-  target=$("$WSL_OPEN_WSLPATH_BIN" -w "$target")
+  capture_target "$WSL_OPEN_REALPATH_BIN" -- "$target"
+  capture_target "$WSL_OPEN_WSLPATH_BIN" -w "$target"
   ;;
 esac
 

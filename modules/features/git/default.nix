@@ -87,6 +87,7 @@ let
         ];
       };
 
+      windowsTemplatePath = ".gitconfig.d/commit-template";
       # Integrated WSL adds SSH signing to programs.git.settings. Windows uses Gpg4win.
       windowsSettings = lib.recursiveUpdate settings {
         user.signingkey = openpgpSigning.key;
@@ -95,7 +96,7 @@ let
           autocrlf = "true";
         };
         commit = {
-          template = "C:/Users/${config.dotfiles.platform.windows.username}/.gitconfig.d/commit-template";
+          template = "C:/Users/${config.dotfiles.platform.windows.username}/${windowsTemplatePath}";
           gpgsign = openpgpSigning.signByDefault;
         };
         tag.gpgsign = openpgpSigning.signByDefault;
@@ -115,26 +116,20 @@ let
       };
 
       dotfiles.windows.deployments = lib.mkIf config.dotfiles.platform.windows.enable {
-        git = {
-          directories = [
-            ".gitconfig.d"
-            ".config/git"
-          ];
-          files = [
-            {
-              source = toString gitIni;
-              destination = ".gitconfig";
-            }
-            {
-              source = toString commitTemplate;
-              destination = ".gitconfig.d/commit-template";
-            }
-            {
-              source = toString gitIgnore;
-              destination = ".config/git/ignore";
-            }
-          ];
-        };
+        git.files = [
+          {
+            source = toString gitIni;
+            destination = ".gitconfig";
+          }
+          {
+            source = toString commitTemplate;
+            destination = windowsTemplatePath;
+          }
+          {
+            source = toString gitIgnore;
+            destination = ".config/git/ignore";
+          }
+        ];
       };
     };
 in

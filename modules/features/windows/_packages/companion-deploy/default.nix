@@ -8,6 +8,7 @@ pkgs.writeShellApplication {
   name = "windows-companion-deploy";
   runtimeInputs = [
     pkgs.coreutils
+    pkgs.diffutils
     pkgs.jq
     pkgs.rsync
   ];

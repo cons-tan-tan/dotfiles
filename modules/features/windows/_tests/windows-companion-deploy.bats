@@ -93,14 +93,26 @@ assert_no_stages() {
   [ ! -e "$ROOT/root tree/skip me" ]
   [ "$(cat "$ROOT/parent/second/skip me")" = second ]
   assert_no_stages
+
+  printf 'stale\n' >"$ROOT/root tree/skip me"
+  touch -r "$SOURCE/one \"tree\"" "$ROOT/root tree"
+  # Visit the unchanged tree first so skipping it must still reach the stale file.
+  write_manifest '[]' "$(jq -c reverse <<<"$trees")"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ ! -e "$ROOT/root tree/skip me" ]
+  [ "$(cat "$ROOT/root tree/keep")" = first ]
+  [ "$(cat "$ROOT/parent/second/skip me")" = second ]
+  assert_no_stages
 }
 
-@test "normalizes read-only source trees for repeatable DrvFS cleanup" {
+@test "normalizes read-only source trees and skips unchanged DrvFS publications" {
   mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
   printf 'obsolete\n' >"$ROOT/.local/share/tool/obsolete"
-  printf 'immutable\n' >"$SOURCE/tree/keep"
+  printf 'immutable\n' >"$SOURCE/immutable"
+  ln -s ../immutable "$SOURCE/tree/keep"
   chmod -R a-w "$ROOT/.local/share/tool"
-  chmod -R a-w "$SOURCE/tree"
+  chmod -R a-w "$SOURCE"
   trees=$(jq -nc --arg source "$SOURCE/tree" \
     '[{source: $source, destination: ".local/share/tool", excludes: []}]')
   write_manifest '[]' "$trees"
@@ -112,6 +124,30 @@ assert_no_stages() {
   [ "$(stat -c '%a' "$ROOT/.local/share/tool")" = 755 ]
   [ "$(stat -c '%a' "$ROOT/.local/share/tool/keep")" = 644 ]
   assert_no_stages
+
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_STATE="$WORK/repeat-writes"
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_FAIL_AT=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE" ]
+  assert_no_stages
+}
+
+@test "repairs same-size edits despite matching mtimes" {
+  local target="$ROOT/tool"
+  mkdir -p "$SOURCE/tree" "$target"
+  printf 'good\n' >"$SOURCE/tree/keep"
+  printf 'edit\n' >"$target/keep"
+  touch -r "$SOURCE/tree/keep" "$target/keep"
+  touch -r "$SOURCE/tree" "$target"
+  trees=$(jq -nc --arg source "$SOURCE/tree" \
+    '[{source: $source, destination: "tool"}]')
+  write_manifest '[]' "$trees"
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$target/keep")" = good ]
+  assert_no_stages
 }
 
 @test "keeps the existing tree and removes staging data when rsync fails" {
@@ -122,19 +158,30 @@ assert_no_stages() {
   write_manifest '[]' "$trees"
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
+  [ ! -e "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE" ]
   [ "$(cat "$ROOT/.local/share/tool/keep")" = existing ]
+  assert_no_stages
+
+  # A fresh destination reaches staging without a comparison.
+  mv "$ROOT/.local/share/tool" "$ROOT/original"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE")" = 1 ]
+  [ ! -e "$ROOT/.local/share/tool" ]
   assert_no_stages
 }
 
 prepare_tree_publication() {
-  mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
+  mkdir -p "$ROOT/.local/share/tool/.~tmp~" "$SOURCE/tree/.~tmp~"
   printf 'existing\n' >"$ROOT/.local/share/tool/keep"
+  printf 'original\n' >"$ROOT/.local/share/tool/.~tmp~/previous"
   ln -s keep "$ROOT/.local/share/tool/link"
   ln -s missing "$ROOT/.local/share/tool/dangling"
   chmod 400 "$ROOT/.local/share/tool/keep"
   chmod 500 "$ROOT/.local/share/tool"
   printf 'replacement\n' >"$SOURCE/tree/keep"
+  printf 'new\n' >"$SOURCE/tree/.~tmp~/item"
   trees=$(jq -nc --arg source "$SOURCE/tree" \
     '[{source: $source, destination: ".local/share/tool", excludes: []}]')
   write_manifest '[]' "$trees"
@@ -143,10 +190,22 @@ prepare_tree_publication() {
 assert_original_tree() {
   local tree=$1
   [ "$(cat "$tree/keep")" = existing ]
+  [ "$(cat "$tree/.~tmp~/previous")" = original ]
+  [ ! -e "$tree/.~tmp~/item" ]
   [ "$(readlink "$tree/link")" = keep ]
   [ "$(readlink "$tree/dangling")" = missing ]
   [ "$(stat -c '%a' "$tree/keep")" = 400 ]
   [ "$(stat -c '%a' "$tree")" = 500 ]
+}
+
+@test "publishes user files under rsync's .~tmp~ directory name" {
+  prepare_tree_publication
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$ROOT/.local/share/tool/.~tmp~/item")" = new ]
+  [ ! -e "$ROOT/.local/share/tool/.~tmp~/previous" ]
+  assert_no_stages
 }
 
 @test "restores the existing tree when publication fails" {
@@ -208,17 +267,30 @@ assert_original_tree() {
   assert_no_stages
 }
 
-@test "preserves the original file and removes the staged copy when mv fails" {
-  printf 'existing\n' >"$ROOT/settings"
-  printf 'replacement\n' >"$SOURCE/settings"
+@test "skips identical files and preserves the original when a required mv fails" {
+  printf 'existing\n' >"$SOURCE/settings"
   files=$(jq -nc --arg source "$SOURCE/settings" \
     '[{source: $source, destination: "settings"}]')
   write_manifest "$files"
-  export WINDOWS_COMPANION_DEPLOY_MV_FAIL=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
 
+  export WINDOWS_COMPANION_DEPLOY_MV_FAIL=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  assert_no_stages
+
+  printf 'modified\n' >"$SOURCE/settings"
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -eq 71 ]
   [ "$(cat "$ROOT/settings")" = existing ]
+  assert_no_stages
+
+  printf 'existing\n' >"$SOURCE/settings"
+  chmod 600 "$ROOT/settings"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 71 ]
+  [ "$(stat -c '%a' "$ROOT/settings")" = 600 ]
   assert_no_stages
 }
 
@@ -271,7 +343,8 @@ assert_original_tree() {
 }
 
 @test "rejects traversal and symlink destination components" {
-  files=$(jq -nc --arg source "$SOURCE/missing" \
+  printf 'contents\n' >"$SOURCE/file"
+  files=$(jq -nc --arg source "$SOURCE/file" \
     '[{source: $source, destination: "../outside", mode: "0644"}]')
   write_manifest "$files" '[]'
 
@@ -280,15 +353,16 @@ assert_original_tree() {
   [[ "$output" == *"unsafe relative path"* ]]
 
   mkdir -p "$WORK/outside"
-  rm -rf "$ROOT/.config"
-  ln -s "$WORK/outside" "$ROOT/.config"
-  files=$(jq -nc --arg source "$SOURCE/missing" \
-    '[{source: $source, destination: ".config/settings", mode: "0644"}]')
+  ln -s "$WORK/outside" "$ROOT/linked"
+  files=$(jq -nc --arg source "$SOURCE/file" \
+    '[{source: $source, destination: "first"},
+      {source: $source, destination: "linked/settings"}]')
   write_manifest "$files" '[]'
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -ne 0 ]
   [[ "$output" == *"traverses a symlink"* ]]
+  [ ! -e "$ROOT/first" ]
   [ ! -e "$WORK/outside/settings" ]
 }
 

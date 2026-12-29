@@ -39,23 +39,20 @@ in
       };
 
       dotfiles.windows.deployments = lib.mkIf config.dotfiles.platform.windows.enable {
-        gpg = {
-          directories = [ windowsDir ];
-          files = [
-            {
-              source = toString agent;
-              destination = "${windowsDir}/gpg-agent.conf";
-            }
-            {
-              source = toString gpgConfig;
-              destination = "${windowsDir}/gpg.conf";
-            }
-            {
-              source = toString sshcontrol;
-              destination = "${windowsDir}/sshcontrol";
-            }
-          ];
-        };
+        gpg.files = [
+          {
+            source = toString agent;
+            destination = "${windowsDir}/gpg-agent.conf";
+          }
+          {
+            source = toString gpgConfig;
+            destination = "${windowsDir}/gpg.conf";
+          }
+          {
+            source = toString sshcontrol;
+            destination = "${windowsDir}/sshcontrol";
+          }
+        ];
       };
 
       dotfiles.cliTools = [

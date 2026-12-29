@@ -25,7 +25,41 @@ let
     "Windows companion resource destinations have multiple owners: ${
       builtins.toJSON [ { inherit left right; } ]
     }";
+  fileDirectoryCollision =
+    directory:
+    let
+      file = ".config/tool";
+      files.tool.files = [ { destination = file; } ];
+      directories.tool.directories = [ directory ];
+      fileClaim = group: claim "${group}/tool" "file" file;
+      directoryClaim = group: claim "${group}/tool" "directory" directory;
+    in
+    {
+      fileFirst = {
+        expression = activations files directories;
+        expectedFragment = expectedCollision (fileClaim "deployments") (directoryClaim "static");
+      };
+      directoryFirst = {
+        expression = activations directories files;
+        expectedFragment = expectedCollision (directoryClaim "deployments") (fileClaim "static");
+      };
+    };
+  equal = fileDirectoryCollision ".config/tool";
+  nested = fileDirectoryCollision ".config/tool/cache";
   cases = {
+    fileAtRequiredDirectory = equal.fileFirst;
+    directoryAtFile = equal.directoryFirst;
+    fileAboveRequiredDirectory = nested.fileFirst;
+    directoryBelowFile = nested.directoryFirst;
+    requiredDirectoryBelowSyncedTree = {
+      expression = activations {
+        tool.trees = [ { destination = "a"; } ];
+        tool.directories = [ "a/cache" ];
+      } { };
+      expectedFragment = expectedCollision (claim "deployments/tool" "tree" "a") (
+        claim "deployments/tool" "directory" "a/cache"
+      );
+    };
     duplicateFileDestination = {
       expression = activations {
         first.files = [ { destination = ".config/shared"; } ];

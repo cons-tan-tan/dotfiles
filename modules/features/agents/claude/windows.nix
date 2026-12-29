@@ -26,15 +26,12 @@
       key = "modules/features/agents/claude/windows.nix#homeManager.agent-claude";
       config = lib.mkIf config.dotfiles.platform.windows.enable {
         dotfiles.windows = {
-          deployments.claude = {
-            directories = [ ".claude" ];
-            files = [
-              {
-                source = toString source;
-                destination = ".claude/settings.json";
-              }
-            ];
-          };
+          deployments.claude.files = [
+            {
+              source = toString source;
+              destination = ".claude/settings.json";
+            }
+          ];
           staticResources.claude.trees = [
             {
               source = "${config.dotfiles.platform.source}/${payload.repositoryRelative.outputStyles}";
