@@ -8,9 +8,17 @@
 let
   inherit (pkgs) lib;
   inherit (contract) binName nodeDir packageName;
-  nodeModules = import ../../apps/_interface/node-modules.nix { inherit pkgs; } {
-    name = binName;
-    inherit nodeDir;
+  manifest = lib.importJSON (nodeDir + "/package.json");
+  lock = lib.importJSON (nodeDir + "/package-lock.json");
+  lockedPackage = lock.packages."node_modules/${packageName}";
+  nodeModules = pkgs.importNpmLock.buildNodeModules {
+    package = manifest;
+    packageLock = lock;
+    inherit (pkgs) nodejs;
+    derivationArgs = {
+      pname = "${binName}-node-modules";
+      inherit (manifest) version;
+    };
   };
   engine = pkgs.writeShellApplication {
     name = "${binName}-engine";
@@ -39,9 +47,6 @@ let
       };
     };
   productionRunner = mkRunner productionLintExecutable;
-  manifest = lib.importJSON (nodeDir + "/package.json");
-  lock = lib.importJSON (nodeDir + "/package-lock.json");
-  lockedPackage = lock.packages."node_modules/${packageName}";
 in
 {
   app = {
