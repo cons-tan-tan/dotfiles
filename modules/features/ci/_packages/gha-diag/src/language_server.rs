@@ -465,7 +465,7 @@ impl Client {
                     return Err(self.with_stderr("language server reader stopped".to_owned()));
                 }
             };
-            if !self.handle_request(&message)? {
+            if !self.handle_request(&message, deadline)? {
                 return Ok(message);
             }
         }
@@ -473,7 +473,7 @@ impl Client {
         Err(self.with_stderr("language server timed out".to_owned()))
     }
 
-    fn handle_request(&mut self, message: &Value) -> Result<bool, String> {
+    fn handle_request(&mut self, message: &Value, deadline: Instant) -> Result<bool, String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
@@ -488,18 +488,22 @@ impl Client {
                     read_dependency(&self.root, uri, &mut self.read_dependencies)
                 });
             // Reply with null before surfacing a dependency consistency error.
-            self.send(
+            self.send_until(
                 json!({ "jsonrpc": "2.0", "id": id, "result": result.as_ref().unwrap_or(&None) }),
+                deadline,
             )?;
             result?;
         } else if method == "client/registerCapability" || method == "client/unregisterCapability" {
-            self.send(json!({ "jsonrpc": "2.0", "id": id, "result": null }))?;
+            self.send_until(
+                json!({ "jsonrpc": "2.0", "id": id, "result": null }),
+                deadline,
+            )?;
         } else {
-            self.send(json!({
+            self.send_until(json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "error": { "code": -32601, "message": format!("unsupported server request: {method}") }
-            }))?;
+            }), deadline)?;
         }
         Ok(true)
     }
@@ -511,21 +515,30 @@ impl Client {
     }
 
     fn send(&mut self, value: Value) -> Result<(), String> {
+        self.send_until(value, self.deadline()?)
+    }
+
+    fn send_until(&mut self, value: Value, deadline: Instant) -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err(self.write_timeout());
+        }
         let (acknowledge, completed) = mpsc::channel();
         self.writer
             .send((value, acknowledge))
             .map_err(|_| self.with_stderr("language server writer stopped".to_owned()))?;
-        match completed.recv_timeout(self.deadline_duration) {
+        match completed.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(self.with_stderr(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = self.child.kill();
-                Err(self.with_stderr("language server write timed out".to_owned()))
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.write_timeout()),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(self.with_stderr("language server writer stopped".to_owned()))
             }
         }
+    }
+
+    fn write_timeout(&mut self) -> String {
+        let _ = self.child.kill();
+        self.with_stderr("language server write timed out".to_owned())
     }
 
     fn with_stderr(&self, message: String) -> String {
@@ -727,18 +740,36 @@ mod tests {
         assert_eq!(read_limited(&b"abcdef"[..], 3).unwrap(), b"abcd");
     }
 
+    fn echo_client(root: &Path) -> Client {
+        let timeout = Duration::from_secs(5);
+        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
+        let runtime = inspect_node(node.as_deref(), root, timeout).unwrap();
+        let echo = root.join("echo.cjs");
+        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
+        Client::spawn(&runtime, &echo, root, root, timeout, 128).unwrap()
+    }
+
+    #[test]
+    fn file_replies_do_not_restart_an_expired_wait() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut client = echo_client(&root);
+        let request = json!({"jsonrpc": "2.0", "id": "read", "method": "actions/readFile"});
+        let (writer, queued) = mpsc::sync_channel(1);
+        client.writer = writer;
+
+        let error = client.handle_request(&request, Instant::now()).unwrap_err();
+        assert_eq!(error, "language server write timed out");
+        assert!(matches!(queued.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+
     #[test]
     fn repeated_reads_reply_with_null_before_reporting_changed_yaml() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let file = root.join("action.YML");
         let uri = Url::from_file_path(&file).unwrap();
-        let timeout = Duration::from_secs(5);
-        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
-        let runtime = inspect_node(node.as_deref(), &root, timeout).unwrap();
-        let echo = root.join("echo.cjs");
-        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
-        let mut client = Client::spawn(&runtime, &echo, &root, &root, timeout, 128).unwrap();
+        let mut client = echo_client(&root);
         let request = json!({
             "jsonrpc": "2.0", "id": "read", "method": "actions/readFile",
             "params": {"path": uri.as_str()}
@@ -746,16 +777,18 @@ mod tests {
 
         fs::write(&file, "name: first").unwrap();
         for _ in 0..2 {
-            assert!(client.handle_request(&request).unwrap());
+            let deadline = client.deadline().unwrap();
+            assert!(client.handle_request(&request, deadline).unwrap());
             assert_eq!(
-                client.next_message(client.deadline().unwrap()).unwrap(),
+                client.next_message(deadline).unwrap(),
                 json!({"jsonrpc": "2.0", "id": "read", "result": "name: first"})
             );
         }
         fs::write(&file, "name: other").unwrap();
-        let error = client.handle_request(&request).unwrap_err();
+        let deadline = client.deadline().unwrap();
+        let error = client.handle_request(&request, deadline).unwrap_err();
         assert_eq!(
-            client.next_message(client.deadline().unwrap()).unwrap(),
+            client.next_message(deadline).unwrap(),
             json!({"jsonrpc": "2.0", "id": "read", "result": null})
         );
         assert_eq!(
