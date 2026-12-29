@@ -200,17 +200,10 @@ in
 
   testManualRoutesDoNotForceArtifactPaths = {
     expr =
-      (ciCheck.composeBuildProducers {
-        producers = import ../_interface/manual.nix {
-          inherit ciCheck lib;
-          descriptors = _: [ ./fixtures/deferred-artifact.nix ];
-          currentTargets = { };
-          flake = { };
-          inputs = { };
-          pkgs.stdenv.hostPlatform.isLinux = true;
-          repoRoot = ../../../..;
-          username = "test";
-        };
+      (import ./fixtures/manual-composition.nix {
+        inherit ciCheck lib;
+        repoRoot = ../../../..;
+        artifact = throw "manual artifact path was forced";
       }).routes.package-smoke-tests;
     expected = ciCheck.targets.both "package-smoke";
   };
