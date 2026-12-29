@@ -31,19 +31,24 @@ setup() {
 }
 
 write_archive() {
+  local display_name='<key>CFBundleDisplayName</key><string>ChatGPT</string>'
   printf '%s\n' \
     '<?xml version="1.0" encoding="UTF-8"?>' \
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
     '<plist version="1.0"><dict>' \
     "<key>CFBundleIdentifier</key><string>$bundle_identifier</string>" \
     '<key>CFBundleName</key><string>ChatGPT</string>' \
-    "$@" \
+    "${1-$display_name}" \
     "<key>CFBundleShortVersionString</key><string>$bundle_version</string>" \
     '</dict></plist>' >"$fixture/ChatGPT.app/Contents/Info.plist"
   (cd "$fixture" && zip -qr "$archive" ChatGPT.app)
 }
 
 run_updater() {
+  if [ "$#" -eq 0 ]; then
+    set -- '<item><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>' \
+      "<enclosure url=\"$url\"/></item>"
+  fi
   printf '%s\n' \
     '<?xml version="1.0" encoding="UTF-8"?>' \
     '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>' \
@@ -54,17 +59,14 @@ run_updater() {
 
 assert_archive_rejected() {
   cp "$pin" "$BATS_TEST_TMPDIR/original.json"
-  if [ "$#" -eq 2 ]; then
-    run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
-  else
-    run_updater "${@:3}"
-  fi
+  run_updater "${@:3}"
   [ "$status" -eq "$1" ]
   [[ "$output" == *"$2"* ]]
   cmp "$BATS_TEST_TMPDIR/original.json" "$pin"
 }
 
 @test "Codex app updater selects the arm64 item and accepts CFBundleName fallback" {
+  write_archive ''
   run_updater \
     '<item><sparkle:hardwareRequirements>x86_64</sparkle:hardwareRequirements>' \
     '<sparkle:shortVersionString>3.0.0</sparkle:shortVersionString>' \
@@ -112,7 +114,7 @@ assert_archive_rejected() {
 
 @test "Codex app updater uses CFBundleName for an empty display name" {
   write_archive '<key>CFBundleDisplayName</key><string/>'
-  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  run_updater
   [ "$status" -eq 0 ]
   [ "$(jq -r .version "$pin")" = 2.0.0 ]
 }
