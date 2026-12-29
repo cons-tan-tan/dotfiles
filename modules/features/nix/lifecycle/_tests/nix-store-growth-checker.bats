@@ -59,6 +59,12 @@ record_growth() {
     --store-path "$STORE_PATH"
 }
 
+record_baseline() {
+  set_store_size "$1"
+  run record_growth
+  [ "$status" -eq 0 ]
+}
+
 run_checker() {
   if [[ -n ${NIX_STORE_GROWTH_CHECKER_BIN:-} ]]; then
     "$NIX_STORE_GROWTH_CHECKER_BIN" "$@"
@@ -90,9 +96,7 @@ state_field() {
 }
 
 @test "uses directory mtime to skip the expensive Nix query" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   run check_growth
 
@@ -102,9 +106,7 @@ state_field() {
 }
 
 @test "requests cleanup after the maximum age without querying an unchanged store" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   local version baseline mtime trigger
   IFS=$'\t' read -r version baseline mtime _ trigger <"$STATE_DIRECTORY/state"
@@ -119,9 +121,7 @@ state_field() {
 }
 
 @test "clock rollback cannot postpone the maximum-age cleanup" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   local version baseline mtime trigger
   IFS=$'\t' read -r version baseline mtime _ trigger <"$STATE_DIRECTORY/state"
@@ -136,9 +136,7 @@ state_field() {
 }
 
 @test "accumulates net growth from the last recorded baseline" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   set_store_size 120
   change_store 1000000001
@@ -157,9 +155,7 @@ state_field() {
 }
 
 @test "cools down a failed cleanup trigger and retries later" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   set_store_size 160
   change_store 1000000001
@@ -182,9 +178,7 @@ state_field() {
 }
 
 @test "record resets the baseline after cleanup" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   set_store_size 160
   change_store 1000000001
@@ -204,9 +198,7 @@ state_field() {
 }
 
 @test "adopts a lower baseline after an external store shrink" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   set_store_size 80
   change_store 1000000001
@@ -232,27 +224,23 @@ state_field() {
 }
 
 @test "preserves the largest supported size and rejects invalid measurements without advancing state" {
-  set_store_size 9223372036854775807
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 9223372036854775807
   [ "$(state_field 2)" = 9223372036854775807 ]
 
-  local baseline size
-  baseline=$(cat "$STATE_DIRECTORY/state")
+  local state="$STATE_DIRECTORY/state" size
+  cp "$state" "$BATS_TEST_TMPDIR/original"
   change_store 1000000001
   for size in -1 null '"12"' 1.5 9223372036854775808; do
     set_store_size "$size"
     run check_growth
     [ "$status" -ne 0 ]
     [[ "$output" == *"invalid"* ]]
-    [ "$(cat "$STATE_DIRECTORY/state")" = "$baseline" ]
+    cmp -s "$state" "$BATS_TEST_TMPDIR/original"
   done
 }
 
 @test "does not acknowledge a failed Nix query" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   change_store 1000000001
   export FAKE_NIX_FAIL=true
@@ -268,9 +256,7 @@ state_field() {
 }
 
 @test "an unreadable state fails without querying Nix or replacing the baseline" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   local state="$STATE_DIRECTORY/state"
   cp "$state" "$BATS_TEST_TMPDIR/original"
@@ -290,9 +276,7 @@ state_field() {
 }
 
 @test "accepts a valid state without a final newline" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
   truncate -s -1 "$STATE_DIRECTORY/state"
 
   run check_growth
@@ -302,9 +286,7 @@ state_field() {
 }
 
 @test "recovers a corrupt state and requests immediate cleanup" {
-  set_store_size 100
-  run record_growth
-  [ "$status" -eq 0 ]
+  record_baseline 100
 
   printf 'partial-state\n' >"$STATE_DIRECTORY/state"
   set_store_size 160
