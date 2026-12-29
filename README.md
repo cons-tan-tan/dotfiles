@@ -59,16 +59,16 @@ wsl --install --from-file .\nixos.wsl --name NixOS
 | --- | --- |
 | `nix develop -c tack update` | Tack で管理する入力をまとめて更新 |
 | `nix run .#update-pins -- --list` | packageごとのupstream同期対象を表示 |
-| `nix run .#write-flake` | flake の説明やキャッシュ設定を変更した後に `flake.nix` を再生成 |
+| `nix run .#write-flake` | flake の説明やキャッシュ設定を変更した後に`flake.nix`を再生成 |
 | `nix run .#apply-winget` | Windows側に配置した設定ファイルを使ってパッケージ構成を適用する（WSLのみ）。初めて使うときや構成を変更したときは先に`nix run .#switch`を実行する。 |
 
 そのほかの公開appは`nix flake show`で確認する。
 
-入力の追加や追従先の変更は `.tack/pins.toml` に記述する。開発シェルで `tack update home-manager` を実行すると、その入力だけを更新し、リビジョンとハッシュを `.tack/pins.lock.json` に記録する。`tack update agent-browser` のようにグループ名を渡すと、スキルのソースと各 OS 向けの CLI をまとめて更新できる。
+入力の追加や追従先の変更は`.tack/pins.toml`に記述する。開発シェルで`tack update home-manager`を実行すると、その入力だけを更新し、リビジョンとハッシュを`.tack/pins.lock.json`に記録する。`tack update agent-browser`のようにグループ名を渡すと、スキルのソースと各OS向けのCLIをまとめて更新できる。
 
-Tack 本体を更新するには `nix develop -c tack update tack` を実行する。新しいバージョンでリゾルバーの更新を求められたら、`nix develop -c tack init --resolver` で `.tack/default.nix` を更新する。
+Tack本体を更新するには`nix develop -c tack update tack`を実行する。新しいバージョンでリゾルバーの更新を求められたら、`nix develop -c tack init --resolver`で`.tack/default.nix`を更新する。
 
-`bee` や `difit` のように npm の依存関係も更新するパッケージには、`nix run .#update-pins -- bee` を使う。対象を省略すると、使い捨ての clone で全件を更新し、すべて成功してから差分を反映する。`--check` を付けると、更新が必要な場合に差分を反映せず終了コード 1 を返す。GitHub API を使うパッケージの更新には `gh auth login` または `GH_TOKEN` による認証が必要となる。
+`bee`や`difit`のようにnpmの依存関係も更新するパッケージには、`nix run .#update-pins -- bee`を使う。対象を省略すると、使い捨てのcloneで全件を更新し、すべて成功してから差分を反映する。`--check`を付けると、更新が必要な場合に差分を反映せず終了コード1を返す。GitHub APIを使うパッケージの更新には`gh auth login`または`GH_TOKEN`による認証が必要となる。
 
 一通り更新するときは、コミットして作業ツリーをきれいにしてから、次の順に実行する。
 
