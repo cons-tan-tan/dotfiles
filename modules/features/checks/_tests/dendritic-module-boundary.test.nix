@@ -123,8 +123,9 @@ let
           ]
           (sanitizeNixSource contents);
     in
-    # Sanitizing only blanks characters, so an absent key cannot appear later.
+    # Skip allowUnfreePredicate without missing comments attached to the key.
     lib.hasInfix "allowUnfree" contents
+    && builtins.match ".*allowUnfree[[:space:]=#/].*" contents != null
     &&
       builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
       != null;
@@ -183,6 +184,10 @@ in
       "unrelated = true;"
       "script = ''allowUnfree = true;'';"
       "script = ''example''; allowUnfree /* policy */ = true;"
+      "allowUnfreePredicate = _: false;\nallowUnfree=true;"
+      "allowUnfree# policy\n = true;"
+      "allowUnfree/* policy */= true;"
+      "allowUnfree\n= true;"
     ];
     expected = [
       true
@@ -196,6 +201,10 @@ in
       false
       false
       false
+      true
+      true
+      true
+      true
       true
     ];
   };
