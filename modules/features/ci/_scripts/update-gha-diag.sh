@@ -4,7 +4,7 @@ set -euo pipefail
 
 fail() {
   printf 'gha-diag: %s\n' "$1" >&2
-  exit 1
+  exit "${2:-1}"
 }
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -142,8 +142,12 @@ if [[ $actual_integrity != "$integrity" ]]; then
   fail "npm artifact integrity mismatch"
 fi
 
-test "$(tar -tf "$archive" | grep -Fxc 'package/dist/cli.bundle.cjs')" -eq 1
-test "$(tar -tf "$archive" | grep -Fxc 'package/LICENSE')" -eq 1
+tar -tf "$archive" >"$temporary/members" || fail "cannot list the language server archive" "$?"
+for member in package/dist/cli.bundle.cjs package/LICENSE; do
+  if ! count=$(grep -Fxc "$member" "$temporary/members") || [[ $count != 1 ]]; then
+    fail "expected one language server bundle and one license"
+  fi
+done
 if ! tar -xOf "$archive" package/dist/cli.bundle.cjs |
   head -c 16777217 >"$temporary/published-cli.bundle.cjs"; then
   fail "cannot safely extract the language server bundle"

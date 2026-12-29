@@ -42,8 +42,16 @@ expected_url="https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm
 archive_metadata=$(nix store prefetch-file --json "$url")
 archive_path=$(jq -er .storePath <<<"$archive_metadata")
 hash=$(jq -er .hash <<<"$archive_metadata")
-mapfile -t plist_paths < <(unzip -Z1 "$archive_path" | rg '^[^/]+\.app/Contents/Info\.plist$')
-[[ ${#plist_paths[@]} == 1 ]] || {
+# An empty rg result is a count mismatch. Keep unzip's status under pipefail.
+plist_path=$(
+  unzip -Z1 "$archive_path" |
+    { rg '^[^/]+\.app/Contents/Info\.plist$' || [[ $? == 1 ]]; }
+) || {
+  status=$?
+  printf 'codex-app: cannot list the app archive\n' >&2
+  exit "$status"
+}
+[[ -n $plist_path && $plist_path != *$'\n'* ]] || {
   printf 'codex-app: expected one top-level app Info.plist\n' >&2
   exit 1
 }
@@ -51,7 +59,7 @@ mapfile -t plist_paths < <(unzip -Z1 "$archive_path" | rg '^[^/]+\.app/Contents/
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/codex-app-update.XXXXXX")
 pin_tmp=$(mktemp "${pin_path}.tmp.XXXXXX")
 trap 'rm -rf -- "$work_dir"; rm -f -- "$pin_tmp"' EXIT
-unzip -p "$archive_path" "${plist_paths[0]}" >"$work_dir/Info.plist"
+unzip -p "$archive_path" "$plist_path" >"$work_dir/Info.plist"
 plistutil -i "$work_dir/Info.plist" -o "$work_dir/Info.json" -f json
 
 plist_value() {
@@ -60,7 +68,7 @@ plist_value() {
     "$work_dir/Info.json"
 }
 
-app_name=${plist_paths[0]%%/*}
+app_name=${plist_path%%/*}
 bundle_identifier=$(plist_value CFBundleIdentifier)
 display_name=$(plist_value CFBundleDisplayName)
 if [[ -z $display_name ]]; then
