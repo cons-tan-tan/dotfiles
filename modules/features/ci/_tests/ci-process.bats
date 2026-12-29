@@ -57,6 +57,9 @@ run_hestia_matrix_optimization() {
   mkdir -p "$stub_dir"
 
   write_bash_stub "$stub_dir/nix" <<'SH'
+if [[ $OPTIMIZER_BAD_BYTES == dry-run ]]; then
+  printf '\xff' >&2
+fi
 if [[ $OPTIMIZER_NIX_STATUS -ne 0 ]]; then
   printf 'dry-run failed\n' >&2
   exit "$OPTIMIZER_NIX_STATUS"
@@ -69,6 +72,9 @@ done
 printf '[]\n'
 SH
   write_bash_stub "$stub_dir/nix-store" <<'SH'
+if [[ $OPTIMIZER_BAD_BYTES == requisites ]]; then
+  printf '\xff'
+fi
 case "$3" in
   *-configurations.drv)
     index=0
@@ -94,6 +100,7 @@ SH
     HESTIA_ANY_JOBS="$(jq -r '.include | length > 0' <<<"$matrix")" \
     HESTIA_MATRIX="$matrix" \
     OPTIMIZER_NIX_STATUS="$nix_status" \
+    OPTIMIZER_BAD_BYTES="${3:-}" \
     PATH="$stub_dir:$PATH" \
     SYSTEM=x86_64-linux \
     python3 "$HESTIA_MATRIX_OPTIMIZER"
@@ -160,15 +167,21 @@ SH
   [ ! -s "$MATRIX_OUTPUT" ]
 }
 
-@test "system matrix optimization falls back after a dry-run failure" {
-  local matrix
+@test "system matrix optimization falls back after a dry-run failure or unreadable planning output" {
+  local matrix bad_bytes nix_status
   matrix=$(optimizer_matrix configurations eval-tests)
 
-  run_hestia_matrix_optimization "$matrix" 1
-  [ "$status" -eq 0 ]
-  [[ $output == *"Hestia matrix optimization skipped"* ]]
-  [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
-  [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
+  for bad_bytes in none dry-run requisites; do
+    nix_status=0
+    if [[ $bad_bytes == none ]]; then
+      nix_status=1
+    fi
+    run_hestia_matrix_optimization "$matrix" "$nix_status" "$bad_bytes"
+    [ "$status" -eq 0 ]
+    [[ $output == *"::warning::Hestia matrix optimization skipped"* ]]
+    [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
+    [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
+  done
 }
 
 @test "system matrix optimization skips Nix for empty and single groups" {

@@ -313,7 +313,12 @@ def main() -> None:
                 min_shared_ratio=min_ratio,
             )
             status = "optimized" if len(optimized_rows) < len(rows) else "unchanged"
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (
+        OSError,
+        RuntimeError,
+        UnicodeDecodeError,
+        subprocess.TimeoutExpired,
+    ) as error:
         status = "fallback"
         print(f"::warning::Hestia matrix optimization skipped: {error}")
 
