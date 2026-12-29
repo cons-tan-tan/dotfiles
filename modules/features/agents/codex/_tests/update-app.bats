@@ -6,7 +6,7 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   require_nix_fixture CODEX_UPDATE_TEST_BIN 'Packaged Codex app updater'
   local repo="$BATS_TEST_TMPDIR/repo"
-  local fixture="$BATS_TEST_TMPDIR/fixture"
+  fixture="$BATS_TEST_TMPDIR/fixture"
   appcast="$fixture/appcast.xml"
   archive="$fixture/Codex.zip"
   pin=modules/features/agents/codex/_packages/codex-app/pin.json
@@ -24,17 +24,23 @@ setup() {
       displayName: "ChatGPT"
     }
   ' >"$repo/$pin"
+  bundle_identifier=com.openai.codex
+  bundle_version=2.0.0
+  write_archive
+  cd "$repo" || return 1
+}
+
+write_archive() {
   printf '%s\n' \
     '<?xml version="1.0" encoding="UTF-8"?>' \
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
     '<plist version="1.0"><dict>' \
-    '<key>CFBundleIdentifier</key><string>com.openai.codex</string>' \
+    "<key>CFBundleIdentifier</key><string>$bundle_identifier</string>" \
     '<key>CFBundleName</key><string>ChatGPT</string>' \
-    '<key>CFBundleShortVersionString</key><string>2.0.0</string>' \
+    "$@" \
+    "<key>CFBundleShortVersionString</key><string>$bundle_version</string>" \
     '</dict></plist>' >"$fixture/ChatGPT.app/Contents/Info.plist"
   (cd "$fixture" && zip -qr "$archive" ChatGPT.app)
-
-  cd "$repo"
 }
 
 run_updater() {
@@ -44,6 +50,14 @@ run_updater() {
     "$@" \
     '</channel></rss>' >"$appcast"
   run env PATH= UPDATE_APPCAST="$appcast" UPDATE_ARCHIVE="$archive" "$CODEX_UPDATE_TEST_BIN"
+}
+
+assert_archive_rejected() {
+  cp "$pin" "$BATS_TEST_TMPDIR/original.json"
+  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  [ "$status" -eq "$1" ]
+  [[ "$output" == *"$2"* ]]
+  cmp "$BATS_TEST_TMPDIR/original.json" "$pin"
 }
 
 @test "Codex app updater selects the arm64 item and accepts CFBundleName fallback" {
@@ -72,14 +86,6 @@ run_updater() {
   [ "$(<"$pin")" = "$original" ]
 }
 
-assert_archive_rejected() {
-  cp "$pin" "$BATS_TEST_TMPDIR/original.json"
-  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
-  [ "$status" -eq "$1" ]
-  [[ "$output" == *"$2"* ]]
-  cmp "$BATS_TEST_TMPDIR/original.json" "$pin"
-}
-
 @test "Codex app updater rejects a failed ZIP listing even after receiving the plist path" {
   export CODEX_TEST_FAIL_ZIP_LISTING=1
   assert_archive_rejected 9 "codex-app: cannot list the app archive"
@@ -92,11 +98,35 @@ assert_archive_rejected() {
 
 @test "Codex app updater rejects a ZIP with two top-level app plists" {
   (
-    cd "${archive%/*}" || exit 1
+    cd "$fixture" || exit 1
     cp -R ChatGPT.app Another.app
     zip -qr "$archive" Another.app
   )
   assert_archive_rejected 1 "codex-app: expected one top-level app Info.plist"
+}
+
+@test "Codex app updater uses CFBundleName for an empty display name" {
+  write_archive '<key>CFBundleDisplayName</key><string/>'
+  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .version "$pin")" = 2.0.0 ]
+}
+
+@test "Codex app updater rejects a boolean display name despite a valid CFBundleName" {
+  write_archive '<key>CFBundleDisplayName</key><false/>'
+  assert_archive_rejected 1 "codex-app: unexpected bundle display name"
+}
+
+@test "Codex app updater rejects a trailing newline in the bundle identifier" {
+  bundle_identifier+=$'\n'
+  write_archive
+  assert_archive_rejected 1 "codex-app: unexpected bundle identifier"
+}
+
+@test "Codex app updater rejects a trailing newline in the bundle version" {
+  bundle_version+=$'\n'
+  write_archive
+  assert_archive_rejected 1 "codex-app: bundle version does not match appcast"
 }
 
 @test "Codex app updater uses the title when the short version is missing" {
