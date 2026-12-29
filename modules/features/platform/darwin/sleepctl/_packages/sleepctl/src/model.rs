@@ -58,6 +58,12 @@ pub struct Lease {
     pub heartbeat_deadline_ms: u64,
 }
 
+impl Lease {
+    fn is_expired(&self, now_ms: u64) -> bool {
+        now_ms >= self.deadline_ms.min(self.heartbeat_deadline_ms)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SafetyPolicy {
     serious_since_ms: Option<u64>,
@@ -207,11 +213,15 @@ impl LeaseBook {
         Ok(was_empty)
     }
 
-    pub fn heartbeat(&mut self, id: &str, heartbeat_deadline_ms: u64) -> bool {
+    pub fn heartbeat(&mut self, id: &str, now_ms: u64) -> bool {
         let Some(lease) = self.leases.get_mut(id) else {
             return false;
         };
-        lease.heartbeat_deadline_ms = heartbeat_deadline_ms;
+        // Acknowledge late heartbeats until the watchdog sends the terminal event.
+        // An error here would stop the client's command even on ordinary expiry.
+        if !lease.is_expired(now_ms) {
+            lease.heartbeat_deadline_ms = now_ms.saturating_add(HEARTBEAT_TIMEOUT_MS);
+        }
         true
     }
 
@@ -225,9 +235,7 @@ impl LeaseBook {
 
     pub(crate) fn take_expired(&mut self, now_ms: u64) -> impl Iterator<Item = Lease> {
         self.leases
-            .extract_if(.., move |_, lease| {
-                now_ms >= lease.deadline_ms || now_ms >= lease.heartbeat_deadline_ms
-            })
+            .extract_if(.., move |_, lease| lease.is_expired(now_ms))
             .map(|(_, lease)| lease)
     }
 
