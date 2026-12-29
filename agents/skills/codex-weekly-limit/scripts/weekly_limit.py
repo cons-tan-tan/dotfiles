@@ -8,6 +8,8 @@ from glob import escape
 from pathlib import Path
 from threading import Timer
 
+SESSION_TAIL_BYTES = 64 * 1024
+
 
 def session_snapshot():
     thread = os.environ.get("CODEX_THREAD_ID")
@@ -19,24 +21,36 @@ def session_snapshot():
     if not path:
         return None
 
-    latest = None
     with path.open("rb") as log:
-        for line in log:
-            if b'"rate_limits"' not in line or b'"token_count"' not in line:
-                continue
-            try:
-                event = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue  # The current record may still be in flight.
-            match event:
-                case {
-                    "type": "event_msg",
-                    "payload": {
-                        "type": "token_count",
-                        "rate_limits": {"limit_id": "codex"} as limits,
-                    },
-                }:
-                    latest = event.get("timestamp"), limits
+        size = log.seek(0, os.SEEK_END)
+        if size > SESSION_TAIL_BYTES:
+            log.seek(size - SESSION_TAIL_BYTES)
+            log.readline()  # The suffix may start in the middle of a JSON record.
+            snapshot = latest_snapshot(log)
+            if snapshot is not None:
+                return snapshot
+        log.seek(0)
+        return latest_snapshot(log)
+
+
+def latest_snapshot(log):
+    latest = None
+    for line in log:
+        if b'"rate_limits"' not in line or b'"token_count"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue  # The current record may still be in flight.
+        match event:
+            case {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "rate_limits": {"limit_id": "codex"} as limits,
+                },
+            }:
+                latest = event.get("timestamp"), limits
     if latest is None:
         return None
 

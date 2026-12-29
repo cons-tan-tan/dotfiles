@@ -35,7 +35,8 @@ assert_latest_rejected() {
 }
 
 @test "a partial UTF-8 tail and another pool leave the last complete Codex snapshot intact" {
-  jq -c '., (.payload.rate_limits.limit_id = "other" | .payload.rate_limits.secondary.used_percent = 90)' <<<"$snapshot" >"$log"
+  jq -c '("x" * 65536), .,
+    (.payload.rate_limits.limit_id = "other" | .payload.rate_limits.secondary.used_percent = 90)' <<<"$snapshot" >"$log"
   printf '{"payload":{"type":"token_count","rate_limits":"\342' >>"$log"
   run_snapshot
   [ "$status" -eq 0 ]
@@ -50,7 +51,7 @@ assert_latest_rejected() {
 @test "only the latest Codex snapshot matters and overages leave zero remaining" {
   jq -c '(.timestamp = "invalid"), (.payload.rate_limits.secondary.used_percent = 105),
     ["rate_limits", "token_count"], {type: "event_msg", rate_limits: "token_count"},
-    (.payload.rate_limits = [1])' <<<"$snapshot" >"$log"
+    (.payload.rate_limits = [1]), ("x" * 65536)' <<<"$snapshot" >"$log"
   run_snapshot
   [ "$status" -eq 0 ]
   jq -e '.remaining_percent == 0' <<<"$output"
