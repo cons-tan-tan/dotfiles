@@ -256,8 +256,15 @@ pub fn parses_with_nix(path: &Path) -> Result<bool, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|status| status.success())
         .map_err(|error| format!("could not run nix-instantiate: {error}"))
+        .and_then(nix_parse_result)
+}
+
+fn nix_parse_result(status: ExitStatus) -> Result<bool, String> {
+    match status.code() {
+        Some(code) => Ok(code == 0),
+        None => Err(format!("nix-instantiate terminated unexpectedly: {status}")),
+    }
 }
 
 fn copy_to_new_directory(source: &Path, destination: &Path) -> Result<(), String> {
@@ -364,4 +371,24 @@ fn join_reader(
     reader
         .join()
         .map_err(|_| format!("test command {stream} reader panicked"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn parser_exit_codes_distinguish_success_from_invalid_syntax() {
+        assert_eq!(nix_parse_result(ExitStatus::from_raw(0)), Ok(true));
+        assert_eq!(nix_parse_result(ExitStatus::from_raw(1 << 8)), Ok(false));
+    }
+
+    #[test]
+    fn interrupted_parser_reports_a_runner_error() {
+        let status = ExitStatus::from_raw(libc::SIGTERM);
+        let error = nix_parse_result(status).unwrap_err();
+        assert!(error.contains("nix-instantiate"), "{error}");
+        assert!(error.contains(&status.to_string()), "{error}");
+    }
 }
