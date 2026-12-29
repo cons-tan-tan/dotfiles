@@ -50,24 +50,15 @@ jobs:
           # 16 GB runner上で評価workerの再起動を避けつつ、OSとNix daemon用に4 GBを残す。
           nix-eval-jobs: python3 modules/features/ci/_scripts/capture_hestia_eval.py
           attr-prefix: ${{ env.HESTIA_ATTR_PREFIX }}
-      - id: optimized-matrix
-        name: Optimize system matrix
-        shell: bash
-        env:
-          HESTIA_ANY_JOBS: ${{ steps.hestia-matrix.outputs.any-jobs }}
-          HESTIA_MATRIX: ${{ steps.hestia-matrix.outputs.matrix }}
-          SYSTEM: ${{ inputs.system }}
-        run: python3 modules/features/ci/_scripts/optimize_hestia_matrix.py
       - id: matrix
-        name: Validate system matrix
+        name: Validate and optimize system matrix
         shell: bash
         env:
           HESTIA_ANY_JOBS: ${{ steps.hestia-matrix.outputs.any-jobs }}
           HESTIA_MANIFEST_VERSION: ${{ steps.hestia-matrix.outputs.manifest-version }}
-          HESTIA_MATRIX: ${{ steps.optimized-matrix.outputs.matrix }}
-          HESTIA_ORIGINAL_MATRIX: ${{ steps.hestia-matrix.outputs.matrix }}
+          HESTIA_MATRIX: ${{ steps.hestia-matrix.outputs.matrix }}
           SYSTEM: ${{ inputs.system }}
-        run: python3 modules/features/ci/_scripts/validate_hestia_matrix.py
+        run: python3 modules/features/ci/_scripts/optimize_hestia_matrix.py
 
   # 評価済みのdrv closureを引き継ぎ、評価とbuildが別のderivationを選ぶ余地を作らない。
   build:

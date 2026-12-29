@@ -331,8 +331,7 @@ YAML
   run yq -e '
     [.jobs.evaluate.steps[] | select(.uses == "$/.github/actions/setup-hestia")] as $setup
     | [.jobs.evaluate.steps[] | select(.id == "hestia-matrix")] as $evaluate
-    | [.jobs.evaluate.steps[] | select(.id == "matrix")] as $validate
-    | [.jobs.evaluate.steps[] | select(.id == "optimized-matrix")] as $optimize
+    | [.jobs.evaluate.steps[] | select(.env.HESTIA_MATRIX != null)] as $publish
     | (
       .on.workflow_call.inputs.system.required == true
       and .on.workflow_call.inputs.system.type == "string"
@@ -354,15 +353,17 @@ YAML
       and .env.HESTIA_ATTR_PREFIX == "lib.hestiaJobs.ci.${{ inputs.system }}"
       and $evaluate[0].with.flake == ".#${{ env.HESTIA_ATTR_PREFIX }}"
       and $evaluate[0].with."attr-prefix" == "${{ env.HESTIA_ATTR_PREFIX }}"
+      and (($evaluate[0].with."runner-map" // "") | split("\n")
+        | any_c(. == "aarch64-darwin=macos-latest"))
       and ($evaluate[0].with."nix-eval-jobs"
         == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
-      and ($validate | length) == 1
-      and ($optimize | length) == 1
-      and $optimize[0].env.HESTIA_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
-      and $optimize[0].run == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
-      and $validate[0].run == "python3 modules/features/ci/_scripts/validate_hestia_matrix.py"
-      and $validate[0].env.HESTIA_MATRIX == "${{ steps.optimized-matrix.outputs.matrix }}"
-      and $validate[0].env.HESTIA_ORIGINAL_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+      and ($publish | length) == 1
+      and $publish[0].id == "matrix"
+      and $publish[0].run == "python3 modules/features/ci/_scripts/optimize_hestia_matrix.py"
+      and $publish[0].env.HESTIA_MATRIX == "${{ steps.hestia-matrix.outputs.matrix }}"
+      and $publish[0].env.HESTIA_ANY_JOBS == "${{ steps.hestia-matrix.outputs.any-jobs }}"
+      and $publish[0].env.HESTIA_MANIFEST_VERSION == "${{ steps.hestia-matrix.outputs.manifest-version }}"
+      and $publish[0].env.SYSTEM == "${{ inputs.system }}"
     )
   ' "$HESTIA_WORKFLOW"
   [ "$status" -eq 0 ]

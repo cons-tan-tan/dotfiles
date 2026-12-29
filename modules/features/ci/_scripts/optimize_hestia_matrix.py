@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -14,18 +13,17 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 
-from validate_hestia_matrix import (
+from hestia_matrix import (
+    DRV_PATH,
     RunnerKey,
+    decode_matrix,
     encode_matrix,
-    matrix_assignments,
-    require_env,
+    installables,
     runner_key,
-    validate_conservation,
-    validated_rows,
+    validate_manifest_version,
+    validated_assignments,
 )
 
-DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
-INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
 PLANNED_DERIVATION_PATTERN = re.compile(rf"^  ({DRV_PATH})$", re.MULTILINE)
 
 
@@ -41,6 +39,13 @@ class Candidate:
     @property
     def runner(self) -> RunnerKey:
         return runner_key(self.rows[0])
+
+
+def require_env(name: str) -> str:
+    value = os.environ.get(name)
+    if value is None:
+        raise ValueError(f"missing environment variable: {name}")
+    return value
 
 
 def parse_float(name: str, default: str, *, minimum: float, maximum: float) -> float:
@@ -62,14 +67,6 @@ def parse_int(name: str, default: str, *, minimum: int, maximum: int) -> int:
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return value
-
-
-def installables(row: dict[str, object]) -> list[str]:
-    raw = row["installables"]
-    values = shlex.split(raw) if isinstance(raw, str) else []
-    if not values or not all(INSTALLABLE_PATTERN.fullmatch(value) for value in values):
-        raise ValueError(f"invalid Hestia installables for {row.get('name')}")
-    return values
 
 
 def group_installables(rows: Sequence[dict[str, object]]) -> list[str]:
@@ -286,11 +283,10 @@ def write_summary(
 
 
 def main() -> None:
-    rows = validated_rows(
-        require_env("HESTIA_MATRIX"),
-        require_env("HESTIA_ANY_JOBS"),
-        require_env("SYSTEM"),
-    )
+    rows = decode_matrix(require_env("HESTIA_MATRIX"))
+    any_jobs = require_env("HESTIA_ANY_JOBS")
+    system = require_env("SYSTEM")
+    original = validated_assignments(rows, any_jobs, system)
     slack = parse_float(
         "MATRIX_OPTIMIZER_CRITICAL_PATH_SLACK", "0.05", minimum=0, maximum=1
     )
@@ -303,7 +299,6 @@ def main() -> None:
     timeout = parse_int(
         "MATRIX_OPTIMIZER_DRY_RUN_TIMEOUT_SECONDS", "30", minimum=1, maximum=300
     )
-    original = matrix_assignments(rows)
     # Fallback returns the original rows directly, independent of merge rules.
     optimized_rows = rows
     plans = None
@@ -322,16 +317,29 @@ def main() -> None:
                 min_shared_ratio=min_ratio,
             )
             status = "optimized" if len(optimized_rows) < len(rows) else "unchanged"
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (
+        OSError,
+        RuntimeError,
+        UnicodeDecodeError,
+        subprocess.TimeoutExpired,
+    ) as error:
         status = "fallback"
         print(f"::warning::Hestia matrix optimization skipped: {error}")
 
     duration_ms = round((time.monotonic() - started) * 1000)
-    validate_conservation(original, optimized_rows)
-    matrix = encode_matrix(optimized_rows)
+    if validated_assignments(optimized_rows, any_jobs, system) != original:
+        raise ValueError("optimized matrix does not conserve Hestia assignments")
+    write_summary(rows, optimized_rows, plans, status, duration_ms)
+    manifest_version = validate_manifest_version(
+        require_env("HESTIA_MANIFEST_VERSION"), any_jobs
+    )
+    matrix = encode_matrix(
+        optimized_rows, os.environ.get("MATRIX_OUTPUT_MAX_CHARS", "499000")
+    )
     with Path(require_env("GITHUB_OUTPUT")).open("a", encoding="utf-8") as output:
         output.write(f"matrix={matrix}\n")
-    write_summary(rows, optimized_rows, plans, status, duration_ms)
+        output.write(f"any-jobs={any_jobs}\n")
+        output.write(f"manifest-version={manifest_version}\n")
 
 
 if __name__ == "__main__":
