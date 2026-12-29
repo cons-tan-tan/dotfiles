@@ -62,22 +62,22 @@ run_wsl_open() {
   [ ! -e "$WSLPATH_ARGS" ]
 }
 
-@test "resolves and converts a local path as one argument" {
-  local source_path="$BATS_TEST_TMPDIR/path with spaces"
-  local resolved_path="/resolved/path with spaces"
-  local windows_path="D:\\resolved\\path with spaces"
+@test "resolves and converts a local path as one argument including trailing newlines" {
+  local suffix source_path resolved_path windows_path
+  for suffix in '' $'\n' $'\n\n'; do
+    source_path="$BATS_TEST_TMPDIR/path with spaces$suffix"
+    resolved_path="/resolved/path with spaces$suffix"
+    windows_path="D:\\resolved\\path with spaces$suffix"
 
-  REALPATH_OUTPUT="$resolved_path" \
-    WSLPATH_OUTPUT="$windows_path" \
-    run_wsl_open "$source_path"
+    REALPATH_OUTPUT="$resolved_path" \
+      WSLPATH_OUTPUT="$windows_path" \
+      run_wsl_open "$source_path"
 
-  [ "$status" -eq 0 ]
-  expected_realpath=$(printf '%s\n' 2 -- "$source_path")
-  [ "$(cat "$REALPATH_ARGS")" = "$expected_realpath" ]
-  expected_wslpath=$(printf '%s\n' 2 -w "$resolved_path")
-  [ "$(cat "$WSLPATH_ARGS")" = "$expected_wslpath" ]
-  expected_handler=$(printf '%s\n' 2 url.dll,FileProtocolHandler "$windows_path")
-  [ "$(cat "$HANDLER_ARGS")" = "$expected_handler" ]
+    [ "$status" -eq 0 ]
+    printf '%s\n' 2 -- "$source_path" | cmp - "$REALPATH_ARGS"
+    printf '%s\n' 2 -w "$resolved_path" | cmp - "$WSLPATH_ARGS"
+    printf '%s\n' 2 url.dll,FileProtocolHandler "$windows_path" | cmp - "$HANDLER_ARGS"
+  done
 }
 
 @test "propagates realpath wslpath and handler failures" {
