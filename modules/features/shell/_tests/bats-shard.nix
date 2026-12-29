@@ -1,8 +1,12 @@
-{ lib, pkgs }:
+{
+  lib,
+  pkgs,
+  repoRoot,
+}:
 {
   name = "direnv-local-integration";
-  testFiles = [ "modules/features/shell/_tests/direnv-local.bats" ];
-  sourceFiles = [ "modules/features/checks/_interface/bats/test-helper.bash" ];
+  testFiles = [ ./direnv-local.bats ];
+  sourceFiles = [ (repoRoot + "/modules/features/checks/_interface/bats/test-helper.bash") ];
   nativeBuildInputs = [
     pkgs.direnv
     pkgs.git

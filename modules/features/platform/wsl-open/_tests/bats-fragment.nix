@@ -32,6 +32,6 @@ in
 {
   group = "shellWrappers";
   environment.WSL_OPEN_TEST_PACKAGE = testPackage;
-  testFiles = [ "modules/features/platform/wsl-open/_tests/wsl-open.bats" ];
-  sourceFiles = [ "modules/features/platform/wsl-open/_packages/wsl-open/wsl-open.sh" ];
+  testFiles = [ ./wsl-open.bats ];
+  sourceFiles = [ ../_packages/wsl-open/wsl-open.sh ];
 }

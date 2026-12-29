@@ -28,10 +28,10 @@ in
     HERDR_SKILL_TEST_SOURCE = pkgs.dotfilesPackages.herdr.agent.skill.src;
   };
   testFiles = [
-    "modules/features/agents/herdr/_tests/herdr-wrapper.bats"
-    "modules/features/agents/herdr/_tests/herdr-skill.bats"
+    ./herdr-wrapper.bats
+    ./herdr-skill.bats
   ];
   sourceFiles = [
-    "modules/features/agents/herdr/_packages/herdr/herdr-wrapper.sh"
+    ../_packages/herdr/herdr-wrapper.sh
   ];
 }

@@ -49,5 +49,5 @@ in
   environment = {
     WINDOWS_COMPANION_DEPLOY_TEST_BIN = lib.getExe testPackage;
   };
-  testFiles = [ "modules/features/windows/_tests/windows-companion-deploy.bats" ];
+  testFiles = [ ./windows-companion-deploy.bats ];
 }

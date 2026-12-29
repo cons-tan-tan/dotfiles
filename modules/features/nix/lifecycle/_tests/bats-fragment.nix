@@ -73,13 +73,13 @@ in
     };
   };
   testFiles = [
-    "modules/features/nix/lifecycle/_tests/nh-clean-growth-runner.bats"
-    "modules/features/nix/lifecycle/_tests/nh-cleanup-systemd.bats"
-    "modules/features/nix/lifecycle/_tests/nh-defaults.bats"
-    "modules/features/nix/lifecycle/_tests/nh-result-root-pruner.bats"
-    "modules/features/nix/lifecycle/_tests/nix-store-growth-checker.bats"
+    ./nh-clean-growth-runner.bats
+    ./nh-cleanup-systemd.bats
+    ./nh-defaults.bats
+    ./nh-result-root-pruner.bats
+    ./nix-store-growth-checker.bats
   ];
   sourceFiles = [
-    "modules/features/nix/lifecycle/_packages/cleanup-systemd/install-nh-cleanup-systemd.sh"
+    ../_packages/cleanup-systemd/install-nh-cleanup-systemd.sh
   ];
 }

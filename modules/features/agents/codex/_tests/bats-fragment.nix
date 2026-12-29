@@ -109,11 +109,11 @@ in
     CODEX_HOOK_STATE_TEST_PAYLOAD = hooksConfig.mergePayload;
   };
   testFiles = [
-    "modules/features/agents/codex/_tests/codex-wrapper.bats"
-    "modules/features/agents/codex/_tests/update-app.bats"
-    "modules/features/agents/codex/_tests/hooks-config.bats"
+    ./codex-wrapper.bats
+    ./update-app.bats
+    ./hooks-config.bats
   ];
   sourceFiles = [
-    "modules/features/agents/codex/_packages/codex/codex-wrapper.sh"
+    ../_packages/codex/codex-wrapper.sh
   ];
 }

@@ -39,17 +39,19 @@ let
     let
       relative = lib.removePrefix "${toString repoRoot}/modules/features/" (toString source);
       owner = lib.removeSuffix "/_tests" (dirOf relative);
+      shard = harness {
+        name = "bats-" + lib.replaceStrings [ "/" ] [ "-" ] owner;
+        inherit environment nativeBuildInputs testFiles;
+        sourceFiles = sourceFiles ++ [ ./test-helper.bash ];
+      };
     in
     {
-      inherit group testFiles;
+      inherit group;
+      inherit (shard) testFiles;
       link = {
         # Keep the path distinct even when two owners share a flattened name.
         name = relative;
-        path = harness {
-          name = "bats-" + lib.replaceStrings [ "/" ] [ "-" ] owner;
-          inherit environment nativeBuildInputs testFiles;
-          sourceFiles = sourceFiles ++ [ "modules/features/checks/_interface/bats/test-helper.bash" ];
-        };
+        path = shard.check;
       };
     };
   loadDescriptor =
@@ -68,14 +70,12 @@ let
         throw "${toString source} must declare a standalone Bats shard"
       else
         descriptor
-        // {
-          check = harness (
-            removeAttrs descriptor [
-              "ciTargets"
-              "enabled"
-            ]
-          );
-        }
+        // harness (
+          removeAttrs descriptor [
+            "ciTargets"
+            "enabled"
+          ]
+        )
     else if builtins.isString (descriptor.group or null) then
       mkFragment source descriptor
     else

@@ -5,6 +5,6 @@
     pkgs.coreutils
     pkgs.diffutils
   ];
-  testFiles = [ "modules/features/agents/guidance/_tests/windows-guidance-migration.bats" ];
-  sourceFiles = [ "modules/features/agents/guidance/_scripts/migrate-windows-guidance.sh" ];
+  testFiles = [ ./windows-guidance-migration.bats ];
+  sourceFiles = [ ../_scripts/migrate-windows-guidance.sh ];
 }

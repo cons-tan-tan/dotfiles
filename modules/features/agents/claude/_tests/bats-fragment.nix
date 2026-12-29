@@ -23,11 +23,11 @@ in
   nativeBuildInputs = [ pkgs.coreutils ];
   environment.CLAUDE_WRAPPER_TEST_PACKAGE = testPackage;
   testFiles = [
-    "modules/features/agents/claude/_tests/claude-hooks-migration.bats"
-    "modules/features/agents/claude/_tests/claude-wrapper.bats"
+    ./claude-hooks-migration.bats
+    ./claude-wrapper.bats
   ];
   sourceFiles = [
-    "modules/features/agents/claude/_scripts/migrate-hooks-directory.sh"
-    "modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
+    ../_scripts/migrate-hooks-directory.sh
+    ../_packages/claude-code/claude-wrapper.sh
   ];
 }
