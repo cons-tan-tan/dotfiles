@@ -15,10 +15,7 @@ let
     (lib.evalModules {
       modules = [ commandPolicyInterface.options ] ++ aggregatedPolicy.modules;
     }).config.agentCommandPolicy;
-  compiledPolicy = commandPolicyInterface.compiler {
-    inherit lib;
-    inherit (evaluatedPolicy) commands shell shellfirm;
-  };
+  compiledPolicy = commandPolicyInterface.compiler (evaluatedPolicy // { inherit lib; });
 in
 {
   testFeatureOwnedPolicyPreservesRecoverableDeletionBoundary = {
