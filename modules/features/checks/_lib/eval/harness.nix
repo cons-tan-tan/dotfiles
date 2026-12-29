@@ -9,7 +9,6 @@
 let
   inherit (testDiscovery) checkName failureCheckName failureStem;
   failureCase = import ./failure-case.nix { inherit lib; };
-  failureSource = failureCase.source repoRoot;
 
   validateUniqueCheckNames =
     owner: names:
@@ -123,6 +122,7 @@ let
   mkFailureCheck =
     {
       path,
+      sourceFor,
       name ? failureCheckName path,
       suiteStem ? failureStem path,
     }:
@@ -130,6 +130,7 @@ let
       cases = loadFailureSuite path;
       caseNames = validatedFailureNames path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
+      failureSource = sourceFor suiteRelativePath;
       nixpkgsArgument = "${pkgs.path}";
       suitePath = "${failureSource}/${suiteRelativePath}";
       runCases = lib.concatMapStringsSep "\n" (
@@ -212,7 +213,13 @@ in
   failureEntries =
     files:
     let
-      entries = map (path: mkFailureCheck { inherit path; }) files;
+      entries = map (
+        path:
+        mkFailureCheck {
+          inherit path;
+          sourceFor = failureCase.featureSource repoRoot;
+        }
+      ) files;
       uniqueness = validateUniqueCheckNames "failure eval suites" (map (entry: entry.name) entries);
     in
     builtins.seq uniqueness (
@@ -227,5 +234,6 @@ in
     }:
     (mkFailureCheck {
       inherit name path suiteStem;
+      sourceFor = _: failureCase.source repoRoot;
     }).value;
 }
