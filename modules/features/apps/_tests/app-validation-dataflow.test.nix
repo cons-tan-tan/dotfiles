@@ -6,56 +6,59 @@
 }:
 let
   system = pkgs.stdenv.hostPlatform.system;
-  mkFixture =
-    namesForSystem:
-    inputs.flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [
-        ../../../flake/systems.nix
-        ../../nixpkgs
-        ../scripts.nix
-      ];
-      perSystem = { pkgs, system, ... }: {
-        apps = lib.genAttrs (namesForSystem system) (name: {
-          type = "app";
-          meta.description = "${name} validation fixture";
-          program = "/bin/true";
-        });
-        # Separate contributions exercise standard option merging in each system.
-        imports = map (name: {
-          dotfiles.appValidationSets = [ { ${name} = pkgs.writeText "${name}-${system}" system; } ];
-        }) (namesForSystem system);
-      };
+  fixture = inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+    imports = [
+      ../../../flake/systems.nix
+      ../../nixpkgs
+      ../scripts.nix
+    ];
+    perSystem = { pkgs, system, ... }: {
+      imports =
+        map
+          (name: {
+            apps.${name} = {
+              type = "app";
+              meta.description = "${name} validation fixture";
+              program = "/bin/true";
+            };
+            dotfiles.appValidationSets = [ { ${name} = pkgs.writeText name system; } ];
+          })
+          [
+            "shared"
+            "${system}-only"
+          ];
     };
-  merged = mkFixture (_: [
-    "alpha"
-    "beta"
-  ]);
-  isolated = mkFixture (
-    system:
-    lib.optional (system == "x86_64-linux") "x86-only"
-    ++ lib.optional (system == "aarch64-linux") "aarch64-only"
-  );
+  };
+  gates = {
+    x86 = fixture.checks.x86_64-linux.app-scripts;
+    arm = fixture.checks.aarch64-linux.app-scripts;
+  };
 in
 {
   testMergedProducersReachFinalValidationGate = {
-    expr = merged.checks.x86_64-linux.app-scripts.validationNames;
-    expected = [
-      "alpha"
-      "beta"
-    ];
+    expr = lib.mapAttrs (_: gate: gate.validationNames) gates;
+    expected = {
+      x86 = [
+        "shared"
+        "x86_64-linux-only"
+      ];
+      arm = [
+        "aarch64-linux-only"
+        "shared"
+      ];
+    };
   };
   testSystemSpecificContributionsStayIsolated = {
-    expr = {
-      x86 = isolated.checks.x86_64-linux.app-scripts.validationNames;
-      arm = isolated.checks.aarch64-linux.app-scripts.validationNames;
-      x86Systems = map (p: p.system) isolated.checks.x86_64-linux.app-scripts.paths;
-      armSystems = map (p: p.system) isolated.checks.aarch64-linux.app-scripts.paths;
-    };
+    expr = lib.mapAttrs (_: gate: lib.zipAttrs (map (p: { ${p.name} = p.system; }) gate.paths)) gates;
     expected = {
-      x86 = [ "x86-only" ];
-      arm = [ "aarch64-only" ];
-      x86Systems = [ "x86_64-linux" ];
-      armSystems = [ "aarch64-linux" ];
+      x86 = {
+        shared = [ "x86_64-linux" ];
+        x86_64-linux-only = [ "x86_64-linux" ];
+      };
+      arm = {
+        aarch64-linux-only = [ "aarch64-linux" ];
+        shared = [ "aarch64-linux" ];
+      };
     };
   };
   testLivePublicAppsAndValidationsHaveExactNames = {
