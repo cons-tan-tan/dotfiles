@@ -2,7 +2,7 @@
   caseName ? null,
   inputs,
   lib,
-  repoRoot ? ../../../..,
+  ...
 }:
 let
   homes = import ../../checks/_lib/eval/home-fixture.nix {
