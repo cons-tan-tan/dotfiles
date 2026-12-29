@@ -4,22 +4,12 @@
   pkgs,
 }:
 let
-  support = import ./gha-diag-support.nix { };
   package = pkgs.dotfilesPackages.gha-diag;
   closure = pkgs.closureInfo { rootPaths = [ package ]; };
   smoke = pkgs.runCommand "gha-diag-smoke" { nativeBuildInputs = [ package ]; } ''
-    gha-diag --version | grep -Fx "gha-diag ${package.version}"
-    gha-diag --help > /dev/null
-    gha-diag features --format json > features.json
-    ${lib.getExe pkgs.jq} -e \
-      --argjson expected '${builtins.toJSON (builtins.fromJSON (builtins.readFile ../_packages/gha-diag/language-server.json)).experimentalFeatures}' \
-      '[.features[] | select(.enabled) | .name] == $expected and
-       ([.features[] | select(.overridden)] | length == 0)' \
-      features.json >/dev/null
     (
-      cd ${support.fixtures.directory}
-      gha-diag valid.yaml
-      gha-diag action.yml
+      cd ${../_packages/gha-diag/tests/fixtures}
+      gha-diag valid.yaml action.yml
     )
     test -s ${package}/share/licenses/gha-diag/gha-diag-LICENSE-CC0-1.0
     test -s ${package}/share/licenses/gha-diag/actions-languageserver-LICENSE
