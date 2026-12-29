@@ -1,11 +1,14 @@
 import argparse
 import json
+import math
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 from glob import escape
 from pathlib import Path
 from threading import Timer
+
+SESSION_TAIL_BYTES = 64 * 1024
 
 
 def session_snapshot():
@@ -18,25 +21,47 @@ def session_snapshot():
     if not path:
         return None
 
-    latest = None
     with path.open("rb") as log:
-        for line in log:
-            if b'"rate_limits"' not in line or b'"token_count"' not in line:
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # The current record may still be in flight.
-            if event.get("type") != "event_msg":
-                continue
-            payload = event["payload"]
-            limits = payload.get("rate_limits") or {}
-            if (
-                payload.get("type") == "token_count"
-                and limits.get("limit_id") == "codex"
-            ):
-                latest = datetime.fromisoformat(event["timestamp"]), limits
-    return latest
+        size = log.seek(0, os.SEEK_END)
+        if size > SESSION_TAIL_BYTES:
+            log.seek(size - SESSION_TAIL_BYTES)
+            log.readline()  # The suffix may start in the middle of a JSON record.
+            snapshot = latest_snapshot(log)
+            if snapshot is not None:
+                return snapshot
+        log.seek(0)
+        return latest_snapshot(log)
+
+
+def latest_snapshot(log):
+    latest = None
+    for line in log:
+        if b'"rate_limits"' not in line or b'"token_count"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue  # The current record may still be in flight.
+        match event:
+            case {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "rate_limits": {"limit_id": "codex"} as limits,
+                },
+            }:
+                latest = event.get("timestamp"), limits
+    if latest is None:
+        return None
+
+    timestamp, limits = latest
+    try:
+        observed = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        observed = None
+    if observed is None or observed.tzinfo is None:
+        raise SystemExit("Invalid session snapshot timestamp.")
+    return observed, limits
 
 
 def live_limits():
@@ -95,19 +120,29 @@ def weekly_limit(live):
             raise SystemExit("Stale session snapshot. Try --live.")
 
     for slot in ("primary", "secondary"):
-        window = limits.get(slot) or {}
-        if window.get(duration) != 7 * 24 * 60 or window.get(usage) is None:
+        window = limits.get(slot)
+        if not isinstance(window, dict) or window.get(duration) != 7 * 24 * 60:
             continue
+        used = window.get(usage)
+        if used is None:
+            continue
+        if type(used) not in (int, float) or not 0 <= used < math.inf:
+            raise SystemExit("Invalid weekly usage percentage.")
         reset = window.get(reset_at)
-        if reset is not None and reset <= datetime.now(UTC).timestamp():
-            raise SystemExit("Weekly reset has already passed.")
+        if reset is not None:
+            try:
+                if type(reset) not in (int, float):
+                    raise TypeError
+                if reset <= datetime.now(UTC).timestamp():
+                    raise SystemExit("Weekly reset has already passed.")
+                reset = datetime.fromtimestamp(reset).astimezone().isoformat()
+            except (TypeError, ValueError, OverflowError, OSError):
+                raise SystemExit("Invalid weekly reset timestamp.") from None
         return {
             "source": "live" if live else "session",
             "observed_at": observed.astimezone().isoformat(timespec="seconds"),
-            "remaining_percent": max(0, 100 - window[usage]),
-            "resets_at": datetime.fromtimestamp(reset).astimezone().isoformat()
-            if reset
-            else None,
+            "remaining_percent": max(0, 100 - used),
+            "resets_at": reset,
         }
     raise SystemExit("Codex did not report a weekly limit.")
 
