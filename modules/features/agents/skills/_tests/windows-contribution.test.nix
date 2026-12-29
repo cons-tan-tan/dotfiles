@@ -4,42 +4,31 @@
   repoRoot,
 }:
 let
-  mkHome = import ../../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
+  inherit (import ./skills-home.nix { inherit inputs lib; }) skillsConfig;
   evaluate =
     windows: hasSkills:
-    (mkHome {
-      files = [
-        "platform/context.nix"
-        "windows/options.nix"
-        "agents/skills/options.nix"
-        "agents/skills/default.nix"
-      ];
-      modules = hm: [
-        hm.platform-context
-        hm.home-base
-        hm.agent-skills-consumer
-        {
-          dotfiles.platform = {
-            environment = if windows then "wsl" else "linux";
-            source = "/source/test";
-            standalone = true;
-            windows = lib.optionalAttrs windows {
-              enable = true;
-              username = "test-win";
-              homedir = "/mnt/c/Users/test-win";
-            };
+    (skillsConfig [
+      {
+        dotfiles.platform = {
+          environment = if windows then "wsl" else "linux";
+          source = "/source/test";
+          standalone = true;
+          windows = lib.optionalAttrs windows {
+            enable = true;
+            username = "test-win";
+            homedir = "/mnt/c/Users/test-win";
           };
-          dotfiles.agentSkillContributions = lib.optional hasSkills {
-            name = "example";
-            provenance = "external";
-            definition.root = repoRoot + "/agents/skills/missing-tools";
-          };
-          home.file = lib.optionalAttrs hasSkills {
-            ".claude/skills/extra".source = repoRoot + "/agents/skills/simplify";
-          };
-        }
-      ];
-    }).config.dotfiles.windows.staticResources;
+        };
+        dotfiles.agentSkillContributions = lib.optional hasSkills {
+          name = "example";
+          provenance = "external";
+          definition.root = repoRoot + "/agents/skills/missing-tools";
+        };
+        home.file = lib.optionalAttrs hasSkills {
+          ".claude/skills/extra".source = repoRoot + "/agents/skills/simplify";
+        };
+      }
+    ]).dotfiles.windows.staticResources;
   windowsTrees = (evaluate true true).skills.trees;
 in
 {
