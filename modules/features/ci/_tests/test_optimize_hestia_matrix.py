@@ -393,7 +393,7 @@ class MatrixBoundaryTests(unittest.TestCase):
             )
         collect.assert_not_called()
 
-    def test_rejects_invalid_in_place_changes_before_publication(self):
+    def test_rejects_invalid_optimized_rows_before_publication(self):
         first = row("first", 1, extra_roots=(drv(3, "extra"),))
         original = {"include": [first, row("second", 2)]}
         reassigned = "optimized matrix does not conserve Hestia assignments"
@@ -404,8 +404,11 @@ class MatrixBoundaryTests(unittest.TestCase):
         ):
 
             def corrupt(rows, *_args, change=change, **_kwargs):
-                rows[0].update(change)
-                return rows
+                if "os" in change:
+                    # A late assignment snapshot would miss this in-place change.
+                    rows[0].update(change)
+                    return rows
+                return [rows[0] | change, *rows[1:]]
 
             with (
                 self.subTest(change=change),
