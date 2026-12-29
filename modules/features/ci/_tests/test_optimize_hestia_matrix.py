@@ -354,8 +354,20 @@ class MatrixBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "representative is not scheduled"):
             matrix_assignments([unscheduled])
 
+    def test_extra_roots_require_valid_store_path_characters(self):
+        for root in (
+            drv(2, "bad:name"),
+            drv(2, "bad^output"),
+            drv(2, "extra").replace("0", "e", 1),
+        ):
+            with (
+                self.subTest(root=root),
+                self.assertRaisesRegex(ValueError, "invalid Hestia installables"),
+            ):
+                matrix_assignments([row("first", 1, extra_roots=(root,))])
+
     def test_quoted_roots_preserve_all_assignments(self):
-        first, second = drv(1, "first"), drv(2, "second")
+        first, second = drv(1, "first"), drv(2, "Second+1.2_?=x-y")
         quoted = row("first", 1) | {"installables": f"'{first}^*' \"{second}^*\""}
         self.assertEqual(
             matrix_assignments([quoted]),

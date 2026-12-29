@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 
 UINT64_MAX = 18_446_744_073_709_551_615
-DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
+DRV_PATH = r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+\.drv"
 INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
 RunnerKey = tuple[str, tuple[str, ...]]
 
