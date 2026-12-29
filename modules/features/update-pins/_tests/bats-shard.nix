@@ -4,6 +4,11 @@ let
     name = "update-alpha-test";
     text = ''
       printf 'alpha:%s\n' "$*" >>"''${UPDATE_PINS_TEST_LOG:?}"
+      if [[ -n ''${UPDATE_PINS_TEST_REVISION:-} ]]; then
+        history=$(git rev-list HEAD)
+        tags=$(git tag --list)
+        [[ $history == "$UPDATE_PINS_TEST_REVISION" && -z $tags ]]
+      fi
       if [[ ''${UPDATE_PINS_TEST_TOUCH:-} == alpha ]]; then
         root=$(git rev-parse --show-toplevel)
         printf 'header\nchanged\nbaseline\n' >"$root/managed-pin"

@@ -77,7 +77,8 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
   # Git hooks can export paths belonging to the caller's worktree.
   git rev-parse --local-env-vars | mapfile -t git_vars
   unset "${git_vars[@]}"
-  git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
+  # Git ignores --depth when it uses the local copy optimization.
+  git clone --quiet --no-local --depth=1 --no-tags "$repo_root" "$work_dir/repo"
   cd "$work_dir/repo"
   for target in "${targets[@]}"; do
     jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \

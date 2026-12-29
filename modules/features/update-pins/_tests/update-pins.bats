@@ -8,15 +8,19 @@ pin_contents() {
   printf 'header\n%s\nbaseline\n' "$1"
 }
 
+commit_pin() {
+  pin_contents "$1" >managed-pin
+  git add -- managed-pin
+  git -c user.email=update-pins-test@example.invalid -c user.name='update-pins test' \
+    commit --quiet -m "update-pins $1"
+}
+
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
   init_test_repo "$BATS_TEST_TMPDIR/repo"
   export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig"
   cd "$BATS_TEST_TMPDIR/repo" || return
-  pin_contents baseline >managed-pin
-  git add -- managed-pin
-  git -c user.email=update-pins-test@example.invalid -c user.name='update-pins test' \
-    commit --quiet -m 'update-pins baseline'
+  commit_pin baseline
 
   UPDATE_PINS_TEST_LOG="$BATS_TEST_TMPDIR/update-pins.log"
   : >"$UPDATE_PINS_TEST_LOG"
@@ -37,6 +41,21 @@ setup() {
   run env PATH= "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
+}
+
+@test "runner clones only the selected worktree revision without tags" {
+  local primary="$PWD" linked="$BATS_TEST_TMPDIR/linked" revision
+  git worktree add --quiet --detach "$linked" HEAD
+  cd "$linked" || return 1
+  commit_pin selected
+  git tag selected
+  revision=$(git rev-parse HEAD)
+
+  run env PATH= UPDATE_PINS_TEST_REVISION="$revision" UPDATE_PINS_TEST_TOUCH=alpha \
+    "$UPDATE_PINS_TEST_BIN" alpha
+  [ "$status" -eq 0 ]
+  pin_contents changed | cmp - managed-pin
+  pin_contents baseline | cmp - "$primary/managed-pin"
 }
 
 @test "runner rejects all unknown targets before starting an update" {
