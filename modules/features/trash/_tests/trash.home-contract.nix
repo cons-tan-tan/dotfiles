@@ -15,8 +15,8 @@
       installed = builtins.elem pkgs.trash-cli config.home.packages;
       activation = lib.optionalAttrs (config.home.activation ? trashDirectory) {
         inherit (activation) after;
-        executable = lib.hasInfix "/bin/prepare-trash-directory" activation.data;
-        directory = lib.hasInfix "TRASH_DIRECTORY=${lib.escapeShellArg trashDirectory}" activation.data;
+        executable = lib.hasSuffix "/bin/prepare-trash-directory" (lib.trim activation.data);
+        directory = lib.hasInfix " TRASH_DIRECTORY=${lib.escapeShellArg trashDirectory} " activation.data;
       };
       systemdService = lib.optionalAttrs (config ? systemd.user.services.trash-gc) {
         inherit (service) Type IOSchedulingClass Nice;
@@ -34,7 +34,7 @@
             trashEmpty
             "7"
           ];
-        schedule = map (time: { inherit (time) Hour Minute; }) agent.config.StartCalendarInterval;
+        schedule = map (lib.filterAttrs (_: value: value != null)) agent.config.StartCalendarInterval;
       };
     };
   expected =
