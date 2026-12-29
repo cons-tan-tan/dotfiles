@@ -33,10 +33,13 @@ pub(crate) struct ShutdownReport {
 pub(crate) struct ManagedProcess {
     child: Child,
     stdin: Option<ChildStdin>,
-    stdout_events: Option<Receiver<OutputEvent>>,
-    stdout_thread: Option<JoinHandle<()>>,
-    stderr_thread: Option<JoinHandle<String>>,
-    finished: bool,
+    readers: Option<Readers>,
+}
+
+struct Readers {
+    stdout_events: Receiver<OutputEvent>,
+    stdout_thread: JoinHandle<()>,
+    stderr_thread: JoinHandle<String>,
 }
 
 impl ManagedProcess {
@@ -62,17 +65,15 @@ impl ManagedProcess {
             AppError::new("agent-config-helper: codex app-server stderr is unavailable")
         })?;
 
-        let (stdout_tx, stdout_rx) = mpsc::sync_channel(STDOUT_QUEUE_DEPTH);
-        let stdout_thread = thread::spawn(move || drain_stdout(stdout, stdout_tx));
-        let stderr_thread = thread::spawn(move || drain_stderr(stderr));
-
+        let (stdout_tx, stdout_events) = mpsc::sync_channel(STDOUT_QUEUE_DEPTH);
         Ok(Self {
             child,
             stdin: Some(stdin),
-            stdout_events: Some(stdout_rx),
-            stdout_thread: Some(stdout_thread),
-            stderr_thread: Some(stderr_thread),
-            finished: false,
+            readers: Some(Readers {
+                stdout_events,
+                stdout_thread: thread::spawn(move || drain_stdout(stdout, stdout_tx)),
+                stderr_thread: thread::spawn(move || drain_stderr(stderr)),
+            }),
         })
     }
 
@@ -107,9 +108,10 @@ impl ManagedProcess {
         if remaining.is_zero() {
             return Err(RecvTimeoutError::Timeout);
         }
-        self.stdout_events
+        self.readers
             .as_ref()
             .ok_or(RecvTimeoutError::Disconnected)?
+            .stdout_events
             .recv_timeout(remaining)
     }
 
@@ -122,7 +124,7 @@ impl ManagedProcess {
     }
 
     pub(crate) fn shutdown(&mut self) -> Result<ShutdownReport> {
-        if self.finished {
+        if self.readers.is_none() {
             return Err(AppError::new(
                 "agent-config-helper: codex app-server was already reaped",
             ));
@@ -177,10 +179,10 @@ impl ManagedProcess {
         // the receiver only after the process group is gone. Bound the joins
         // too, because a descendant can deliberately leave the group while
         // retaining an inherited pipe.
-        drop(self.stdout_events.take());
-        self.finished = true;
-        join_reader("stdout", self.stdout_thread.take(), READER_JOIN_TIMEOUT)?;
-        let stderr_tail = join_reader("stderr", self.stderr_thread.take(), READER_JOIN_TIMEOUT)?;
+        let readers = self.readers.take().expect("readers checked before reaping");
+        drop(readers.stdout_events);
+        join_reader("stdout", readers.stdout_thread, READER_JOIN_TIMEOUT)?;
+        let stderr_tail = join_reader("stderr", readers.stderr_thread, READER_JOIN_TIMEOUT)?;
         if let Some(error) = group_error {
             return Err(AppError::new(format!(
                 "agent-config-helper: cannot terminate codex app-server process group: {error}; child_status={status}"
@@ -221,14 +223,7 @@ fn signal_process_group(child_id: u32) -> std::io::Result<()> {
     }
 }
 
-fn join_reader<T: Default>(
-    name: &str,
-    handle: Option<JoinHandle<T>>,
-    timeout: Duration,
-) -> Result<T> {
-    let Some(handle) = handle else {
-        return Ok(T::default());
-    };
+fn join_reader<T>(name: &str, handle: JoinHandle<T>, timeout: Duration) -> Result<T> {
     let deadline = Instant::now() + timeout;
     while !handle.is_finished() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
@@ -248,7 +243,7 @@ fn join_reader<T: Default>(
 
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
-        if !self.finished {
+        if self.readers.is_some() {
             let _ = self.shutdown();
         }
     }
