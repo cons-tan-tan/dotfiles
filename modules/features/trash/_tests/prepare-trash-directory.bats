@@ -27,9 +27,12 @@ assert_link_rejected() {
 }
 
 @test "creates the Freedesktop trash directories with private permissions" {
+  chmod 02700 "$BATS_TEST_TMPDIR"
+
   run env TRASH_DIRECTORY="$TRASH_DIRECTORY" bash "$SCRIPT"
 
   [ "$status" -eq 0 ]
+  [ "$(file_mode "$BATS_TEST_TMPDIR")" = 2700 ]
   [ -d "$TRASH_DIRECTORY/files" ]
   [ -d "$TRASH_DIRECTORY/info" ]
   [ "$(file_mode "$TRASH_DIRECTORY")" = 700 ]

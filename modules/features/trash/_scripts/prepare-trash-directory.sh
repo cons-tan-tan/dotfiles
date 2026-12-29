@@ -12,4 +12,5 @@ done
 
 umask 077
 mkdir -p -- "${directories[@]}"
-chmod -- 0700 "${directories[@]}"
+# GNU chmod needs the extra zero to clear inherited setgid on directories.
+chmod -- 00700 "${directories[@]}"
