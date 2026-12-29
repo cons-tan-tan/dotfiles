@@ -102,6 +102,58 @@ run_mutation_test() {
   [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
 }
 
+@test "baseline and mutant can stage changes without modifying a linked worktree" {
+  local primary="$BATS_TEST_TMPDIR/primary" git_dir
+  init_test_repo "$primary"
+  printf 'null\n' >"$primary/target.nix"
+  git -C "$primary" add target.nix
+  git -C "$primary" -c user.email=test@example.invalid -c user.name=test commit --quiet -m initial
+  git -C "$primary" worktree add --quiet --detach "$TEST_ROOT" HEAD
+  write_target 0
+  git -C "$TEST_ROOT" add target.nix
+  write_target true
+  git_dir=$(git -C "$TEST_ROOT" rev-parse --absolute-git-dir)
+
+  GIT_DIR="$git_dir" GIT_INDEX_FILE="$git_dir/index" GIT_WORK_TREE="$TEST_ROOT" run_mutation_test \
+    --operator boolean \
+    --test-command '
+      set -e
+      [[ $(git show :target.nix) == 0 ]]
+      expected=true
+      if [[ $NIX_MUTATION_ID != baseline ]]; then expected=false; fi
+      [[ $(<target.nix) == "$expected" ]]
+      git add target.nix
+      [[ $(git show :target.nix) == "$expected" ]]'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
+  [ "$(git -C "$TEST_ROOT" show :target.nix)" = 0 ]
+  [ "$(<"$TEST_ROOT/target.nix")" = true ]
+}
+
+@test "a plain root stays outside Git when the temporary directory is in another checkout" {
+  local outer="$BATS_TEST_TMPDIR/outer"
+  init_test_repo "$outer"
+  write_target true
+
+  TMPDIR="$outer" run_mutation_test \
+    --operator boolean \
+    --test-command '! git rev-parse --is-inside-work-tree'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
+
+  local invalid_tmpdir="$outer/tmp:space"
+  mkdir "$invalid_tmpdir"
+  TMPDIR="$invalid_tmpdir" run_mutation_test \
+    --operator boolean \
+    --test-command 'touch "$TMPDIR/started"'
+
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot represent temporary directory in GIT_CEILING_DIRECTORIES"* ]]
+  [ ! -e "$invalid_tmpdir/started" ]
+}
+
 @test "reset restores equal-size mutations even when their timestamps match the source" {
   write_target '(1 == 1) && (2 == 2)'
 
@@ -112,6 +164,73 @@ run_mutation_test() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"SUMMARY total=2 killed=2 survived=0 invalid=0 timeout=0"* ]]
   [ "$(<"$TEST_ROOT/target.nix")" = '(1 == 1) && (2 == 2)' ]
+}
+
+@test "reset and cleanup handle a nonempty read-only directory" {
+  write_target true
+  local vendor=$TEST_ROOT/vendor
+  local runner_tmp=$BATS_TEST_TMPDIR/runner
+  mkdir "$runner_tmp" "$vendor"
+  printf '%s\n' keep >"$vendor/data"
+  chmod 444 "$vendor/data"
+  chmod 555 "$vendor"
+
+  TMPDIR="$runner_tmp" run_mutation_test \
+    --operator boolean \
+    --test-command '[[ $(<vendor/data) == keep && ( $NIX_MUTATION_ID == baseline || $(<target.nix) == false ) ]]'
+
+  local vendor_mode
+  vendor_mode=$(file_mode "$vendor")
+  chmod u+w "$vendor"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$vendor_mode" = 555 ]
+  [ "$(file_mode "$vendor/data")" = 444 ]
+  printf '%s\n' keep | cmp - "$vendor/data"
+  printf '%s\n' true | cmp - "$TEST_ROOT/target.nix"
+  rmdir "$runner_tmp"
+}
+
+@test "reset breaks a baseline hard link before mutating the target" {
+  write_target true
+  export TMPDIR="$BATS_TEST_TMPDIR"
+  export TEST_ROOT
+
+  run_mutation_test \
+    --operator boolean \
+    --test-command '
+      if [[ $NIX_MUTATION_ID == baseline ]]; then
+        ln -f "$TEST_ROOT/target.nix" target.nix
+      else
+        [[ $(<target.nix) == false ]]
+      fi'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$(<"$TEST_ROOT/target.nix")" = true ]
+}
+
+@test "reset replaces a symlinked workspace without syncing into its destination" {
+  write_target true
+  export TMPDIR="$BATS_TEST_TMPDIR"
+  export OUTSIDE="$BATS_TEST_TMPDIR/outside"
+  mkdir "$OUTSIDE"
+  printf '%s\n' keep >"$OUTSIDE/sentinel"
+
+  run_mutation_test \
+    --operator boolean \
+    --test-command '
+      if [[ $NIX_MUTATION_ID == baseline ]]; then
+        work=$PWD
+        cd .. && mv "$work" "$work.previous" && ln -s "$OUTSIDE" "$work"
+      else
+        [[ $(<target.nix) == false ]]
+      fi'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$(<"$OUTSIDE/sentinel")" = keep ]
+  [ ! -e "$OUTSIDE/target.nix" ]
 }
 
 @test "logical and equality operators are listed independently" {

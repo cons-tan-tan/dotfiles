@@ -88,9 +88,7 @@ fn replacement_for(
     }
     if kind.group() == OperatorGroup::Boolean {
         let identifier = ast::Ident::cast(token.parent()?)?;
-        if !is_expression_identifier(&identifier)
-            || !is_unshadowed_boolean(&identifier, token.text())
-        {
+        if !is_expression_identifier(&identifier) || !boolean_names_are_unshadowed(&identifier) {
             return None;
         }
     }
@@ -136,31 +134,31 @@ fn is_expression_identifier(identifier: &ast::Ident) -> bool {
     }
 }
 
-fn is_unshadowed_boolean(identifier: &ast::Ident, name: &str) -> bool {
+fn boolean_names_are_unshadowed(identifier: &ast::Ident) -> bool {
     let identifier_range = identifier.syntax().text_range();
     for ancestor in identifier.syntax().ancestors().skip(1) {
         match ancestor.kind() {
             SyntaxKind::NODE_LAMBDA => {
                 let lambda = ast::Lambda::cast(ancestor).expect("kind checked");
-                if lambda.param().is_some_and(|param| param_binds(param, name)) {
+                if lambda.param().is_some_and(param_binds_boolean) {
                     return false;
                 }
             }
             SyntaxKind::NODE_LET_IN => {
                 let let_in = ast::LetIn::cast(ancestor).expect("kind checked");
-                if entries_bind(&let_in, name) {
+                if entries_bind_boolean(&let_in) {
                     return false;
                 }
             }
             SyntaxKind::NODE_LEGACY_LET => {
                 let legacy = ast::LegacyLet::cast(ancestor).expect("kind checked");
-                if entries_bind(&legacy, name) {
+                if entries_bind_boolean(&legacy) {
                     return false;
                 }
             }
             SyntaxKind::NODE_ATTR_SET => {
                 let attr_set = ast::AttrSet::cast(ancestor).expect("kind checked");
-                if attr_set.rec_token().is_some() && entries_bind(&attr_set, name) {
+                if attr_set.rec_token().is_some() && entries_bind_boolean(&attr_set) {
                     return false;
                 }
             }
@@ -181,51 +179,42 @@ fn is_unshadowed_boolean(identifier: &ast::Ident, name: &str) -> bool {
     true
 }
 
-fn param_binds(param: ast::Param, name: &str) -> bool {
+fn param_binds_boolean(param: ast::Param) -> bool {
     match param {
-        ast::Param::IdentParam(parameter) => parameter
-            .ident()
-            .is_some_and(|identifier| ident_is(&identifier, name)),
-        ast::Param::Pattern(pattern) => {
-            pattern.pat_entries().any(|entry| {
-                entry
-                    .ident()
-                    .is_some_and(|identifier| ident_is(&identifier, name))
-            }) || pattern
-                .pat_bind()
-                .and_then(|binding| binding.ident())
-                .is_some_and(|identifier| ident_is(&identifier, name))
-        }
+        ast::Param::IdentParam(parameter) => parameter.ident().is_some_and(is_boolean_name),
+        ast::Param::Pattern(pattern) => pattern
+            .pat_entries()
+            .filter_map(|entry| entry.ident())
+            .chain(pattern.pat_bind().and_then(|binding| binding.ident()))
+            .any(is_boolean_name),
     }
 }
 
-fn entries_bind(entries: &impl HasEntry, name: &str) -> bool {
-    entries.attrpath_values().any(|entry| {
-        entry
-            .attrpath()
-            .and_then(|path| path.attrs().next())
-            .is_some_and(|attribute| attr_may_bind(attribute, name))
-    }) || entries
-        .inherits()
-        .flat_map(|inherit| inherit.attrs())
-        .any(|attribute| attr_may_bind(attribute, name))
+fn entries_bind_boolean(entries: &impl HasEntry) -> bool {
+    entries
+        .attrpath_values()
+        .filter_map(|entry| entry.attrpath()?.attrs().next())
+        .chain(entries.inherits().flat_map(|inherit| inherit.attrs()))
+        .any(attr_may_bind_boolean)
 }
 
-fn attr_may_bind(attribute: ast::Attr, name: &str) -> bool {
+fn attr_may_bind_boolean(attribute: ast::Attr) -> bool {
     match attribute {
-        ast::Attr::Ident(identifier) => ident_is(&identifier, name),
+        ast::Attr::Ident(identifier) => is_boolean_name(identifier),
         ast::Attr::Str(string) => {
             let text = string.to_string();
-            text == format!("\"{name}\"") || text.contains("${") || text.contains('\\')
+            matches!(text.as_str(), "\"true\"" | "\"false\"")
+                || text.contains("${")
+                || text.contains('\\')
         }
         ast::Attr::Dynamic(_) => true,
     }
 }
 
-fn ident_is(identifier: &ast::Ident, name: &str) -> bool {
+fn is_boolean_name(identifier: ast::Ident) -> bool {
     identifier
         .ident_token()
-        .is_some_and(|token| token.text() == name)
+        .is_some_and(|token| matches!(token.text(), "true" | "false"))
 }
 
 pub(crate) fn hash(text: &str) -> String {
@@ -333,17 +322,26 @@ other = false; }"#;
     }
 
     #[test]
-    fn pattern_defaults_are_expressions_but_bound_names_are_not_booleans() {
-        let source = "{ true ? false, enabled ? true }: true";
-        assert_boolean_candidates(source, &[FALSE_TO_TRUE]);
+    fn unrelated_pattern_bindings_allow_boolean_defaults() {
+        let source = "{ enabled ? true, disabled ? false }: enabled";
+        assert_boolean_candidates(source, &[TRUE_TO_FALSE, FALSE_TO_TRUE]);
     }
 
     #[test]
     fn shadowed_boolean_names_are_excluded_conservatively() {
         for source in [
-            "let true = 7; in true",
-            "true: true",
-            "rec { true = 4; value = true; }",
+            "let true = 7; in [ true false ]",
+            "let false = 42; in [ true false ]",
+            "true: [ true false ]",
+            "false: [ true false ]",
+            "{ true ? false, enabled ? true }: true",
+            "{ false ? true, enabled ? false }: false",
+            "false@{ enabled ? true }: enabled",
+            "rec { true = 4; value = [ true false ]; }",
+            "rec { false = 4; value = [ true false ]; }",
+            r#"let "false" = 42; in true"#,
+            "let inherit (source) true; in false",
+            "rec { ${name} = 4; value = true; }",
             "with namespace; true",
         ] {
             assert_boolean_candidates(source, &[]);

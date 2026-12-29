@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -29,8 +30,10 @@ pub struct TestOutput {
 
 pub struct Workspace {
     _temporary: TempDir,
+    git_ceiling: OsString,
     snapshot: PathBuf,
     work: PathBuf,
+    git_local_vars: String,
 }
 
 impl Workspace {
@@ -46,23 +49,70 @@ impl Workspace {
         if temporary_path.starts_with(root) {
             return Err("temporary directory must be outside the repository root".to_owned());
         }
+        let git_ceiling = std::env::join_paths([&temporary_path]).map_err(|error| {
+            format!("cannot represent temporary directory in GIT_CEILING_DIRECTORIES: {error}")
+        })?;
 
-        let snapshot = temporary_path.join("snapshot");
-        let work = temporary_path.join("work");
-        fs::create_dir_all(&snapshot)
-            .and_then(|()| fs::create_dir_all(&work))
-            .map_err(|error| format!("could not initialize temporary workspace: {error}"))?;
-        rsync(root, &snapshot, false)?;
+        let vars = Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|error| format!("could not run git rev-parse: {error}"))?;
+        if !vars.status.success() {
+            return Err(format!(
+                "git rev-parse --local-env-vars failed: {}",
+                vars.status
+            ));
+        }
 
-        Ok(Self {
+        let workspace = Self {
             _temporary: temporary,
-            snapshot,
-            work,
-        })
+            git_ceiling,
+            snapshot: temporary_path.join("snapshot"),
+            work: temporary_path.join("work"),
+            git_local_vars: String::from_utf8(vars.stdout)
+                .map_err(|error| format!("invalid Git environment variable names: {error}"))?,
+        };
+        create_directory(&workspace.snapshot)?;
+        // A linked worktree's .git file points back to the caller's writable index.
+        if root
+            .join(".git")
+            .try_exists()
+            .map_err(|error| format!("could not inspect .git: {error}"))?
+        {
+            let status = workspace
+                .bash(include_str!("snapshot-git.sh"))
+                .arg("snapshot-git")
+                .arg(root)
+                .arg(&workspace.snapshot)
+                .status()
+                .map_err(|error| format!("could not run Git snapshot: {error}"))?;
+            if !status.success() {
+                return Err(format!("Git snapshot failed: {status}"));
+            }
+        }
+        copy_files(root, &workspace.snapshot, &["--exclude=/.git"])?;
+        Ok(workspace)
+    }
+
+    fn bash(&self, command: &str) -> Command {
+        let mut bash = Command::new("bash");
+        for name in self.git_local_vars.lines() {
+            bash.env_remove(name);
+        }
+        bash.arg("-c").arg(command);
+        bash
     }
 
     pub fn reset(&self) -> Result<(), String> {
-        rsync(&self.snapshot, &self.work, true)
+        // A previous test may have linked files or the work directory to the original tree.
+        if let Err(error) = fs::remove_dir_all(&self.work)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("could not remove previous workspace: {error}"));
+        }
+        create_directory(&self.work)?;
+        copy_files(&self.snapshot, &self.work, &[])
     }
 
     pub fn apply(&self, candidate: &Candidate) -> Result<PathBuf, String> {
@@ -92,11 +142,10 @@ impl Workspace {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(timeout_seconds))
             .ok_or_else(|| "test command timeout is too large".to_owned())?;
-        let mut command_process = Command::new("bash");
+        let mut command_process = self.bash(command);
         command_process
-            .arg("-c")
-            .arg(command)
             .current_dir(&self.work)
+            .env("GIT_CEILING_DIRECTORIES", &self.git_ceiling)
             .env("NIX_MUTATION_ID", mutation_id)
             .env("NIX_MUTATION_KIND", mutation_kind)
             .env("NIX_MUTATION_TARGET", target)
@@ -253,20 +302,30 @@ pub fn parses_with_nix(path: &Path) -> Result<bool, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|status| status.success())
         .map_err(|error| format!("could not run nix-instantiate: {error}"))
+        .and_then(nix_parse_result)
 }
 
-fn rsync(source: &Path, destination: &Path, delete: bool) -> Result<(), String> {
-    let mut command = Command::new("rsync");
-    command.arg("--archive");
-    if delete {
-        // Mutations can preserve both file size and mtime.
-        command.args(["--delete", "--checksum"]);
+fn nix_parse_result(status: ExitStatus) -> Result<bool, String> {
+    match status.code() {
+        Some(code) => Ok(code == 0),
+        None => Err(format!("nix-instantiate terminated unexpectedly: {status}")),
     }
-    command.arg(source.join("."));
-    command.arg(destination.join("."));
-    let status = command
+}
+
+fn create_directory(destination: &Path) -> Result<(), String> {
+    fs::create_dir(destination)
+        .map_err(|error| format!("could not initialize temporary workspace: {error}"))
+}
+
+fn copy_files(source: &Path, destination: &Path, options: &[&str]) -> Result<(), String> {
+    let status = Command::new("rsync")
+        .arg("--archive")
+        // Reset and cleanup need write access to copied directories to unlink their contents.
+        .arg("--chmod=Du+w")
+        .args(options)
+        .arg(source.join("."))
+        .arg(destination.join("."))
         .status()
         .map_err(|error| format!("could not run rsync: {error}"))?;
     if !status.success() {
@@ -362,4 +421,24 @@ fn join_reader(
     reader
         .join()
         .map_err(|_| format!("test command {stream} reader panicked"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn parser_exit_codes_distinguish_success_from_invalid_syntax() {
+        assert_eq!(nix_parse_result(ExitStatus::from_raw(0)), Ok(true));
+        assert_eq!(nix_parse_result(ExitStatus::from_raw(1 << 8)), Ok(false));
+    }
+
+    #[test]
+    fn interrupted_parser_reports_a_runner_error() {
+        let status = ExitStatus::from_raw(libc::SIGTERM);
+        let error = nix_parse_result(status).unwrap_err();
+        assert!(error.contains("nix-instantiate"), "{error}");
+        assert!(error.contains(&status.to_string()), "{error}");
+    }
 }
