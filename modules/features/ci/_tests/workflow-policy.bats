@@ -354,6 +354,8 @@ YAML
       and .env.HESTIA_ATTR_PREFIX == "lib.hestiaJobs.ci.${{ inputs.system }}"
       and $evaluate[0].with.flake == ".#${{ env.HESTIA_ATTR_PREFIX }}"
       and $evaluate[0].with."attr-prefix" == "${{ env.HESTIA_ATTR_PREFIX }}"
+      and (($evaluate[0].with."runner-map" // "") | split("\n")
+        | any_c(. == "aarch64-darwin=macos-latest"))
       and ($evaluate[0].with."nix-eval-jobs"
         == "python3 modules/features/ci/_scripts/capture_hestia_eval.py")
       and ($validate | length) == 1
