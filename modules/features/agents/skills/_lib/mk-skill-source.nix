@@ -35,10 +35,7 @@ pkgs.runCommandLocal "skill-${name}"
     inherit manifest;
     passAsFile = [ "manifest" ];
     skillRoot = definition.root;
-    nativeBuildInputs = [
-      (lib.getBin pkgs.buildPackages.nix)
-      pkgs.buildPackages.yq-go
-    ];
+    nativeBuildInputs = [ (lib.getBin pkgs.buildPackages.nix) ];
   }
   ''
     set -euo pipefail
@@ -55,9 +52,7 @@ pkgs.runCommandLocal "skill-${name}"
       --file ${compilerPath}/_lib/render-skill.nix \
       output \
       --argstr manifestPath "$manifestPath" \
-      --argstr libPath ${libPath} \
-      --argstr policyPath ${compilerPath}/_data/policy.nix \
-      --argstr skillPolicyPath ${compilerPath}/_lib/skill-policy.nix
+      --argstr libPath ${libPath}
 
     cp -rL --no-preserve=mode "$skillRoot" "$out"
     cp -rL --no-preserve=mode "$rendered/." "$out/"
@@ -66,7 +61,7 @@ pkgs.runCommandLocal "skill-${name}"
       touch "$out/agents/openai.yaml"
       # Codex does not expand YAML merge keys. Resolve aliases before replacing
       # policy so shared anchors keep their original values elsewhere.
-      yq --yaml-fix-merge-anchor-to-spec=true -i \
+      ${lib.getExe' pkgs.buildPackages.yq-go "yq"} --yaml-fix-merge-anchor-to-spec=true -i \
         'explode(.) | . + {"policy": ((.policy // {}) * {"allow_implicit_invocation": false})}' \
         "$out/agents/openai.yaml"
     ''}
