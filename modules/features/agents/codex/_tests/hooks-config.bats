@@ -72,6 +72,25 @@ run_reconcile() {
   assert_cleaned_up
 }
 
+assert_late_save_preserved() {
+  CODEX_HOOKS_TEST_SAVE_TARGET="$TARGET" run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  [ "$status" -eq 1 ]
+  [[ $output == *'codex-config-reconcile: config changed during reconciliation'* ]]
+  [[ $output != *'saved during validation'* ]]
+  printf 'preserved = "saved during validation"\n' | cmp - "$TARGET"
+  assert_cleaned_up
+}
+
+@test "a runtime edit during schema validation survives reconciliation" {
+  printf 'preserved = "initial"\n' > "$TARGET"
+  assert_late_save_preserved
+}
+
+@test "a runtime config created during schema validation survives first activation" {
+  [ ! -e "$TARGET" ]
+  assert_late_save_preserved
+}
+
 @test "hook inspection failure preserves the target and removes both temporary directories" {
   printf 'preserved = "before failure"\n' > "$TARGET"
   cp "$TARGET" "$BATS_TEST_TMPDIR/before.toml"
