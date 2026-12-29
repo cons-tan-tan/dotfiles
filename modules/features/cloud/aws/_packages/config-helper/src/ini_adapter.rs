@@ -9,7 +9,7 @@ use crate::error::{AppError, Result};
 const LOGIN_SESSION_KEY: &str = "login_session";
 
 #[derive(Debug)]
-struct EntryData {
+struct LoginSession {
     value: String,
     index: usize,
 }
@@ -17,7 +17,7 @@ struct EntryData {
 #[derive(Debug)]
 struct Profile {
     raw_name: String,
-    entries: BTreeMap<String, EntryData>,
+    login_session: Option<LoginSession>,
 }
 
 type Profiles = BTreeMap<String, Profile>;
@@ -41,7 +41,7 @@ fn parse_document(source: &str) -> Result<Profiles> {
     }
     let file = File::cast(parsed.syntax())
         .ok_or_else(|| AppError::new("aws-config-helper: parser did not return an INI file"))?;
-    collect_entries(file.preamble_entries(), "preamble")?;
+    validate_entries(file.preamble_entries(), "preamble")?;
     let mut section_names = BTreeSet::new();
     let mut profiles = Profiles::new();
     for section in file.sections() {
@@ -54,7 +54,7 @@ fn parse_document(source: &str) -> Result<Profiles> {
                 "aws-config-helper: duplicate section [{raw_name}]"
             )));
         }
-        let entries = collect_entries(section.entries(), &format!("section [{raw_name}]"))?;
+        let login_session = validate_entries(section.entries(), &format!("section [{raw_name}]"))?;
         let Some(logical) = logical_profile(&raw_name)? else {
             continue;
         };
@@ -64,7 +64,13 @@ fn parse_document(source: &str) -> Result<Profiles> {
                 previous.raw_name
             )));
         }
-        profiles.insert(logical, Profile { raw_name, entries });
+        profiles.insert(
+            logical,
+            Profile {
+                raw_name,
+                login_session,
+            },
+        );
     }
     Ok(profiles)
 }
@@ -73,11 +79,12 @@ pub fn validate(source: &str) -> Result<()> {
     parse_document(source).map(|_| ())
 }
 
-fn collect_entries(
+fn validate_entries(
     entries: impl Iterator<Item = Entry>,
     location: &str,
-) -> Result<BTreeMap<String, EntryData>> {
-    let mut collected = BTreeMap::new();
+) -> Result<Option<LoginSession>> {
+    let mut keys = BTreeSet::new();
+    let mut login_session = None;
     // The editor indexes all entries, including indented children.
     for (index, entry) in entries.enumerate() {
         if is_indented(&entry) {
@@ -92,16 +99,17 @@ fn collect_entries(
                 "aws-config-helper: key {key} in {location} has no value"
             ))
         })?;
-        if collected
-            .insert(normalized, EntryData { value, index })
-            .is_some()
-        {
+        let is_login_session = normalized == LOGIN_SESSION_KEY;
+        if !keys.insert(normalized) {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate top-level key {key} in {location}"
             )));
         }
+        if is_login_session {
+            login_session = Some(LoginSession { value, index });
+        }
     }
-    Ok(collected)
+    Ok(login_session)
 }
 
 fn is_indented(entry: &Entry) -> bool {
@@ -193,7 +201,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
     for (logical, section) in managed {
         let session = current_profiles
             .get(&logical)
-            .and_then(|profile| profile.entries.get(LOGIN_SESSION_KEY));
+            .and_then(|profile| profile.login_session.as_ref());
         if let Some(session) = session
             && !session.value.is_empty()
         {
@@ -210,7 +218,7 @@ fn set_login_session(
     value: &str,
 ) -> Result<()> {
     validate_component("value", value)?;
-    if let Some(existing) = section.entries.get(LOGIN_SESSION_KEY) {
+    if let Some(existing) = &section.login_session {
         if existing.value == value {
             return Ok(());
         }
@@ -232,7 +240,7 @@ fn set_login_session(
     let profiles = parse_document(source)?;
     let actual = profiles
         .get(logical)
-        .and_then(|section| section.entries.get(LOGIN_SESSION_KEY));
+        .and_then(|section| section.login_session.as_ref());
     if actual.is_none_or(|entry| entry.value != value) {
         return Err(AppError::new(
             "aws-config-helper: edited value did not round-trip through the INI parser",
