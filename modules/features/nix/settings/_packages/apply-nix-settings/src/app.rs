@@ -94,7 +94,7 @@ pub fn execute(
     stderr: &mut dyn Write,
     runtime: &mut dyn Runtime,
 ) -> Result<u8> {
-    let Some(change) = pending_change(config, &config.target)? else {
+    let Some(change) = preflight(config)? else {
         return report_up_to_date(&config.target, stdout);
     };
     if options.check {
@@ -113,6 +113,7 @@ pub fn execute(
         print_diff(&change, &config.target, stdout)?;
         return Ok(0);
     }
+    drop(change);
 
     if runtime.needs_elevation(&config.target)? && !config.elevated {
         runtime.ensure_sudo(&config.sudo)?;
@@ -121,10 +122,11 @@ pub fn execute(
 
     runtime.before_lock();
     let lock = filesystem::TargetLock::acquire(&config.target)?;
-    let Some(change) = pending_change(config, lock.target())? else {
+    let snippet = validated_snippet(config, lock.target())?;
+    let Some(desired) = render_change(lock.target(), lock.current(), &snippet)? else {
         return report_up_to_date(&config.target, stdout);
     };
-    lock.replace(&change.desired)?;
+    lock.replace(&desired)?;
     write_line(
         stdout,
         &format!("apply-nix-settings: wrote {}", config.target.display()),
@@ -134,19 +136,29 @@ pub fn execute(
     Ok(0)
 }
 
-fn pending_change(config: &Config, target: &Path) -> Result<Option<Change>> {
+fn preflight(config: &Config) -> Result<Option<Change>> {
+    let snippet = validated_snippet(config, &config.target)?;
+    let current = filesystem::read_target(&config.target)?;
+    Ok(render_change(&config.target, &current, &snippet)?
+        .map(|desired| Change { current, desired }))
+}
+
+fn validated_snippet(config: &Config, target: &Path) -> Result<Vec<u8>> {
     let snippet = filesystem::read_snippet(&config.snippet)?;
-    if config.include_required() {
-        include::validate(&config.nix_conf, target)?;
+    if let Some(nix_conf) = &config.nix_conf {
+        include::validate(nix_conf, target)?;
     }
-    let current = filesystem::read_target(target)?;
-    let desired = managed_block::render_desired(&current, &snippet).map_err(|error| {
+    Ok(snippet)
+}
+
+fn render_change(target: &Path, current: &[u8], snippet: &[u8]) -> Result<Option<Vec<u8>>> {
+    let desired = managed_block::render_desired(current, snippet).map_err(|error| {
         AppError::new(format!(
             "apply-nix-settings: malformed managed block in {}: {error}",
             target.display()
         ))
     })?;
-    Ok((current != desired).then_some(Change { current, desired }))
+    Ok((current != desired).then_some(desired))
 }
 
 fn report_up_to_date(target: &Path, stdout: &mut dyn Write) -> Result<u8> {

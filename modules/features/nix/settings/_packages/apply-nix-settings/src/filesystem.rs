@@ -1,13 +1,20 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, Result};
 
+#[derive(Default, Eq, PartialEq)]
+struct Snapshot {
+    bytes: Vec<u8>,
+    mode: Option<u32>,
+}
+
 pub struct TargetLock {
     target: PathBuf,
     directory: PathBuf,
+    current: Snapshot,
     _lock: File,
 }
 
@@ -55,11 +62,12 @@ impl TargetLock {
             .map_err(|error| AppError::io("set lock mode on", &lock_path, error))?;
         lock.lock()
             .map_err(|error| AppError::io("lock", &lock_path, error))?;
-        validate_target(&target)?;
+        let current = read_snapshot(&target)?;
 
         Ok(Self {
             target,
             directory,
+            current,
             _lock: lock,
         })
     }
@@ -68,8 +76,19 @@ impl TargetLock {
         &self.target
     }
 
+    pub fn current(&self) -> &[u8] {
+        &self.current.bytes
+    }
+
     pub fn replace(&self, content: &[u8]) -> Result<()> {
-        atomic_replace_with_hook(&self.target, &self.directory, content, |_| Ok(()))
+        atomic_replace_with_hook(self, content, |_| Ok(()))
+    }
+
+    fn conflict(&self) -> AppError {
+        AppError::new(format!(
+            "apply-nix-settings: target changed during update: {}",
+            self.target.display()
+        ))
     }
 }
 
@@ -80,25 +99,55 @@ pub(crate) fn parent_or_current(path: &Path) -> &Path {
 }
 
 pub fn read_target(path: &Path) -> Result<Vec<u8>> {
+    Ok(read_snapshot(path)?.bytes)
+}
+
+fn validate_target(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() {
-                return Err(AppError::new(format!(
-                    "apply-nix-settings: target must not be a symlink: {}",
-                    path.display()
-                )));
-            }
-            if !metadata.is_file() {
-                return Err(AppError::new(format!(
-                    "apply-nix-settings: target is not a regular file: {}",
-                    path.display()
-                )));
-            }
-            fs::read(path).map_err(|error| AppError::io("read target", path, error))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(metadata) => validate_target_type(path, &metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(AppError::io("inspect target", path, error)),
     }
+}
+
+fn validate_target_type(path: &Path, metadata: &fs::Metadata) -> Result<()> {
+    if metadata.file_type().is_symlink() {
+        return Err(AppError::new(format!(
+            "apply-nix-settings: target must not be a symlink: {}",
+            path.display()
+        )));
+    }
+    if !metadata.is_file() {
+        return Err(AppError::new(format!(
+            "apply-nix-settings: target is not a regular file: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn read_snapshot(path: &Path) -> Result<Snapshot> {
+    validate_target(path)?;
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Snapshot::default()),
+        Err(error) => return Err(AppError::io("read target", path, error)),
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|error| AppError::io("inspect target", path, error))?;
+    validate_target_type(path, &metadata)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| AppError::io("read target", path, error))?;
+    Ok(Snapshot {
+        bytes,
+        mode: Some(metadata.mode() & 0o7777),
+    })
 }
 
 pub fn read_snippet(path: &Path) -> Result<Vec<u8>> {
@@ -117,11 +166,6 @@ pub fn read_snippet(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| AppError::io("read snippet", path, error))
 }
 
-fn validate_target(path: &Path) -> Result<()> {
-    let _ = read_target(path)?;
-    Ok(())
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AtomicStage {
     Write,
@@ -130,11 +174,12 @@ enum AtomicStage {
 }
 
 fn atomic_replace_with_hook(
-    target: &Path,
-    directory: &Path,
+    lock: &TargetLock,
     content: &[u8],
     mut hook: impl FnMut(AtomicStage) -> io::Result<()>,
 ) -> Result<()> {
+    let target = lock.target();
+    let directory = &lock.directory;
     let mut temporary = tempfile::Builder::new()
         .prefix(".apply-nix-settings.tmp.")
         .tempfile_in(directory)
@@ -164,9 +209,19 @@ fn atomic_replace_with_hook(
         .map_err(|error| AppError::io("sync target mode for", target, error))?;
     hook(AtomicStage::Rename)
         .map_err(|error| AppError::io("rename temporary file for", target, error))?;
-    temporary
-        .persist(target)
-        .map_err(|error| AppError::io("rename temporary file for", target, error.error))?;
+    if lock.current.mode.is_some() {
+        // Other editors may not take our lock. Recheck as late as possible.
+        if read_snapshot(target)? != lock.current {
+            return Err(lock.conflict());
+        }
+        temporary.persist(target)
+    } else {
+        temporary.persist_noclobber(target)
+    }
+    .map_err(|error| match error.error.kind() {
+        io::ErrorKind::AlreadyExists => lock.conflict(),
+        _ => AppError::io("rename temporary file for", target, error.error),
+    })?;
     sync_directory(directory)?;
     Ok(())
 }
@@ -191,7 +246,7 @@ fn sync_directory(directory: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::fs::symlink;
     use std::process::{Command, Stdio};
     use std::sync::{Arc, Barrier, mpsc};
     use std::thread;
@@ -297,6 +352,16 @@ mod tests {
         assert!(TargetLock::acquire(&directory).is_err());
     }
 
+    fn assert_no_temporary_files(directory: &Path) {
+        assert!(fs::read_dir(directory).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".apply-nix-settings.tmp.")
+        }));
+    }
+
     #[test]
     fn injected_failures_preserve_target_and_remove_temporary_files() {
         for stage in [AtomicStage::Write, AtomicStage::Sync, AtomicStage::Rename] {
@@ -304,7 +369,8 @@ mod tests {
             let target = work.path().join("nix.custom.conf");
             fs::write(&target, b"old").unwrap();
             fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-            let result = atomic_replace_with_hook(&target, work.path(), b"new", |current| {
+            let lock = TargetLock::acquire(&target).unwrap();
+            let result = atomic_replace_with_hook(&lock, b"new", |current| {
                 if current == stage {
                     Err(io::Error::other("injected failure"))
                 } else {
@@ -314,13 +380,56 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(fs::read(&target).unwrap(), b"old");
             assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
-            assert!(fs::read_dir(work.path()).unwrap().all(|entry| {
-                !entry
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(".apply-nix-settings.tmp.")
-            }));
+            assert_no_temporary_files(work.path());
+        }
+    }
+
+    #[test]
+    fn concurrent_target_changes_abort_publication() {
+        for (initial, external) in [
+            (Some("original"), Some(("external", 0o600))),
+            (Some(""), None),
+            (None, Some(("", 0o600))),
+            (Some("old"), Some(("old", 0o644))),
+            #[cfg(target_os = "linux")]
+            (Some("old"), Some(("old", 0o1600))),
+        ] {
+            let work = tempdir().unwrap();
+            let target = work.path().join("nix.custom.conf");
+            if let Some(value) = initial {
+                fs::write(&target, value).unwrap();
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let lock = TargetLock::acquire(&target).unwrap();
+            let error = atomic_replace_with_hook(&lock, b"new", |stage| {
+                if stage != AtomicStage::Rename {
+                    return Ok(());
+                }
+                if let Some((value, mode)) = external {
+                    if initial != Some(value) {
+                        fs::write(&target, value)?;
+                    }
+                    fs::set_permissions(&target, fs::Permissions::from_mode(mode))
+                } else {
+                    fs::remove_file(&target)
+                }
+            })
+            .unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "apply-nix-settings: target changed during update: {}",
+                    lock.target().display()
+                )
+            );
+            if let Some((value, mode)) = external {
+                assert_eq!(fs::read_to_string(&target).unwrap(), value);
+                assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, mode);
+            } else {
+                assert!(!target.try_exists().unwrap());
+            }
+            assert_no_temporary_files(work.path());
         }
     }
 
@@ -342,13 +451,13 @@ mod tests {
         let waiting_target = target.clone();
         let waiting = thread::spawn(move || {
             let lock = TargetLock::acquire(&waiting_target).unwrap();
-            read_target(lock.target()).unwrap()
+            assert_eq!(lock.current(), b"new");
         });
         thread::yield_now();
         fs::write(&target, b"new").unwrap();
         holder.unlock().unwrap();
 
-        assert_eq!(waiting.join().unwrap(), b"new");
+        waiting.join().unwrap();
     }
 
     #[test]
@@ -427,8 +536,7 @@ mod tests {
             writers.push(thread::spawn(move || {
                 barrier.wait();
                 let lock = TargetLock::acquire(&target).unwrap();
-                let current = read_target(lock.target()).unwrap();
-                let desired = managed_block::render_desired(&current, &snippet).unwrap();
+                let desired = managed_block::render_desired(lock.current(), &snippet).unwrap();
                 lock.replace(&desired).unwrap();
             }));
         }

@@ -11,8 +11,7 @@ const DEFAULT_SUDO: &str = "/usr/bin/sudo";
 #[derive(Clone, Debug)]
 pub struct Config {
     pub target: PathBuf,
-    pub nix_conf: PathBuf,
-    pub nix_conf_explicit: bool,
+    pub nix_conf: Option<PathBuf>,
     pub snippet: PathBuf,
     pub sudo: PathBuf,
     pub elevated: bool,
@@ -23,11 +22,8 @@ impl Config {
         let target = nonempty_environment("APPLY_NIX_SETTINGS_CONF")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_TARGET));
-        let explicit_nix_conf = nonempty_environment("APPLY_NIX_SETTINGS_NIX_CONF");
-        let nix_conf_explicit = explicit_nix_conf.is_some();
-        let nix_conf = explicit_nix_conf
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_NIX_CONF));
+        let nix_conf =
+            resolve_nix_conf(&target, nonempty_environment("APPLY_NIX_SETTINGS_NIX_CONF"));
         let snippet = nonempty_environment("APPLY_NIX_SETTINGS_SNIPPET")
             .map(PathBuf::from)
             .ok_or_else(|| {
@@ -40,25 +36,33 @@ impl Config {
         Ok(Self {
             target,
             nix_conf,
-            nix_conf_explicit,
             snippet,
             sudo,
             elevated,
         })
     }
 
-    pub fn include_required(&self) -> bool {
-        self.target == Path::new(DEFAULT_TARGET) || self.nix_conf_explicit
-    }
-
     pub fn sudo_assignments(&self) -> Vec<OsString> {
-        vec![
+        let mut assignments = vec![
             assignment("APPLY_NIX_SETTINGS_ELEVATED", "1"),
-            assignment("APPLY_NIX_SETTINGS_CONF", self.target.as_os_str()),
-            assignment("APPLY_NIX_SETTINGS_NIX_CONF", self.nix_conf.as_os_str()),
-            assignment("APPLY_NIX_SETTINGS_SNIPPET", self.snippet.as_os_str()),
-            assignment("APPLY_NIX_SETTINGS_SUDO", self.sudo.as_os_str()),
-        ]
+            assignment("APPLY_NIX_SETTINGS_CONF", &self.target),
+        ];
+        if let Some(nix_conf) = &self.nix_conf {
+            assignments.push(assignment("APPLY_NIX_SETTINGS_NIX_CONF", nix_conf));
+        }
+        assignments.extend([
+            assignment("APPLY_NIX_SETTINGS_SNIPPET", &self.snippet),
+            assignment("APPLY_NIX_SETTINGS_SUDO", &self.sudo),
+        ]);
+        assignments
+    }
+}
+
+fn resolve_nix_conf(target: &Path, explicit: Option<OsString>) -> Option<PathBuf> {
+    match explicit {
+        Some(path) => Some(path.into()),
+        None if target == Path::new(DEFAULT_TARGET) => Some(DEFAULT_NIX_CONF.into()),
+        None => None,
     }
 }
 
@@ -71,4 +75,22 @@ fn assignment(name: &str, value: impl AsRef<std::ffi::OsStr>) -> OsString {
     assignment.push("=");
     assignment.push(value);
     assignment
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_target_requires_the_default_or_explicit_nix_conf() {
+        let target = Path::new(DEFAULT_TARGET);
+        assert_eq!(
+            resolve_nix_conf(target, None),
+            Some(DEFAULT_NIX_CONF.into())
+        );
+        assert_eq!(
+            resolve_nix_conf(target, Some("alternate.conf".into())),
+            Some("alternate.conf".into())
+        );
+    }
 }
