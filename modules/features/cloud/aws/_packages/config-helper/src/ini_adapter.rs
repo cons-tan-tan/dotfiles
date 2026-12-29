@@ -181,7 +181,7 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
                 "aws-config-helper: managed section [{raw_section}] does not match the baseline"
             )));
         }
-        if managed.insert(logical.clone(), raw_section).is_some() {
+        if managed.insert(logical.clone(), baseline_section).is_some() {
             return Err(AppError::new(format!(
                 "aws-config-helper: duplicate managed profile {logical}"
             )));
@@ -189,65 +189,50 @@ pub fn reconcile(baseline: &str, current: &str, managed_sections: &[String]) -> 
     }
 
     let mut output = baseline.to_string();
-    for (logical, raw_section) in managed {
+    // Each section is edited at most once, so its baseline entry indices stay valid.
+    for (logical, section) in managed {
         let session = current_profiles
             .get(&logical)
             .and_then(|profile| profile.entries.get(LOGIN_SESSION_KEY));
         if let Some(session) = session
             && !session.value.is_empty()
         {
-            output = set_profile_value(
-                &output,
-                &logical,
-                raw_section,
-                LOGIN_SESSION_KEY,
-                &session.value,
-            )?;
+            set_login_session(&mut output, &logical, section, &session.value)?;
         }
     }
     Ok(output)
 }
 
-fn set_profile_value(
-    source: &str,
+fn set_login_session(
+    source: &mut String,
     logical: &str,
-    raw_section: &str,
-    key: &str,
+    section: &Profile,
     value: &str,
-) -> Result<String> {
-    validate_component("section name", raw_section)?;
-    validate_component("key", key)?;
+) -> Result<()> {
     validate_component("value", value)?;
-    let profiles = parse_document(source)?;
-    if let Some(section) = profiles.get(logical) {
-        if let Some(existing) = section.entries.get(&key.to_ascii_lowercase()) {
-            if existing.value == value {
-                return Ok(source.to_string());
-            }
-            let options = parse_options();
-            let editor = Editor::with_parse_options(source, &options);
-            let entries = editor.section(&section.raw_name).entries_mut();
-            let entry = entries.get(existing.index).ok_or_else(|| {
-                AppError::new(format!(
-                    "aws-config-helper: entry position changed in section [{}]",
-                    section.raw_name
-                ))
-            })?;
-            entry.set_value(value);
-            let output = editor.finish();
-            verify_value(&output, logical, key, value)?;
-            return Ok(output);
+    if let Some(existing) = section.entries.get(LOGIN_SESSION_KEY) {
+        if existing.value == value {
+            return Ok(());
         }
-        return insert_entry(source, &section.raw_name, logical, key, value);
+        let options = parse_options();
+        let editor = Editor::with_parse_options(source, &options);
+        let entries = editor.section(&section.raw_name).entries_mut();
+        let entry = entries.get(existing.index).ok_or_else(|| {
+            AppError::new(format!(
+                "aws-config-helper: entry position changed in section [{}]",
+                section.raw_name
+            ))
+        })?;
+        entry.set_value(value);
+        *source = editor.finish();
+    } else {
+        insert_login_session(source, &section.raw_name, value)?;
     }
-    append_section(source, raw_section, logical, key, value)
-}
 
-fn verify_value(source: &str, logical: &str, key: &str, value: &str) -> Result<()> {
     let profiles = parse_document(source)?;
     let actual = profiles
         .get(logical)
-        .and_then(|section| section.entries.get(&key.to_ascii_lowercase()));
+        .and_then(|section| section.entries.get(LOGIN_SESSION_KEY));
     if actual.is_none_or(|entry| entry.value != value) {
         return Err(AppError::new(
             "aws-config-helper: edited value did not round-trip through the INI parser",
@@ -256,13 +241,7 @@ fn verify_value(source: &str, logical: &str, key: &str, value: &str) -> Result<(
     Ok(())
 }
 
-fn insert_entry(
-    source: &str,
-    raw_section: &str,
-    logical: &str,
-    key: &str,
-    value: &str,
-) -> Result<String> {
+fn insert_login_session(source: &mut String, raw_section: &str, value: &str) -> Result<()> {
     let parsed = parse_with(source, &parse_options());
     let root = parsed.syntax();
     let file = File::cast(root.clone())
@@ -295,48 +274,12 @@ fn insert_entry(
         .last_token()
         .is_none_or(|token| token.kind() != SyntaxKind::NEWLINE);
     let eol = preferred_eol(section.syntax(), &root);
-    let mut insertion = String::new();
-    if needs_newline {
-        insertion.push_str(eol);
-    }
-    insertion.push_str(key);
-    insertion.push_str(" = ");
-    insertion.push_str(value);
-    insertion.push_str(eol);
-    let mut output = source.to_string();
-    output.insert_str(offset, &insertion);
-    verify_value(&output, logical, key, value)?;
-    Ok(output)
-}
-
-fn append_section(
-    source: &str,
-    raw_section: &str,
-    logical: &str,
-    key: &str,
-    value: &str,
-) -> Result<String> {
-    if logical_profile(raw_section)?.as_deref() != Some(logical) {
-        return Err(AppError::new(format!(
-            "aws-config-helper: section [{raw_section}] does not identify profile {logical}"
-        )));
-    }
-    let parsed = parse_with(source, &parse_options());
-    let root = parsed.syntax();
-    let eol = preferred_eol(&root, &root);
-    let separator = section_separator(&root, source, eol);
-    let mut output = source.to_string();
-    output.push_str(&separator);
-    output.push('[');
-    output.push_str(raw_section);
-    output.push(']');
-    output.push_str(eol);
-    output.push_str(key);
-    output.push_str(" = ");
-    output.push_str(value);
-    output.push_str(eol);
-    verify_value(&output, logical, key, value)?;
-    Ok(output)
+    let prefix = if needs_newline { eol } else { "" };
+    source.insert_str(
+        offset,
+        &format!("{prefix}{LOGIN_SESSION_KEY} = {value}{eol}"),
+    );
+    Ok(())
 }
 
 fn preferred_eol(primary: &SyntaxNode, fallback: &SyntaxNode) -> &'static str {
@@ -357,25 +300,6 @@ fn preferred_eol(primary: &SyntaxNode, fallback: &SyntaxNode) -> &'static str {
     }
 }
 
-fn section_separator(root: &SyntaxNode, source: &str, eol: &str) -> String {
-    if source.is_empty() {
-        return String::new();
-    }
-    let last_line = match root.last_child() {
-        Some(node) if node.kind() == SyntaxKind::SECTION => node.last_child(),
-        other => other,
-    };
-    let terminated = root
-        .last_token()
-        .is_some_and(|token| token.kind() == SyntaxKind::NEWLINE);
-    let blank = last_line.is_some_and(|node| node.kind() == SyntaxKind::BLANK_LINE);
-    match (blank, terminated) {
-        (true, true) => String::new(),
-        (true, false) | (false, true) => eol.to_string(),
-        (false, false) => format!("{eol}{eol}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,15 +307,13 @@ mod tests {
     #[test]
     fn unchanged_documents_round_trip_all_newline_styles() {
         for source in [
-            "[profile test]\nregion = one\n",
-            "[profile test]\r\nregion = one\r\n",
-            "[profile test]\rregion = one\r",
-            "[profile test]\nregion = one",
+            "[profile test]\nlogin_session = one\n",
+            "[profile test]\r\nlogin_session = one\r\n",
+            "[profile test]\rlogin_session = one\r",
+            "[profile test]\nlogin_session = one",
         ] {
-            let profiles = parse_document(source).unwrap();
-            assert_eq!(profiles["test"].entries["region"].value, "one");
             assert_eq!(
-                set_profile_value(source, "test", "profile test", "region", "one").unwrap(),
+                reconcile(source, source, &["profile test".into()]).unwrap(),
                 source
             );
         }
@@ -406,60 +328,48 @@ mod tests {
             "  login_session = nested\r\n",
             "login_session = old-session # note\r\n",
         );
-        let output = set_profile_value(
-            source,
-            "with space",
-            "profile \"with space\"",
-            LOGIN_SESSION_KEY,
-            "new-session",
-        )
-        .unwrap();
+        let current = "[profile \"with space\"]\nlogin_session = new-session\n";
+        let output = reconcile(source, current, &["profile \"with space\"".into()]).unwrap();
 
-        assert!(output.contains("  login_session = nested\r\n"));
-        assert!(output.contains("login_session = new-session # note\r\n"));
-        assert!(output.contains("region: old   ; keep\r\n"));
+        assert_eq!(output, source.replace("old-session", "new-session"));
     }
 
     #[test]
     fn insertion_uses_the_section_newline_and_keeps_existing_bytes() {
+        let current = "[profile test]\nlogin_session = session\n";
         for (eol, terminated) in [("\n", true), ("\r\n", true), ("\r", true), ("\r\n", false)] {
             let source = if terminated {
                 format!("[profile test]{eol}region = one{eol}")
             } else {
                 format!("[profile test]{eol}region = one")
             };
-            let output = set_profile_value(
-                &source,
-                "test",
-                "profile test",
-                LOGIN_SESSION_KEY,
-                "session",
-            )
-            .unwrap();
-            assert!(output.starts_with(&source));
-            assert!(output.ends_with(&format!("{eol}login_session = session{eol}")));
+            let output = reconcile(&source, current, &["profile test".into()]).unwrap();
+            assert_eq!(
+                output,
+                format!("[profile test]{eol}region = one{eol}login_session = session{eol}")
+            );
         }
     }
 
     #[test]
-    fn missing_section_uses_the_file_newline_and_a_single_blank_line() {
-        for eol in ["\n", "\r\n", "\r"] {
-            let source = format!("[profile first]{eol}region = one{eol}");
-            let output = set_profile_value(
-                &source,
-                "second",
-                "profile second",
-                LOGIN_SESSION_KEY,
-                "session",
-            )
-            .unwrap();
-            assert_eq!(
-                output,
-                format!(
-                    "[profile first]{eol}region = one{eol}{eol}[profile second]{eol}login_session = session{eol}"
-                )
-            );
-        }
+    fn managed_profile_must_exist_in_the_baseline() {
+        let baseline = "[profile first]\nregion = one\n";
+        let current = "[profile second]\nlogin_session = session\n";
+        let error = reconcile(baseline, current, &["profile second".into()]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "aws-config-helper: managed profile second is absent from the baseline"
+        );
+    }
+
+    #[test]
+    fn duplicate_managed_profiles_are_rejected() {
+        let managed = ["default".into(), "default".into()];
+        let error = reconcile("[default]\n", "", &managed).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "aws-config-helper: duplicate managed profile default"
+        );
     }
 
     #[test]
@@ -493,17 +403,22 @@ mod tests {
     #[test]
     fn reconcile_inserts_and_updates_sessions_in_separate_profiles() {
         let baseline = concat!(
+            "[profile unmanaged]\nlogin_session = keep\n\n",
             "[default]\nregion = one\n\n",
             "[profile dev]\ns3 =\n  login_session = nested\n",
             "LOGIN_SESSION = old # keep\n",
         );
-        let current =
-            "[default]\nlogin_session = first\n[profile \"dev\"]\nlogin_session = second\n";
+        let current = concat!(
+            "[default]\nlogin_session = first\n",
+            "[profile \"dev\"]\nlogin_session = second\n",
+            "[profile unmanaged]\nlogin_session = ignore\n",
+        );
         let managed = ["profile dev".to_string(), "default".to_string()];
         let output = reconcile(baseline, current, &managed).unwrap();
         assert_eq!(
             output,
             concat!(
+                "[profile unmanaged]\nlogin_session = keep\n\n",
                 "[default]\nregion = one\nlogin_session = first\n\n",
                 "[profile dev]\ns3 =\n  login_session = nested\n",
                 "LOGIN_SESSION = second # keep\n",
@@ -514,9 +429,13 @@ mod tests {
 
     #[test]
     fn bom_and_inline_comment_are_preserved() {
-        let source = "\u{FEFF}[profile test]\nregion = one ; keep\n";
-        let output = set_profile_value(source, "test", "profile test", "region", "two").unwrap();
-        assert_eq!(output, "\u{FEFF}[profile test]\nregion = two ; keep\n");
+        let source = "\u{FEFF}[profile test]\nlogin_session = one ; keep\n";
+        let current = "[profile test]\nlogin_session = two\n";
+        let output = reconcile(source, current, &["profile test".into()]).unwrap();
+        assert_eq!(
+            output,
+            "\u{FEFF}[profile test]\nlogin_session = two ; keep\n"
+        );
     }
 
     #[test]
