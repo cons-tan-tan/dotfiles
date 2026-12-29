@@ -7,17 +7,18 @@
   platforms,
 }:
 let
+  homepage = "https://herdr.dev";
+  license = lib.licenses.asl20;
   skillSource = "${src}/skills/herdr";
   pluginBase = {
     name = "herdr";
-    inherit version;
+    inherit version homepage;
     description = "Control herdr from inside herdr-managed panes.";
     author = {
       name = "Ogulcan Celik";
     };
-    homepage = "https://herdr.dev";
     repository = "https://github.com/herdrdev/herdr";
-    license = lib.licenses.asl20.spdxId;
+    license = license.spdxId;
     keywords = [
       "herdr"
       "terminal"
@@ -28,13 +29,13 @@ let
     displayName = "Herdr";
     shortDescription = "Control herdr workspaces, tabs, panes, and agent state.";
     longDescription = "Adds the Herdr agent skill for controlling Herdr workspaces, tabs, panes, agent sessions, and local socket state from inside a Herdr-managed pane.";
-    developerName = "Ogulcan Celik";
+    developerName = pluginBase.author.name;
     category = "Productivity";
     capabilities = [
       "Terminal"
       "Agent orchestration"
     ];
-    websiteURL = "https://herdr.dev";
+    websiteURL = homepage;
   };
   claudePluginJson = writeText "herdr-claude-plugin.json" (builtins.toJSON pluginBase);
   codexPluginJson = writeText "herdr-codex-plugin.json" (
@@ -56,9 +57,7 @@ let
       {
         meta = {
           description = "Herdr skill packaged as a Claude Code and Codex local plugin";
-          homepage = "https://herdr.dev";
-          license = lib.licenses.asl20;
-          inherit platforms;
+          inherit homepage license platforms;
         };
       }
       ''
@@ -77,9 +76,7 @@ in
         src = skillSource;
         meta = {
           description = "Herdr agent skill without plugin metadata";
-          homepage = "https://herdr.dev";
-          license = lib.licenses.asl20;
-          inherit platforms;
+          inherit homepage license platforms;
         };
       }
       ''
