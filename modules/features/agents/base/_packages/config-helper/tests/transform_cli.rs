@@ -250,8 +250,20 @@ fn invalid_manifests_fail_before_reading_hooks_or_starting_codex() {
         "invalid managed hook manifest JSON in {}: unexpected structure at line 1 column ",
         manifest.display()
     );
+    let spec = json!({
+        "eventName": "sessionStart",
+        "handlerType": "command",
+        "matcher": null,
+        "command": "must-not-leak",
+        "timeoutSec": 10
+    });
+    let duplicates = json!([spec, spec]).to_string();
     for (contents, expected) in [
         ("[]", "hook manifest must not be empty"),
+        (
+            duplicates.as_str(),
+            "agent-config-helper: duplicate managed hook manifest entry",
+        ),
         (
             concat!(
                 r#"[{"eventName":"must-not-leak","handlerType":"command","#,

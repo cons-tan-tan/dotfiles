@@ -106,8 +106,13 @@ pub fn validate_specs(specs: &[HookSpec]) -> Result<()> {
             "agent-config-helper: hook manifest must not be empty",
         ));
     }
-    for spec in specs {
+    for (index, spec) in specs.iter().enumerate() {
         validate_spec(spec)?;
+        if specs[..index].contains(spec) {
+            return Err(AppError::new(
+                "agent-config-helper: duplicate managed hook manifest entry",
+            ));
+        }
     }
     Ok(())
 }
