@@ -29,26 +29,11 @@ SH
 assert_nul_argv_call() {
   local directory=$1
   shift
-  local -a expected=("$@")
   local call_file
 
   for call_file in "$directory"/*; do
     [ -e "$call_file" ] || continue
-    local -a actual=()
-    mapfile -d '' -t actual <"$call_file"
-    if [ "${#actual[@]}" -ne "${#expected[@]}" ]; then
-      continue
-    fi
-
-    local matches=true
-    local index
-    for ((index = 0; index < ${#expected[@]}; index++)); do
-      if [ "${actual[$index]}" != "${expected[$index]}" ]; then
-        matches=false
-        break
-      fi
-    done
-    if [ "$matches" = true ]; then
+    if printf '%s\0' "$@" | cmp -s - "$call_file"; then
       return 0
     fi
   done
