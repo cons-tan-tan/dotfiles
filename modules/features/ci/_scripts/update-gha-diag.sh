@@ -113,12 +113,9 @@ defer_signal() {
 source_checkout="$temporary/languageservices"
 mkdir -p "$temporary/home"
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
-  -c core.hooksPath=/dev/null \
-  clone --filter=blob:none --no-checkout \
+  -c core.hooksPath=/dev/null -c advice.detachedHead=false \
+  clone --quiet --depth=1 --no-tags --revision="$git_head" \
   https://github.com/actions/languageservices.git "$source_checkout"
-GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \
-  -C "$source_checkout" -c core.hooksPath=/dev/null \
-  checkout --detach "$git_head"
 test "$(git -C "$source_checkout" rev-parse HEAD)" = "$git_head"
 test "$(jq -er .version "$source_checkout/languageserver/package.json")" = "$version"
 

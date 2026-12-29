@@ -10,11 +10,6 @@ setup() {
   UPDATE_SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts/update-gha-diag.sh"
   FEATURE_EXTRACTOR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts/extract-gha-diag-experimental-features.mjs"
   LICENSE_GENERATOR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts/generate-gha-diag-node-licenses.mjs"
-  mkdir -p "$REPO_ROOT" "$MOCK_BIN"
-
-  write_bash_stub "$MOCK_BIN/git" <<EOF
-printf '%s\n' '$REPO_ROOT'
-EOF
 }
 
 make_license_fixture() {
@@ -248,8 +243,7 @@ make_update_fixture() {
     "$VENDOR_DIR/LICENSE-THIRD-PARTY"
     "$VENDOR_DIR/third-party-licenses.json"
   )
-  TEST_VERSION=1.2.4
-  TEST_GIT_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  TEST_VERSION=${1:-1.2.4}
   SOURCE_FIXTURE="$BATS_TEST_TMPDIR/update-source"
   TOOL_FIXTURE="$BATS_TEST_TMPDIR/update-tool"
   METADATA_FIXTURE="$BATS_TEST_TMPDIR/update-metadata"
@@ -265,8 +259,11 @@ make_update_fixture() {
   platform_cpu=${platform#*-}
   [[ "$platform" == @(darwin-arm64|darwin-x64|linux-arm64|linux-x64) ]]
 
+  init_test_repo "$REPO_ROOT"
+  init_test_repo "$SOURCE_FIXTURE"
+  cd "$REPO_ROOT" || return
   mkdir -p \
-    "$SOURCE_FIXTURE/.git" \
+    "$MOCK_BIN" \
     "$SOURCE_FIXTURE/expressions" \
     "$SOURCE_FIXTURE/languageserver/src" \
     "$SOURCE_FIXTURE/languageservice" \
@@ -282,7 +279,6 @@ make_update_fixture() {
     "$REPO_ROOT/modules/features/ci/_scripts/extract-gha-diag-experimental-features.mjs"
   cp "$LICENSE_GENERATOR" \
     "$REPO_ROOT/modules/features/ci/_scripts/generate-gha-diag-node-licenses.mjs"
-  printf '%s\n' "$TEST_GIT_HEAD" >"$SOURCE_FIXTURE/.git/HEAD"
   printf '%s\n' 'MIT License' >"$SOURCE_FIXTURE/LICENSE"
   printf '%s\n' 'export {};' >"$SOURCE_FIXTURE/languageserver/src/index.ts"
   printf '%s\n' 'module.exports = {};' >"$SOURCE_FIXTURE/node_modules/example/index.js"
@@ -333,6 +329,13 @@ make_update_fixture() {
         }
       }
     }' >"$SOURCE_FIXTURE/package-lock.json"
+
+  local commit=(git -C "$SOURCE_FIXTURE" -c user.name=test -c user.email=test@example.invalid commit --quiet)
+  "${commit[@]}" --allow-empty -m prior
+  git -C "$SOURCE_FIXTURE" add --force .
+  "${commit[@]}" -m release
+  TEST_GIT_HEAD=$(git -C "$SOURCE_FIXTURE" rev-parse HEAD)
+  "${commit[@]}" --allow-empty -m later
 
   cat >"$FIXTURE_BUNDLE" <<'JS'
 // ../node_modules/example/index.js
@@ -508,22 +511,6 @@ copyFileSync(process.env.FIXTURE_BUNDLE, output);
 copyFileSync(process.env.FIXTURE_METAFILE, metafile);
 JS
 
-  write_bash_stub "$MOCK_BIN/git" <<'SH'
-set -euo pipefail
-if [[ ${1-} == rev-parse && ${2-} == --show-toplevel ]]; then
-  printf '%s\n' "$REPO_ROOT"
-elif [[ " $* " == *" clone "* ]]; then
-  destination=${!#}
-  cp -R "$SOURCE_FIXTURE/." "$destination"
-elif [[ " $* " == *" checkout "* ]]; then
-  exit 0
-elif [[ " $* " == *" rev-parse HEAD "* ]]; then
-  printf '%s\n' "$TEST_GIT_HEAD"
-else
-  printf 'unexpected git invocation: %s\n' "$*" >&2
-  exit 1
-fi
-SH
   write_bash_stub "$MOCK_BIN/pnpm" <<'SH'
 set -euo pipefail
 case ${2-} in
@@ -540,7 +527,11 @@ set -euo pipefail
 [[ $HOME == */home && $npm_config_cache == "${HOME%/*}/npm-cache" ]]
 [[ $npm_config_userconfig == /dev/null && ${!#} == --registry=https://registry.npmjs.org/ ]]
 case ${1-} in
-  ci) exit 0 ;;
+  ci)
+    [[ $2 == --prefix ]]
+    history=$(git -C "$3" rev-list --all)
+    [[ $history == "$TEST_GIT_HEAD" ]]
+    ;;
   audit)
     [[ $2 == signatures && $3 == --prefix ]]
     printf '%s\n' "${4##*/}" >>"$TOOL_FIXTURE/audits"
@@ -572,8 +563,10 @@ SH
 run_updater() {
   run env -u GHA_DIAG_EXPERIMENTAL_FEATURE_EXTRACTOR \
     PATH="$MOCK_BIN:$PATH" \
-    REPO_ROOT="$REPO_ROOT" \
-    SOURCE_FIXTURE="$SOURCE_FIXTURE" \
+    GIT_ALLOW_PROTOCOL=file \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0="url.file://$SOURCE_FIXTURE.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/actions/languageservices.git \
     TOOL_FIXTURE="$TOOL_FIXTURE" \
     METADATA_FIXTURE="$METADATA_FIXTURE" \
     TEST_GIT_HEAD="$TEST_GIT_HEAD" \
@@ -757,33 +750,11 @@ SH
 }
 
 @test "updater rejects a non-semver language server release" {
-  write_bash_stub "$MOCK_BIN/pnpm" <<'EOF'
-cat <<'JSON'
-{
-  "name": "@actions/languageserver",
-  "version": "latest",
-  "engines": { "node": ">= 20" },
-  "repository": { "url": "git+https://github.com/actions/languageservices.git" },
-  "gitHead": "b71ac284fc6a7382c22ecbf3e0009a6ae216823b",
-  "time": {
-    "latest": "2026-08-04T19:25:30.652Z",
-    "modified": "2026-08-04T19:25:31.004Z"
-  },
-  "dist": {
-    "integrity": "sha512-placeholder",
-    "tarball": "https://registry.npmjs.org/@actions/languageserver/-/languageserver-latest.tgz",
-    "attestations": {
-      "url": "https://registry.npmjs.org/attestation",
-      "provenance": { "predicateType": "https://slsa.dev/provenance/v1" }
-    },
-    "signatures": [{ "keyid": "SHA256:key" }]
-  }
-}
-JSON
-EOF
+  make_update_fixture latest
 
-  run env PATH="$MOCK_BIN:$PATH" bash "$UPDATE_SCRIPT"
+  run_updater
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"unsupported language server version"* ]]
+  assert_unpublished
 }
