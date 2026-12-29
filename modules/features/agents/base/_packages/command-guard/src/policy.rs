@@ -249,7 +249,6 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                 )));
             }
         }
-        let mut reserved_options = BTreeSet::new();
         for (option, arity) in &grammar.options {
             validate_option(option)?;
             if *arity > 8 {
@@ -257,11 +256,11 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                     "command grammar {executable:?} has an invalid option arity or duplicate: {option}"
                 )));
             }
-            reserved_options.insert(option.as_str());
         }
+        let mut terminals = BTreeSet::new();
         for terminal in &grammar.terminal_options {
             validate_option(terminal)?;
-            if !reserved_options.insert(terminal) {
+            if grammar.options.contains_key(terminal) || !terminals.insert(terminal.as_str()) {
                 return Err(GuardError::Policy(format!(
                     "command grammar {executable:?} repeats option {terminal}"
                 )));
@@ -296,7 +295,8 @@ fn validate_command_grammars(grammars: &BTreeMap<String, CommandGrammar>) -> Res
                 validate_command_token("canonical selector token", canonical)?;
                 if canonical.starts_with('-')
                     || (stage.selector == SelectorKind::Option
-                        && reserved_options.contains(alias.as_str()))
+                        && (grammar.options.contains_key(alias)
+                            || terminals.contains(alias.as_str())))
                 {
                     return Err(GuardError::Policy(format!(
                         "command grammar {executable:?} repeats selector or option {alias}"
@@ -534,8 +534,26 @@ mod tests {
         });
         assert!(deserialize(value.clone()).validate_structure().is_ok());
 
-        value["commandGrammars"]["demo"]["stages"][1]["aliases"] = json!({"--mode": "select"});
-        assert!(deserialize(value).validate_structure().is_err());
+        for (alias, terminals, expected) in [
+            ("--mode", json!([]), "repeats selector or option --mode"),
+            (
+                "--help",
+                json!(["--help"]),
+                "repeats selector or option --help",
+            ),
+            (
+                "--help",
+                json!(["--help", "--help"]),
+                "repeats option --help",
+            ),
+            ("--mode", json!(["--mode"]), "repeats option --mode"),
+        ] {
+            let grammar = &mut value["commandGrammars"]["demo"];
+            grammar["terminalOptions"] = terminals;
+            grammar["stages"][1]["aliases"] = json!({(alias): "select"});
+            let error = deserialize(value.clone()).validate_structure().unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
 
     #[test]
