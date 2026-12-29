@@ -198,6 +198,23 @@ in
     expected.lazy = checkTargets;
   };
 
+  testManualRoutesDoNotForceArtifactPaths = {
+    expr =
+      (ciCheck.composeBuildProducers {
+        producers = import ../_interface/manual.nix {
+          inherit ciCheck lib;
+          descriptors = _: [ ./fixtures/deferred-artifact.nix ];
+          currentTargets = { };
+          flake = { };
+          inputs = { };
+          pkgs.stdenv.hostPlatform.isLinux = true;
+          repoRoot = ../../../..;
+          username = "test";
+        };
+      }).routes.package-smoke-tests;
+    expected = ciCheck.targets.both "package-smoke";
+  };
+
   testBatsCatalogAcceptsExactAssignment = {
     expr = validateBatsCatalog {
       discoveredFiles = [ "bats/a.bats" ];
