@@ -9,6 +9,7 @@ use agent_config_helper::app_server;
 use agent_config_helper::cli::{self, Action, Command};
 use agent_config_helper::error::{AppError, Result};
 use agent_config_helper::{hook_state, merge, transforms};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 fn main() -> ExitCode {
@@ -51,12 +52,9 @@ fn run_main() -> Result<u8> {
             cwd,
         } => {
             let specs = read_hook_manifest(&manifest)?;
+            hook_state::validated_hook_source(&hooks_json_path)?;
             let response = app_server::fetch_hooks_list(&codex_bin, &cwd)?;
             hook_state::build_payload_for_specs(&response, &specs, &hooks_json_path)
-        }
-        Command::ClaudeSelectIntegration { settings } => {
-            let settings = read_json(&settings, "Claude settings")?;
-            transforms::claude_select_integration(&settings)
         }
         Command::ClaudeRewriteSessionCommand { command, settings } => {
             let settings = read_json(&settings, "Claude settings")?;
@@ -66,21 +64,6 @@ fn run_main() -> Result<u8> {
             let base = read_json(&base, "Claude base settings")?;
             let herdr = read_json(&herdr, "Claude Herdr settings")?;
             transforms::claude_merge_settings(&base, &herdr)
-        }
-        Command::CodexExtractHookState { config } => {
-            let config = fs::read_to_string(&config)
-                .map_err(|error| AppError::io("read Codex config TOML", &config, error))?;
-            transforms::codex_extract_hook_state_from_toml(&config)
-        }
-        Command::CodexRekeyHookState { hooks_path, state } => {
-            let state = read_json(&state, "Codex hook state")?;
-            let hooks_path = hooks_path.to_str().ok_or_else(|| {
-                AppError::new(format!(
-                    "agent-config-helper: hooks path is not valid UTF-8: {}",
-                    hooks_path.display()
-                ))
-            })?;
-            transforms::codex_rekey_hook_state(&state, hooks_path)
         }
         Command::CodexApplyHookManifest { manifest, hooks } => {
             let specs = read_hook_manifest(&manifest)?;
@@ -114,20 +97,27 @@ fn run_main() -> Result<u8> {
 }
 
 fn read_hook_manifest(path: &Path) -> Result<Vec<hook_state::HookSpec>> {
-    let manifest = read_json(path, "managed hook manifest")?;
-    serde_json::from_value(manifest).map_err(|error| {
-        AppError::new(format!(
-            "agent-config-helper: invalid managed hook manifest: {error}"
-        ))
-    })
+    let specs: Vec<_> = read_json(path, "managed hook manifest")?;
+    hook_state::validate_specs(&specs)?;
+    Ok(specs)
 }
 
-fn read_json(path: &Path, description: &str) -> Result<Value> {
+fn read_json<T: DeserializeOwned>(path: &Path, description: &str) -> Result<T> {
     let bytes = fs::read(path)
         .map_err(|error| AppError::io(&format!("read {description} JSON"), path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| {
+        // Serde data errors can include the offending value or an unknown field name.
+        let detail = if error.is_data() {
+            format!(
+                "unexpected structure at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        } else {
+            error.to_string()
+        };
         AppError::new(format!(
-            "agent-config-helper: invalid {description} JSON in {}: {error}",
+            "agent-config-helper: invalid {description} JSON in {}: {detail}",
             path.display()
         ))
     })

@@ -36,6 +36,14 @@ impl Fixture {
         merge(&self.source, &self.payload, &self.output).unwrap();
     }
 
+    fn assert_source_read_error(&self) {
+        let error = merge(&self.source, &self.payload, &self.output)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot read source TOML"), "{error}");
+        assert!(!self.output.exists());
+    }
+
     fn text(&self) -> String {
         fs::read_to_string(&self.output).unwrap()
     }
@@ -80,6 +88,22 @@ fn source_symlink_is_followed_for_content_and_mode() {
 
     assert!(fixture.text().contains("keep = \"yes\""));
     assert_eq!(mode(&fixture.output), 0o640);
+}
+
+#[test]
+fn dangling_source_symlink_fails_without_output() {
+    let fixture = Fixture::new(None, json!({"managed": true}));
+    symlink("missing.toml", &fixture.source).unwrap();
+
+    fixture.assert_source_read_error();
+}
+
+#[test]
+fn self_referential_source_symlink_fails_without_output() {
+    let fixture = Fixture::new(None, json!({"managed": true}));
+    symlink(&fixture.source, &fixture.source).unwrap();
+
+    fixture.assert_source_read_error();
 }
 
 #[test]
@@ -274,6 +298,18 @@ fn exact_deletion_uses_literal_components_and_prunes_only_empty_parents() {
     assert!(document.get("permissions").is_none());
     assert!(document.get("only").is_none());
     assert!(!text.contains("__delete"));
+}
+
+#[test]
+fn deleting_missing_keys_preserves_empty_tables_and_comments_byte_for_byte() {
+    let source = "inline = {} # inline\n\n# before table\n[ordinary] # table\n";
+    let fixture = Fixture::new(
+        Some(source),
+        json!({"__delete": [["inline", "missing"], ["ordinary", "missing"]]}),
+    );
+    fixture.run();
+
+    assert_eq!(fixture.text(), source);
 }
 
 #[test]

@@ -27,6 +27,16 @@ let
   };
   hooksConfig = pkgs.callPackage ../_packages/hooks-config.nix {
     agentConfigHelper = pkgs.callPackage agentPackageSources.configHelper { };
+    taplo = pkgs.writeShellApplication {
+      name = "taplo";
+      text = ''
+        ${pkgs.lib.getExe' pkgs.taplo "taplo"} "$@"
+        if [[ ''${2-} == --schema && -n ''${CODEX_HOOKS_TEST_SAVE_TARGET:-} ]]; then
+          [[ $CODEX_HOOKS_TEST_SAVE_TARGET == "''${BATS_TEST_TMPDIR:?}/"* ]]
+          printf 'preserved = "saved during validation"\n' >"$CODEX_HOOKS_TEST_SAVE_TARGET"
+        fi
+      '';
+    };
     codex = pkgs.writeShellApplication {
       name = "codex";
       runtimeInputs = [

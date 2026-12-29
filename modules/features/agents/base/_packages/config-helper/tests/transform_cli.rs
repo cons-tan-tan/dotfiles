@@ -53,24 +53,6 @@ fn claude_commands_read_transform_and_emit_compact_json() {
         }),
     );
 
-    let selected = parse_success(helper([
-        OsStr::new("claude"),
-        OsStr::new("select-integration"),
-        path(&settings),
-    ]));
-    assert_eq!(
-        selected,
-        json!({
-            "hooks": {
-                "SessionStart": [{
-                    "hooks": [{"type": "command", "command": "old"}]
-                }]
-            },
-            "env": {"KEEP": "yes"},
-            "permissions": {"allow": ["base"]}
-        })
-    );
-
     let rewritten = parse_success(helper([
         OsStr::new("claude"),
         OsStr::new("rewrite-session-command"),
@@ -110,54 +92,6 @@ fn claude_commands_read_transform_and_emit_compact_json() {
 #[test]
 fn codex_commands_read_transform_and_emit_compact_json() {
     let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("config.toml");
-    fs::write(
-        &config,
-        concat!(
-            "[hooks.state.\"/tmp/hooks.json:session_start:0:0\"]\n",
-            "trusted_hash = \"sha256:current\"\n",
-            "enabled = true\n",
-        ),
-    )
-    .unwrap();
-
-    let extracted = parse_success(helper([
-        OsStr::new("codex"),
-        OsStr::new("extract-hook-state"),
-        path(&config),
-    ]));
-    assert_eq!(
-        extracted,
-        json!({
-            "session_start": {
-                "trusted_hash": "sha256:current",
-                "enabled": true
-            }
-        })
-    );
-
-    let state = write_json(&directory, "state.json", &extracted);
-    let rekeyed = parse_success(helper([
-        OsStr::new("codex"),
-        OsStr::new("rekey-hook-state"),
-        path(&state),
-        OsStr::new("--hooks-path"),
-        OsStr::new("/home/me/.codex/hooks.json"),
-    ]));
-    assert_eq!(
-        rekeyed,
-        json!({
-            "hooks": {
-                "state": {
-                    "/home/me/.codex/hooks.json:session_start:0:0": {
-                        "trusted_hash": "sha256:current",
-                        "enabled": true
-                    }
-                }
-            }
-        })
-    );
-
     let hooks = write_json(&directory, "hooks.json", &Value::Null);
     let manifest = write_json(
         &directory,
@@ -241,6 +175,124 @@ fn codex_commands_read_transform_and_emit_compact_json() {
 }
 
 #[test]
+fn invalid_manifests_fail_before_reading_hooks_or_starting_codex() {
+    let directory = tempfile::tempdir().unwrap();
+    let manifest = directory.path().join("manifest.json");
+    let hooks = directory.path().join("missing-hooks.json");
+    let codex = directory.path().join("missing-codex");
+    let invalid_structure = format!(
+        "invalid managed hook manifest JSON in {}: unexpected structure at line 1 column ",
+        manifest.display()
+    );
+    let spec = json!({
+        "eventName": "sessionStart",
+        "handlerType": "command",
+        "matcher": null,
+        "command": "must-not-leak",
+        "timeoutSec": 10
+    });
+    let duplicates = json!([spec, spec]).to_string();
+    for (contents, expected) in [
+        ("[]", "hook manifest must not be empty"),
+        (
+            duplicates.as_str(),
+            "agent-config-helper: duplicate managed hook manifest entry",
+        ),
+        (
+            concat!(
+                r#"[{"eventName":"must-not-leak","handlerType":"command","#,
+                r#""matcher":null,"command":"ok","timeoutSec":10}]"#,
+            ),
+            "agent-config-helper: unsupported managed hook event",
+        ),
+        (
+            concat!(
+                r#"[{"eventName":"sessionStart","handlerType":"command","#,
+                r#""command":"must-not-leak","command":"ok","timeoutSec":10}]"#,
+            ),
+            invalid_structure.as_str(),
+        ),
+        (
+            r#"[{"timeoutSec":"must-not-leak"}]"#,
+            invalid_structure.as_str(),
+        ),
+    ] {
+        fs::write(&manifest, contents).unwrap();
+        for output in [
+            helper([
+                OsStr::new("codex"),
+                OsStr::new("apply-hook-manifest"),
+                OsStr::new("--manifest"),
+                path(&manifest),
+                path(&hooks),
+            ]),
+            helper([
+                OsStr::new("generate-managed-hook-state"),
+                OsStr::new("--manifest"),
+                path(&manifest),
+                OsStr::new("--codex-bin"),
+                path(&codex),
+                OsStr::new("--hooks-json-path"),
+                path(&hooks),
+            ]),
+        ] {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains(expected), "{stderr}");
+            assert!(!stderr.contains("must-not-leak"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_hook_paths_fail_before_starting_codex() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let codex = directory.path().join("missing-codex");
+    let manifest = write_json(
+        &directory,
+        "manifest.json",
+        &json!([{
+            "eventName": "sessionStart",
+            "handlerType": "command",
+            "command": "fixture",
+            "timeoutSec": 10
+        }]),
+    );
+    let generate = |hooks: &OsStr, cwd: &OsStr| {
+        helper([
+            OsStr::new("generate-managed-hook-state"),
+            OsStr::new("--manifest"),
+            path(&manifest),
+            OsStr::new("--codex-bin"),
+            path(&codex),
+            OsStr::new("--hooks-json-path"),
+            hooks,
+            OsStr::new("--cwd"),
+            cwd,
+        ])
+    };
+    let empty = OsStr::new("");
+    let invalid = OsStr::from_bytes(b"must-not-leak\xff");
+    let valid = OsStr::new("path: with spaces");
+    for (output, expected) in [
+        (generate(valid, invalid), "cwd is not valid UTF-8"),
+        (generate(invalid, valid), "hooks path is not valid UTF-8"),
+        (generate(empty, valid), "hooks path must not be empty"),
+    ] {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!("agent-config-helper: {expected}\n")
+        );
+    }
+}
+
+#[test]
 fn malformed_json_diagnostic_does_not_echo_input_contents() {
     let directory = tempfile::tempdir().unwrap();
     let settings = directory.path().join("settings.json");
@@ -248,7 +300,9 @@ fn malformed_json_diagnostic_does_not_echo_input_contents() {
 
     let output = helper([
         OsStr::new("claude"),
-        OsStr::new("select-integration"),
+        OsStr::new("rewrite-session-command"),
+        OsStr::new("--command"),
+        OsStr::new("hook"),
         path(&settings),
     ]);
     assert!(!output.status.success());

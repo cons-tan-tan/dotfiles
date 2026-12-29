@@ -16,9 +16,6 @@ pub enum Command {
         hooks_json_path: PathBuf,
         cwd: PathBuf,
     },
-    ClaudeSelectIntegration {
-        settings: PathBuf,
-    },
     ClaudeRewriteSessionCommand {
         command: String,
         settings: PathBuf,
@@ -26,13 +23,6 @@ pub enum Command {
     ClaudeMergeSettings {
         base: PathBuf,
         herdr: PathBuf,
-    },
-    CodexExtractHookState {
-        config: PathBuf,
-    },
-    CodexRekeyHookState {
-        hooks_path: PathBuf,
-        state: PathBuf,
     },
     CodexApplyHookManifest {
         manifest: PathBuf,
@@ -62,11 +52,8 @@ Usage:
   agent-config-helper merge <source.toml> <payload.json> <output.toml>
   agent-config-helper generate-managed-hook-state \\
     --codex-bin <path> --manifest <json> --hooks-json-path <path> [--cwd <path>]
-  agent-config-helper claude select-integration <settings.json>
   agent-config-helper claude rewrite-session-command --command <command> <settings.json>
   agent-config-helper claude merge-settings --base <json> --herdr <json>
-  agent-config-helper codex extract-hook-state <config.toml>
-  agent-config-helper codex rekey-hook-state --hooks-path <path> <state.json>
   agent-config-helper codex apply-hook-manifest --manifest <json> <hooks.json>
   agent-config-helper codex append-command-hook \
     --event <event> [--matcher <regex>] --command <command> --timeout <seconds> <hooks.json>
@@ -111,15 +98,15 @@ fn parse_merge(arguments: &[OsString]) -> Result<Action> {
 }
 
 fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
-    if arguments.iter().any(|argument| is_help(argument)) {
-        return Ok(Action::Help);
-    }
     let mut codex_bin = None;
     let mut manifest = None;
     let mut hooks_json_path = None;
     let mut cwd = None;
     let mut args = arguments.iter();
     while let Some(option) = args.next() {
+        if is_help(option) {
+            return Ok(Action::Help);
+        }
         let value = option_value(&mut args, option)?;
         match option.to_str() {
             Some("--codex-bin") => set_once(&mut codex_bin, PathBuf::from(value), option)?,
@@ -135,11 +122,13 @@ fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
         codex_bin: required(codex_bin, "--codex-bin")?,
         manifest: required(manifest, "--manifest")?,
         hooks_json_path: required(hooks_json_path, "--hooks-json-path")?,
-        cwd: cwd.unwrap_or(std::env::current_dir().map_err(|error| {
-            AppError::new(format!(
-                "agent-config-helper: cannot resolve current directory: {error}"
-            ))
-        })?),
+        cwd: cwd
+            .map_or_else(std::env::current_dir, Ok)
+            .map_err(|error| {
+                AppError::new(format!(
+                    "agent-config-helper: cannot resolve current directory: {error}"
+                ))
+            })?,
     }))
 }
 
@@ -153,7 +142,6 @@ fn parse_claude(arguments: &[OsString]) -> Result<Action> {
         return Ok(Action::Help);
     }
     match subcommand.to_str() {
-        Some("select-integration") => parse_claude_select_integration(&arguments[1..]),
         Some("rewrite-session-command") => parse_claude_rewrite_session_command(&arguments[1..]),
         Some("merge-settings") => parse_claude_merge_settings(&arguments[1..]),
         _ => Err(AppError::new(format!(
@@ -161,17 +149,6 @@ fn parse_claude(arguments: &[OsString]) -> Result<Action> {
             subcommand.to_string_lossy()
         ))),
     }
-}
-
-fn parse_claude_select_integration(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(arguments, &[]) {
-        return Ok(Action::Help);
-    }
-    let settings = exactly_one_path(
-        arguments,
-        "claude select-integration requires a settings JSON path",
-    )?;
-    Ok(Action::Run(Command::ClaudeSelectIntegration { settings }))
 }
 
 fn parse_claude_rewrite_session_command(arguments: &[OsString]) -> Result<Action> {
@@ -222,8 +199,6 @@ fn parse_codex(arguments: &[OsString]) -> Result<Action> {
         return Ok(Action::Help);
     }
     match subcommand.to_str() {
-        Some("extract-hook-state") => parse_codex_extract_hook_state(&arguments[1..]),
-        Some("rekey-hook-state") => parse_codex_rekey_hook_state(&arguments[1..]),
         Some("apply-hook-manifest") => parse_codex_apply_hook_manifest(&arguments[1..]),
         Some("append-command-hook") => parse_codex_append_command_hook(&arguments[1..]),
         Some("merge-payloads") => parse_codex_merge_payloads(&arguments[1..]),
@@ -232,28 +207,6 @@ fn parse_codex(arguments: &[OsString]) -> Result<Action> {
             subcommand.to_string_lossy()
         ))),
     }
-}
-
-fn parse_codex_extract_hook_state(arguments: &[OsString]) -> Result<Action> {
-    if help_requested(arguments, &[]) {
-        return Ok(Action::Help);
-    }
-    let config = exactly_one_path(
-        arguments,
-        "codex extract-hook-state requires a config TOML path",
-    )?;
-    Ok(Action::Run(Command::CodexExtractHookState { config }))
-}
-
-fn parse_codex_rekey_hook_state(arguments: &[OsString]) -> Result<Action> {
-    parse_option_and_path(
-        arguments,
-        "codex rekey-hook-state",
-        "--hooks-path",
-        "state JSON",
-        |value| Ok(PathBuf::from(value)),
-        |hooks_path, state| Command::CodexRekeyHookState { hooks_path, state },
-    )
 }
 
 fn parse_codex_apply_hook_manifest(arguments: &[OsString]) -> Result<Action> {
@@ -323,13 +276,6 @@ fn parse_codex_merge_payloads(arguments: &[OsString]) -> Result<Action> {
         base: base.into(),
         herdr: herdr.into(),
     }))
-}
-
-fn exactly_one_path(arguments: &[OsString], message: &str) -> Result<PathBuf> {
-    let [path] = arguments else {
-        return Err(AppError::new(format!("agent-config-helper: {message}")));
-    };
-    Ok(path.into())
 }
 
 fn parse_option_and_path<T>(
@@ -502,12 +448,6 @@ mod tests {
     #[test]
     fn parses_all_claude_commands_and_named_options_in_any_order() {
         assert_eq!(
-            parse(&args(&["claude", "select-integration", "settings.json"])).unwrap(),
-            Action::Run(Command::ClaudeSelectIntegration {
-                settings: "settings.json".into(),
-            })
-        );
-        assert_eq!(
             parse(&args(&[
                 "claude",
                 "rewrite-session-command",
@@ -540,26 +480,6 @@ mod tests {
 
     #[test]
     fn parses_all_codex_commands_and_named_options_in_any_order() {
-        assert_eq!(
-            parse(&args(&["codex", "extract-hook-state", "config.toml"])).unwrap(),
-            Action::Run(Command::CodexExtractHookState {
-                config: "config.toml".into(),
-            })
-        );
-        assert_eq!(
-            parse(&args(&[
-                "codex",
-                "rekey-hook-state",
-                "state.json",
-                "--hooks-path",
-                "/home/me/.codex/hooks.json",
-            ]))
-            .unwrap(),
-            Action::Run(Command::CodexRekeyHookState {
-                hooks_path: "/home/me/.codex/hooks.json".into(),
-                state: "state.json".into(),
-            })
-        );
         assert_eq!(
             parse(&args(&[
                 "codex",
@@ -615,11 +535,8 @@ mod tests {
     #[test]
     fn new_commands_reject_missing_duplicate_unknown_and_extra_arguments() {
         for arguments in [
-            &["claude", "select-integration"][..],
-            &["claude", "rewrite-session-command", "--command", "hook"],
+            &["claude", "rewrite-session-command", "--command", "hook"][..],
             &["claude", "merge-settings", "--base", "base"],
-            &["codex", "extract-hook-state"],
-            &["codex", "rekey-hook-state", "state"],
             &["codex", "apply-hook-manifest", "hooks"],
             &["codex", "merge-payloads", "base"],
         ] {
@@ -648,12 +565,12 @@ mod tests {
             ],
             &[
                 "codex",
-                "rekey-hook-state",
-                "--hooks-path",
+                "apply-hook-manifest",
+                "--manifest",
                 "one",
-                "--hooks-path",
+                "--manifest",
                 "two",
-                "state",
+                "hooks",
             ],
         ] {
             assert!(parse(&args(arguments)).is_err(), "{arguments:?}");
@@ -677,7 +594,6 @@ mod tests {
                 "--herdr",
                 "herdr",
             ],
-            &["codex", "rekey-hook-state", "--unknown", "value", "state"],
             &[
                 "codex",
                 "apply-hook-manifest",
@@ -729,12 +645,15 @@ mod tests {
 
         let invalid_path = vec![
             OsString::from("claude"),
-            OsString::from("select-integration"),
+            OsString::from("rewrite-session-command"),
+            OsString::from("--command"),
+            OsString::from("hook"),
             invalid.clone(),
         ];
         assert_eq!(
             parse(&invalid_path).unwrap(),
-            Action::Run(Command::ClaudeSelectIntegration {
+            Action::Run(Command::ClaudeRewriteSessionCommand {
+                command: "hook".into(),
                 settings: PathBuf::from(invalid),
             })
         );
@@ -742,6 +661,24 @@ mod tests {
 
     #[test]
     fn a_help_flag_used_as_an_option_value_is_literal() {
+        assert_eq!(
+            parse(&args(&[
+                "generate-managed-hook-state",
+                "--manifest",
+                "--help",
+                "--codex-bin",
+                "codex",
+                "--hooks-json-path",
+                "-h",
+            ]))
+            .unwrap(),
+            Action::Run(Command::GenerateManagedHookState {
+                codex_bin: "codex".into(),
+                manifest: "--help".into(),
+                hooks_json_path: "-h".into(),
+                cwd: std::env::current_dir().unwrap(),
+            })
+        );
         assert_eq!(
             parse(&args(&[
                 "codex",
@@ -776,6 +713,16 @@ mod tests {
     fn help_succeeds_for_the_root_and_subcommands() {
         assert_eq!(parse(&args(&["--help"])).unwrap(), Action::Help);
         assert_eq!(parse(&args(&["merge", "--help"])).unwrap(), Action::Help);
+        assert_eq!(
+            parse(&args(&[
+                "generate-managed-hook-state",
+                "--cwd",
+                "/repo",
+                "--help"
+            ]))
+            .unwrap(),
+            Action::Help
+        );
         assert_eq!(parse(&args(&["claude", "--help"])).unwrap(), Action::Help);
         assert_eq!(
             parse(&args(&["codex", "merge-payloads", "--help"])).unwrap(),

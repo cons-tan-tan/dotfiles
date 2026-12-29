@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -16,20 +16,22 @@ pub fn merge(source: &Path, payload: &Path, output: &Path) -> Result<()> {
         fs::read(payload).map_err(|error| AppError::io("read merge payload", payload, error))?;
     let payload = merge_payload::parse(&payload_bytes, payload)?;
 
-    let (mut document, output_mode) = if source.exists() {
-        let source_text = fs::read_to_string(source)
-            .map_err(|error| AppError::io("read source TOML", source, error))?;
-        let document = source_text
-            .parse::<DocumentMut>()
-            .map_err(|error| safe_toml_error(source, &source_text, &error))?;
-        let mode = fs::metadata(source)
-            .map_err(|error| AppError::io("inspect source TOML", source, error))?
-            .permissions()
-            .mode()
-            & 0o7777;
-        (document, mode)
-    } else {
-        (DocumentMut::new(), 0o600)
+    let (mut document, output_mode) = match fs::symlink_metadata(source) {
+        Ok(_) => {
+            let source_text = fs::read_to_string(source)
+                .map_err(|error| AppError::io("read source TOML", source, error))?;
+            let document = source_text
+                .parse::<DocumentMut>()
+                .map_err(|error| safe_toml_error(source, &source_text, &error))?;
+            let mode = fs::metadata(source)
+                .map_err(|error| AppError::io("inspect source TOML", source, error))?
+                .permissions()
+                .mode()
+                & 0o7777;
+            (document, mode)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => (DocumentMut::new(), 0o600),
+        Err(error) => return Err(AppError::io("inspect source TOML", source, error)),
     };
 
     apply_payload(&mut document, &payload)?;
@@ -50,25 +52,22 @@ fn apply_payload(document: &mut DocumentMut, payload: &MergePayload) -> Result<(
     merge_table(document.as_item_mut(), &payload.values)
 }
 
-fn delete_path(destination: &mut dyn TableLike, path: &[String]) {
+fn delete_path(destination: &mut dyn TableLike, path: &[String]) -> bool {
     let Some((key, rest)) = path.split_first() else {
-        return;
+        return false;
     };
     if rest.is_empty() {
-        destination.remove(key);
-        return;
+        return destination.remove(key).is_some();
     }
 
-    let remove_empty_child = {
-        let Some(child) = destination.get_mut(key).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        delete_path(child, rest);
-        child.is_empty()
+    let Some(child) = destination.get_mut(key).and_then(Item::as_table_like_mut) else {
+        return false;
     };
-    if remove_empty_child {
+    let deleted = delete_path(child, rest);
+    if deleted && child.is_empty() {
         destination.remove(key);
     }
+    deleted
 }
 
 fn delete_keys_with_prefix(destination: &mut dyn TableLike, path: &[String], prefix: &str) {

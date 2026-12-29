@@ -55,12 +55,30 @@ run_reconcile() {
   cp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
 
   mv "$BATS_TEST_TMPDIR/initial.toml" "$TARGET"
-  for _ in 1 2; do
+  for pass in 1 2; do
+    if ((pass == 2)); then
+      ln "$TARGET" "$BATS_TEST_TMPDIR/linked.toml"
+    fi
     run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
     [ "$status" -eq 0 ]
     cmp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
     [ "$(file_mode "$TARGET")" = 640 ]
   done
+  [[ $TARGET -ef "$BATS_TEST_TMPDIR/linked.toml" ]]
+  assert_cleaned_up
+}
+
+@test "an unchanged symlink is still replaced by a regular config" {
+  local source="$BATS_TEST_TMPDIR/source.toml"
+  run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  [ "$status" -eq 0 ]
+  mv "$TARGET" "$source"
+  ln -s "$source" "$TARGET"
+
+  run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  [ "$status" -eq 0 ]
+  [[ -f $TARGET && ! -L $TARGET ]]
+  cmp "$source" "$TARGET"
   assert_cleaned_up
 }
 
@@ -70,6 +88,38 @@ run_reconcile() {
   [ "$(file_mode "$TARGET")" = 600 ]
   rg -F 'trusted_hash = "sha256:fixture"' "$TARGET"
   assert_cleaned_up
+}
+
+assert_late_save_preserved() {
+  CODEX_HOOKS_TEST_SAVE_TARGET="$TARGET" run_reconcile --payload "$1"
+  [ "$status" -eq 1 ]
+  [[ $output == *'codex-config-reconcile: config changed during reconciliation'* ]]
+  [[ $output != *'saved during validation'* ]]
+  printf 'preserved = "saved during validation"\n' | cmp - "$TARGET"
+  assert_cleaned_up
+}
+
+@test "a runtime edit during schema validation survives reconciliation" {
+  printf 'preserved = "initial"\n' > "$TARGET"
+  assert_late_save_preserved "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+}
+
+@test "a runtime edit matching the candidate is still reported during reconciliation" {
+  local payload="$BATS_TEST_TMPDIR/payload.json"
+  printf '{"preserved":"saved during validation"}\n' > "$payload"
+  printf 'preserved = "initial"\n' > "$TARGET"
+  run_reconcile --payload "$payload"
+  [ "$status" -eq 0 ]
+  mv "$TARGET" "$BATS_TEST_TMPDIR/candidate.toml"
+
+  printf 'preserved = "initial"\n' > "$TARGET"
+  assert_late_save_preserved "$payload"
+  cmp "$BATS_TEST_TMPDIR/candidate.toml" "$TARGET"
+}
+
+@test "a runtime config created during schema validation survives first activation" {
+  [ ! -e "$TARGET" ]
+  assert_late_save_preserved "$CODEX_HOOK_STATE_TEST_PAYLOAD"
 }
 
 @test "hook inspection failure preserves the target and removes both temporary directories" {

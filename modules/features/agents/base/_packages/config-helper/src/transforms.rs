@@ -1,33 +1,9 @@
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Number, Value};
-use toml_edit::{DocumentMut, Item, TableLike, Value as TomlValue};
+use serde_json::{Map, Value};
 
 use crate::error::{AppError, Result};
 use crate::hook_state::{HookSpec, hooks_event_name, is_hooks_json_event, validate_specs};
-
-pub fn claude_select_integration(settings: &Value) -> Result<Value> {
-    let source = match settings {
-        Value::Object(source) => Some(source),
-        Value::Null => None,
-        _ => {
-            return Err(shape_error(
-                "Claude integration settings must be an object or null",
-            ));
-        }
-    };
-    let mut selected = Map::new();
-    for key in ["hooks", "env", "permissions"] {
-        selected.insert(
-            key.to_owned(),
-            source
-                .and_then(|object| object.get(key))
-                .cloned()
-                .unwrap_or(Value::Null),
-        );
-    }
-    Ok(Value::Object(selected))
-}
 
 pub fn claude_rewrite_session_command(settings: &Value, command: &str) -> Result<Value> {
     let mut output = object_clone(settings, "Claude settings")?;
@@ -76,43 +52,6 @@ pub fn claude_merge_settings(base: &Value, herdr: &Value) -> Result<Value> {
     output.insert("hooks".to_owned(), Value::Object(merged_hooks));
 
     Ok(Value::Object(output))
-}
-
-pub fn codex_extract_hook_state_from_toml(source: &str) -> Result<Value> {
-    let document = source
-        .parse::<DocumentMut>()
-        .map_err(|_| shape_error("Codex config TOML is invalid"))?;
-    let hooks = document
-        .get("hooks")
-        .and_then(Item::as_table_like)
-        .ok_or_else(|| shape_error("Codex config hooks must be a table"))?;
-    let state = hooks
-        .get("state")
-        .and_then(Item::as_table_like)
-        .ok_or_else(|| shape_error("Codex config hooks.state must be a table"))?;
-
-    let mut extracted = Map::new();
-    for (key, value) in state.iter() {
-        let event = key
-            .rsplit(':')
-            .nth(2)
-            .ok_or_else(|| shape_error("Codex hook state key must contain at least two colons"))?;
-        extracted.insert(event.to_owned(), toml_item_to_json(value)?);
-    }
-    Ok(Value::Object(extracted))
-}
-
-pub fn codex_rekey_hook_state(state: &Value, hooks_path: &str) -> Result<Value> {
-    let state = object_ref(state, "Codex hook state")?;
-    let mut rekeyed = Map::new();
-    for (event, value) in state {
-        rekeyed.insert(format!("{hooks_path}:{event}:0:0"), value.clone());
-    }
-    let mut state_wrapper = Map::new();
-    state_wrapper.insert("state".to_owned(), Value::Object(rekeyed));
-    let mut hooks_wrapper = Map::new();
-    hooks_wrapper.insert("hooks".to_owned(), Value::Object(state_wrapper));
-    Ok(Value::Object(hooks_wrapper))
 }
 
 pub fn codex_apply_hook_manifest(hooks: &Value, specs: &[HookSpec]) -> Result<Value> {
@@ -260,65 +199,6 @@ fn recursive_merge(destination: &mut Map<String, Value>, source: &Map<String, Va
     }
 }
 
-fn toml_table_to_json(table: &impl TableLike) -> Result<Value> {
-    let mut object = Map::new();
-    for (key, value) in table.iter() {
-        object.insert(key.to_owned(), toml_item_to_json(value)?);
-    }
-    Ok(Value::Object(object))
-}
-
-fn toml_item_to_json(item: &Item) -> Result<Value> {
-    match item {
-        Item::None => Err(shape_error("Codex hook state contains an empty TOML item")),
-        Item::Value(value) => toml_value_to_json(value),
-        Item::Table(table) => toml_table_to_json(table),
-        Item::ArrayOfTables(tables) => tables
-            .iter()
-            .map(toml_table_to_json)
-            .collect::<Result<Vec<_>>>()
-            .map(Value::Array),
-    }
-}
-
-fn toml_value_to_json(value: &TomlValue) -> Result<Value> {
-    match value {
-        TomlValue::String(value) => Ok(Value::String(value.value().clone())),
-        TomlValue::Integer(value) => Ok(Value::Number(Number::from(*value.value()))),
-        TomlValue::Float(value) => {
-            let value = *value.value();
-            if value.is_nan() {
-                Ok(Value::String("NaN".to_owned()))
-            } else if value == f64::INFINITY {
-                Ok(Value::String("Infinity".to_owned()))
-            } else if value == f64::NEG_INFINITY {
-                Ok(Value::String("-Infinity".to_owned()))
-            } else {
-                Number::from_f64(value)
-                    .map(Value::Number)
-                    .ok_or_else(|| shape_error("Codex hook state contains an invalid float"))
-            }
-        }
-        TomlValue::Boolean(value) => Ok(Value::Bool(*value.value())),
-        TomlValue::Datetime(value) => {
-            let datetime = value.value();
-            let rendered = match (datetime.date, datetime.time, datetime.offset) {
-                (Some(date), None, None) => format!("{date}T00:00:00Z"),
-                (None, Some(time), None) => format!("0000-01-01T{time}Z"),
-                (Some(_), Some(_), None) => format!("{datetime}Z"),
-                _ => datetime.to_string(),
-            };
-            Ok(Value::String(rendered))
-        }
-        TomlValue::Array(values) => values
-            .iter()
-            .map(toml_value_to_json)
-            .collect::<Result<Vec<_>>>()
-            .map(Value::Array),
-        TomlValue::InlineTable(table) => toml_table_to_json(table),
-    }
-}
-
 fn shape_error(message: impl Into<String>) -> AppError {
     AppError::new(format!(
         "agent-config-helper: invalid agent configuration shape: {}",
@@ -331,30 +211,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn selects_only_claude_integration_fields_and_defaults_missing_to_null() {
-        let selected = claude_select_integration(&json!({
-            "hooks": {"SessionStart": []},
-            "env": {"KEEP": "1"},
-            "unknown": "discarded"
-        }))
-        .unwrap();
-
-        assert_eq!(
-            selected,
-            json!({
-                "hooks": {"SessionStart": []},
-                "env": {"KEEP": "1"},
-                "permissions": null
-            })
-        );
-
-        assert_eq!(
-            claude_select_integration(&Value::Null).unwrap(),
-            json!({"hooks": null, "env": null, "permissions": null})
-        );
-    }
 
     #[test]
     fn rewrites_every_claude_session_hook_and_preserves_unknown_fields() {
@@ -432,103 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_codex_state_with_last_value_and_first_key_position() {
-        let output = codex_extract_hook_state_from_toml(
-            r#"
-[hooks.state."/sandbox/hooks.json:SessionStart:0:0"]
-trusted_hash = "first"
-enabled = true
-unknown = { nested = [1, 2] }
-date = 2026-07-24
-time = 12:34:56
-positive_infinity = inf
-not_a_number = nan
-
-[hooks.state."/other/hooks.json:Notification:0:0"]
-trusted_hash = "middle"
-
-[hooks.state."/real/hooks.json:SessionStart:1:1"]
-trusted_hash = "last"
-"#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            output.as_object().unwrap().keys().collect::<Vec<_>>(),
-            vec!["SessionStart", "Notification"]
-        );
-        assert_eq!(output["SessionStart"]["trusted_hash"], "last");
-        assert_eq!(output["SessionStart"]["enabled"], Value::Null);
-        assert_eq!(output["Notification"]["trusted_hash"], "middle");
-    }
-
-    #[test]
-    fn preserves_nested_tables_and_array_order_in_hook_state() {
-        let output = codex_extract_hook_state_from_toml(
-            r#"
-[[hooks.state."source:session_start:0:0".groups]]
-extra = { nested.values = [1, 2] }
-
-[[hooks.state."source:session_start:0:0".groups]]
-extra = {}
-"#,
-        )
-        .unwrap();
-        assert_eq!(
-            output,
-            json!({"session_start": {"groups": [
-                {"extra": {"nested": {"values": [1, 2]}}},
-                {"extra": {}}
-            ]}})
-        );
-    }
-
-    #[test]
-    fn converts_yj_special_toml_scalars_compatibly() {
-        let output = codex_extract_hook_state_from_toml(
-            r#"
-[hooks.state."/sandbox/hooks.json:SessionStart:0:0"]
-date = 2026-07-24
-time = 12:34:56
-local_datetime = 2026-07-24T12:34:56
-offset_datetime = 2026-07-24T12:34:56+09:00
-positive_infinity = inf
-negative_infinity = -inf
-not_a_number = nan
-"#,
-        )
-        .unwrap();
-
-        assert_eq!(output["SessionStart"]["date"], "2026-07-24T00:00:00Z");
-        assert_eq!(output["SessionStart"]["time"], "0000-01-01T12:34:56Z");
-        assert_eq!(
-            output["SessionStart"]["local_datetime"],
-            "2026-07-24T12:34:56Z"
-        );
-        assert_eq!(
-            output["SessionStart"]["offset_datetime"],
-            "2026-07-24T12:34:56+09:00"
-        );
-        assert_eq!(output["SessionStart"]["positive_infinity"], "Infinity");
-        assert_eq!(output["SessionStart"]["negative_infinity"], "-Infinity");
-        assert_eq!(output["SessionStart"]["not_a_number"], "NaN");
-    }
-
-    #[test]
-    fn rekeys_state_and_applies_the_codex_hook_manifest() {
-        let rekeyed = codex_rekey_hook_state(
-            &json!({
-                "SessionStart": {"trusted_hash": "opaque"},
-                "Notification": {"enabled": false}
-            }),
-            "/home/me/.codex/hooks.json",
-        )
-        .unwrap();
-        assert_eq!(
-            rekeyed["hooks"]["state"]["/home/me/.codex/hooks.json:SessionStart:0:0"]["trusted_hash"],
-            "opaque"
-        );
-
+    fn applies_the_codex_hook_manifest() {
         let appended = codex_apply_hook_manifest(
             &json!({"hooks": {"SessionStart": false}, "unknown": true}),
             &[
@@ -635,8 +395,6 @@ not_a_number = nan
                 &json!({"hooks": {"SYNTHETIC_SECRET_MARKER": {}}}),
             )
             .unwrap_err(),
-            codex_extract_hook_state_from_toml("[hooks]\nstate = 1").unwrap_err(),
-            codex_rekey_hook_state(&json!([]), secret).unwrap_err(),
             codex_apply_hook_manifest(
                 &json!({"hooks": {"SessionStart": {}}}),
                 &[HookSpec {

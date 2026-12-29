@@ -44,18 +44,25 @@ pub struct HookSpec {
     pub timeout_sec: u64,
 }
 
+pub fn validated_hook_source(path: &Path) -> Result<&str> {
+    match path.to_str() {
+        Some("") => Err(AppError::new(
+            "agent-config-helper: hooks path must not be empty",
+        )),
+        Some(source) => Ok(source),
+        None => Err(AppError::new(
+            "agent-config-helper: hooks path is not valid UTF-8",
+        )),
+    }
+}
+
 pub fn build_payload_for_specs(
     hooks_list: &HooksListResponse,
     specs: &[HookSpec],
     hooks_json_path: &Path,
 ) -> Result<Value> {
     validate_specs(specs)?;
-    let hooks_json_path = hooks_json_path.to_str().ok_or_else(|| {
-        AppError::new(format!(
-            "agent-config-helper: hooks.json path is not valid UTF-8: {}",
-            hooks_json_path.display()
-        ))
-    })?;
+    let hooks_json_path = validated_hook_source(hooks_json_path)?;
     let mut state = Map::new();
     for spec in specs {
         let matching = hooks_list
@@ -106,8 +113,13 @@ pub fn validate_specs(specs: &[HookSpec]) -> Result<()> {
             "agent-config-helper: hook manifest must not be empty",
         ));
     }
-    for spec in specs {
+    for (index, spec) in specs.iter().enumerate() {
         validate_spec(spec)?;
+        if specs[..index].contains(spec) {
+            return Err(AppError::new(
+                "agent-config-helper: duplicate managed hook manifest entry",
+            ));
+        }
     }
     Ok(())
 }
@@ -136,9 +148,9 @@ fn event_names(event_name: &str) -> Result<(&'static str, &'static str)> {
             return Ok((hooks, state));
         }
     }
-    Err(AppError::new(format!(
-        "agent-config-helper: unsupported managed hook event: {event_name}"
-    )))
+    Err(AppError::new(
+        "agent-config-helper: unsupported managed hook event",
+    ))
 }
 
 pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {

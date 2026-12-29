@@ -37,6 +37,17 @@ run_migration() {
   [ ! -L "$CLAUDE_HOME/hooks" ]
 }
 
+@test "preserves a user link targeting the repository hooks path plus a newline" {
+  local target="$DOTFILES_DIR/claude/hooks"$'\n'
+  ln -s "$target" "$CLAUDE_HOME/hooks"
+
+  run_migration
+
+  [ "$status" -eq 0 ]
+  [ -L "$CLAUDE_HOME/hooks" ]
+  readlink -z -- "$CLAUDE_HOME/hooks" | cmp - <(printf '%s\0' "$target")
+}
+
 @test "removes a dangling link inherited from the old Home Manager generation" {
   OLD_GEN_PATH="$BATS_TEST_TMPDIR/old-generation"
   mkdir -p "$OLD_GEN_PATH/home-files/.claude"
@@ -47,6 +58,20 @@ run_migration() {
 
   [ "$status" -eq 0 ]
   [ ! -L "$CLAUDE_HOME/hooks" ]
+}
+
+@test "preserves a user link when only the old generation target ends in a newline" {
+  local target="$BATS_TEST_TMPDIR/custom-hooks"
+  OLD_GEN_PATH="$BATS_TEST_TMPDIR/old-generation"
+  mkdir -p "$OLD_GEN_PATH/home-files/.claude"
+  ln -s "$target"$'\n' "$OLD_GEN_PATH/home-files/.claude/hooks"
+  ln -s "$target" "$CLAUDE_HOME/hooks"
+
+  run_migration
+
+  [ "$status" -eq 0 ]
+  [ -L "$CLAUDE_HOME/hooks" ]
+  readlink -z -- "$CLAUDE_HOME/hooks" | cmp - <(printf '%s\0' "$target")
 }
 
 @test "preserves a dangling link when the old generation has no hooks entry" {

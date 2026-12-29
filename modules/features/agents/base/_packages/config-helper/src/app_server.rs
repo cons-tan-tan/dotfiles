@@ -27,6 +27,9 @@ pub fn fetch_hooks_list_with_timeout(
         )));
     }
 
+    let cwd = cwd
+        .to_str()
+        .ok_or_else(|| AppError::new("agent-config-helper: cwd is not valid UTF-8"))?;
     let mut process = ManagedProcess::spawn(codex_bin)?;
     let operation = run_protocol(&mut process, cwd, timeout);
     let cleanup = process.shutdown();
@@ -35,15 +38,9 @@ pub fn fetch_hooks_list_with_timeout(
 
 fn run_protocol(
     process: &mut ManagedProcess,
-    cwd: &Path,
+    cwd: &str,
     timeout: Duration,
 ) -> Result<HooksListResponse> {
-    let cwd = cwd.to_str().ok_or_else(|| {
-        AppError::new(format!(
-            "agent-config-helper: cwd is not valid UTF-8: {}",
-            cwd.display()
-        ))
-    })?;
     process.send(&json!({
         "method": "initialize",
         "id": 1,

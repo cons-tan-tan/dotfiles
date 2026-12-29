@@ -4,7 +4,6 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -34,11 +33,13 @@ pub(crate) struct ShutdownReport {
 pub(crate) struct ManagedProcess {
     child: Child,
     stdin: Option<ChildStdin>,
-    stdout_events: Option<Receiver<OutputEvent>>,
-    stdout_thread: Option<JoinHandle<()>>,
-    stderr_thread: Option<JoinHandle<()>>,
-    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
-    finished: bool,
+    readers: Option<Readers>,
+}
+
+struct Readers {
+    stdout_events: Receiver<OutputEvent>,
+    stdout_thread: JoinHandle<()>,
+    stderr_thread: JoinHandle<String>,
 }
 
 impl ManagedProcess {
@@ -64,21 +65,15 @@ impl ManagedProcess {
             AppError::new("agent-config-helper: codex app-server stderr is unavailable")
         })?;
 
-        let (stdout_tx, stdout_rx) = mpsc::sync_channel(STDOUT_QUEUE_DEPTH);
-        let stdout_thread = thread::spawn(move || drain_stdout(stdout, stdout_tx));
-
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LIMIT)));
-        let stderr_buffer = Arc::clone(&stderr_tail);
-        let stderr_thread = thread::spawn(move || drain_stderr(stderr, &stderr_buffer));
-
+        let (stdout_tx, stdout_events) = mpsc::sync_channel(STDOUT_QUEUE_DEPTH);
         Ok(Self {
             child,
             stdin: Some(stdin),
-            stdout_events: Some(stdout_rx),
-            stdout_thread: Some(stdout_thread),
-            stderr_thread: Some(stderr_thread),
-            stderr_tail,
-            finished: false,
+            readers: Some(Readers {
+                stdout_events,
+                stdout_thread: thread::spawn(move || drain_stdout(stdout, stdout_tx)),
+                stderr_thread: thread::spawn(move || drain_stderr(stderr)),
+            }),
         })
     }
 
@@ -113,9 +108,10 @@ impl ManagedProcess {
         if remaining.is_zero() {
             return Err(RecvTimeoutError::Timeout);
         }
-        self.stdout_events
+        self.readers
             .as_ref()
             .ok_or(RecvTimeoutError::Disconnected)?
+            .stdout_events
             .recv_timeout(remaining)
     }
 
@@ -128,7 +124,7 @@ impl ManagedProcess {
     }
 
     pub(crate) fn shutdown(&mut self) -> Result<ShutdownReport> {
-        if self.finished {
+        if self.readers.is_none() {
             return Err(AppError::new(
                 "agent-config-helper: codex app-server was already reaped",
             ));
@@ -183,26 +179,19 @@ impl ManagedProcess {
         // the receiver only after the process group is gone. Bound the joins
         // too, because a descendant can deliberately leave the group while
         // retaining an inherited pipe.
-        drop(self.stdout_events.take());
-        self.finished = true;
-        join_reader("stdout", self.stdout_thread.take(), READER_JOIN_TIMEOUT)?;
-        join_reader("stderr", self.stderr_thread.take(), READER_JOIN_TIMEOUT)?;
+        let readers = self.readers.take().expect("readers checked before reaping");
+        drop(readers.stdout_events);
+        join_reader("stdout", readers.stdout_thread, READER_JOIN_TIMEOUT)?;
+        let stderr_tail = join_reader("stderr", readers.stderr_thread, READER_JOIN_TIMEOUT)?;
         if let Some(error) = group_error {
             return Err(AppError::new(format!(
                 "agent-config-helper: cannot terminate codex app-server process group: {error}; child_status={status}"
             )));
         }
-        let tail = self
-            .stderr_tail
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
         Ok(ShutdownReport {
             status,
             terminated_by_client,
-            stderr_tail: String::from_utf8_lossy(&tail).into_owned(),
+            stderr_tail,
         })
     }
 }
@@ -234,10 +223,7 @@ fn signal_process_group(child_id: u32) -> std::io::Result<()> {
     }
 }
 
-fn join_reader(name: &str, handle: Option<JoinHandle<()>>, timeout: Duration) -> Result<()> {
-    let Some(handle) = handle else {
-        return Ok(());
-    };
+fn join_reader<T>(name: &str, handle: JoinHandle<T>, timeout: Duration) -> Result<T> {
     let deadline = Instant::now() + timeout;
     while !handle.is_finished() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
@@ -257,7 +243,7 @@ fn join_reader(name: &str, handle: Option<JoinHandle<()>>, timeout: Duration) ->
 
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
-        if !self.finished {
+        if self.readers.is_some() {
             let _ = self.shutdown();
         }
     }
@@ -271,17 +257,10 @@ fn drain_stdout(mut stdout: impl Read, sender: SyncSender<OutputEvent>) {
     loop {
         match stdout.read(&mut input) {
             Ok(0) => {
-                if oversized {
-                    if sender.send(OutputEvent::FrameTooLarge).is_err() {
-                        return;
-                    }
-                } else if !frame.is_empty() {
-                    if frame.last() == Some(&b'\r') {
-                        frame.pop();
-                    }
-                    if sender.send(OutputEvent::Frame(frame)).is_err() {
-                        return;
-                    }
+                if (oversized || !frame.is_empty())
+                    && sender.send(finish_frame(&mut frame, oversized)).is_err()
+                {
+                    return;
                 }
                 let _ = sender.send(OutputEvent::Eof);
                 return;
@@ -289,18 +268,9 @@ fn drain_stdout(mut stdout: impl Read, sender: SyncSender<OutputEvent>) {
             Ok(count) => {
                 for byte in &input[..count] {
                     if *byte == b'\n' {
-                        let event = if oversized {
-                            OutputEvent::FrameTooLarge
-                        } else {
-                            if frame.last() == Some(&b'\r') {
-                                frame.pop();
-                            }
-                            OutputEvent::Frame(std::mem::take(&mut frame))
-                        };
-                        if sender.send(event).is_err() {
+                        if sender.send(finish_frame(&mut frame, oversized)).is_err() {
                             return;
                         }
-                        frame.clear();
                         oversized = false;
                     } else if !oversized {
                         if frame.len() < STDOUT_FRAME_LIMIT {
@@ -320,23 +290,32 @@ fn drain_stdout(mut stdout: impl Read, sender: SyncSender<OutputEvent>) {
     }
 }
 
-fn drain_stderr(mut stderr: impl Read, tail: &Arc<Mutex<VecDeque<u8>>>) {
+fn finish_frame(frame: &mut Vec<u8>, oversized: bool) -> OutputEvent {
+    if oversized {
+        return OutputEvent::FrameTooLarge;
+    }
+    if frame.last() == Some(&b'\r') {
+        frame.pop();
+    }
+    OutputEvent::Frame(std::mem::take(frame))
+}
+
+fn drain_stderr(mut stderr: impl Read) -> String {
+    let mut tail = VecDeque::with_capacity(STDERR_TAIL_LIMIT);
     let mut input = [0_u8; 8192];
     loop {
-        match stderr.read(&mut input) {
-            Ok(0) => return,
-            Ok(count) => {
-                let mut tail = tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                for byte in &input[..count] {
-                    if tail.len() == STDERR_TAIL_LIMIT {
-                        tail.pop_front();
-                    }
-                    tail.push_back(*byte);
-                }
+        let count = match stderr.read(&mut input) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => count,
+        };
+        for &byte in &input[..count] {
+            if tail.len() == STDERR_TAIL_LIMIT {
+                tail.pop_front();
             }
-            Err(_) => return,
+            tail.push_back(byte);
         }
     }
+    String::from_utf8_lossy(tail.make_contiguous()).into_owned()
 }
 
 #[cfg(test)]
@@ -374,22 +353,18 @@ mod tests {
 
     #[test]
     fn stdout_reader_splits_coalesced_frames() {
-        let (sender, receiver) = mpsc::sync_channel(8);
-        drain_stdout(Cursor::new(b"one\ntwo\r\nthree".to_vec()), sender);
+        for input in [b"one\n\ntwo\r\nthree".as_slice(), b"one\n\ntwo\r\nthree\r"] {
+            let (sender, receiver) = mpsc::sync_channel(8);
+            drain_stdout(Cursor::new(input), sender);
 
-        assert!(matches!(
-            receiver.recv().unwrap(),
-            OutputEvent::Frame(value) if value == b"one"
-        ));
-        assert!(matches!(
-            receiver.recv().unwrap(),
-            OutputEvent::Frame(value) if value == b"two"
-        ));
-        assert!(matches!(
-            receiver.recv().unwrap(),
-            OutputEvent::Frame(value) if value == b"three"
-        ));
-        assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
+            for expected in [b"one".as_slice(), b"", b"two", b"three"] {
+                assert!(matches!(
+                    receiver.recv().unwrap(),
+                    OutputEvent::Frame(value) if value == expected
+                ));
+            }
+            assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
+        }
     }
 
     #[test]
@@ -407,13 +382,32 @@ mod tests {
             receiver.recv().unwrap(),
             OutputEvent::Frame(value) if value == b"{}"
         ));
+        assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
+    }
+
+    #[test]
+    fn stdout_reader_reports_an_oversized_final_frame_at_eof() {
+        let (sender, receiver) = mpsc::sync_channel(8);
+        let input = vec![b'x'; STDOUT_FRAME_LIMIT + 1];
+        drain_stdout(Cursor::new(input), sender);
+
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            OutputEvent::FrameTooLarge
+        ));
+        assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
     }
 
     #[test]
     fn stderr_reader_keeps_only_the_tail_while_draining_every_byte() {
-        let tail = Arc::new(Mutex::new(VecDeque::new()));
-        let input = vec![b'a'; STDERR_TAIL_LIMIT + 32];
-        drain_stderr(Cursor::new(input), &tail);
-        assert_eq!(tail.lock().unwrap().len(), STDERR_TAIL_LIMIT);
+        let mut input = vec![b'a'; STDERR_TAIL_LIMIT];
+        input.extend_from_slice(b"tail marker");
+        let tail = drain_stderr(Cursor::new(&input));
+        assert_eq!(tail.as_bytes(), &input[input.len() - STDERR_TAIL_LIMIT..]);
+    }
+
+    #[test]
+    fn stderr_reader_replaces_invalid_utf8() {
+        assert_eq!(drain_stderr(Cursor::new(b"ok\xff")), "ok\u{fffd}");
     }
 }
