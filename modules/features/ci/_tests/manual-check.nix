@@ -49,8 +49,12 @@ let
     python3 -m unittest _tests/test_*.py
     touch "$out"
   '';
+  shellSource = lib.fileset.toSource {
+    root = ../_scripts;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "sh") ../_scripts;
+  };
   sourceLint = pkgs.runCommand "ci-source-lint" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-    shellcheck ${../_scripts}/*.sh
+    shellcheck ${shellSource}/*.sh
     touch "$out"
   '';
 in
