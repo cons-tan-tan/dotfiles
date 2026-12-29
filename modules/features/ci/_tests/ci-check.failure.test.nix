@@ -330,6 +330,15 @@ let
       expectedFragment = ''"metadataMismatch":["excluded"]'';
     };
 
+    evaluationCompleteDefinitionsRejectMissingCheck = {
+      expression = ciCheck.validateEvaluationCompleteDefinitions {
+        checkDefinitionsBySystem.${linuxSystem} = [ ];
+        evaluationCompleteCheckNamesBySystem.${linuxSystem} = [ "offline" ];
+        expectedFile = "owner";
+      };
+      expectedFragment = ''"missing":["offline"],"multiplyDefined":[]'';
+    };
+
     evaluationCompleteDefinitionsRejectForcedLeaf = {
       expression = force (
         ciCheck.validateEvaluationCompleteDefinitions {

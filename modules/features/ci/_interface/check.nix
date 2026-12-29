@@ -414,14 +414,10 @@ let
           referencesByName = builtins.groupBy (reference: reference.name) references;
           referencesFor = name: referencesByName.${name} or [ ];
           missing = builtins.filter (name: referencesFor name == [ ]) declaredNames;
-          multiplyDefined = builtins.filter (name: builtins.length (referencesFor name) != 1) declaredNames;
-          unexpectedOwners = lib.concatMap (
-            name:
-            map (reference: {
-              inherit name;
-              inherit (reference) file;
-            }) (builtins.filter (reference: reference.file != expectedFile) (referencesFor name))
-          ) declaredNames;
+          multiplyDefined = builtins.filter (name: builtins.length (referencesFor name) > 1) declaredNames;
+          unexpectedOwners = builtins.filter (reference: reference.file != expectedFile) (
+            lib.concatMap referencesFor declaredNames
+          );
         in
         if missing != [ ] || multiplyDefined != [ ] || unexpectedOwners != [ ] then
           throw "invalid evaluation-complete check definitions for ${system}: ${
@@ -436,10 +432,8 @@ let
       throw "evaluation-complete check definitions must use matching systems: ${
         builtins.toJSON { inherit declaredSystems definitionSystems; }
       }"
-    else if !(builtins.all validateSystem declaredSystems) then
-      throw "evaluation-complete check definition validation returned false"
     else
-      true;
+      builtins.all validateSystem declaredSystems;
 
   validateCheckManifest =
     {
@@ -483,9 +477,8 @@ let
           }"
         else
           true;
-      routes = builtins.attrValues buildRoutesBySystem;
-      routeNames = lib.unique (lib.concatMap builtins.attrNames routes);
-      targetsByName = lib.zipAttrs routes;
+      targetsByName = lib.zipAttrs (builtins.attrValues buildRoutesBySystem);
+      routeNames = builtins.attrNames targetsByName;
       inconsistent = builtins.filter (
         name:
         let
