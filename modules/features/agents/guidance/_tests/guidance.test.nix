@@ -1,37 +1,25 @@
 {
-  inputs,
+  configurationTargets,
+  flake,
   lib,
   pkgs,
-  repoRoot,
 }:
 let
-  mkHome = import ../../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
-  evaluated =
-    (mkHome {
-      inherit pkgs;
-      files = [
-        "platform/context.nix"
-        "windows/options.nix"
-        "agents/guidance/default.nix"
-      ];
-      modules = hm: [
-        hm.platform-context
-        hm.home-base
-        hm.agent-guidance
-        {
-          dotfiles.platform = {
-            environment = "wsl";
-            source = "/source/test";
-            standalone = true;
-            windows = {
-              enable = true;
-              username = "test-win";
-              homedir = "/mnt/c/Users/test-win";
-            };
-          };
-        }
-      ];
-    }).config;
+  inherit (pkgs.stdenv) hostPlatform;
+  target = configurationTargets.${hostPlatform.system};
+  selected =
+    if hostPlatform.isDarwin then
+      let
+        darwin = flake.darwinConfigurations.${target.darwin};
+      in
+      {
+        inherit (darwin) pkgs;
+        config = darwin.config.home-manager.users.${target.username};
+      }
+    else
+      flake.homeConfigurations.${target.home.wsl};
+  evaluated = selected.config;
+  inherit (selected.pkgs) writeTextDir;
   contextRoot = ../../../../../agents/context;
   globalContext = contextRoot + "/global.md";
   rulesDirectory = contextRoot + "/rules";
@@ -89,7 +77,7 @@ in
     };
     expected = {
       legacyClaudeFile = false;
-      claudeRules = toString (pkgs.writeTextDir "AGENTS.md" expectedCombinedContext);
+      claudeRules = toString (writeTextDir "AGENTS.md" expectedCombinedContext);
       globalStartsAtH1 = true;
       includesInvocation = false;
       rulesStartAtH2 = map (_: true) ruleFragments;
@@ -99,15 +87,30 @@ in
       forces = map (_: false) managedPaths;
     };
   };
+}
+// lib.optionalAttrs hostPlatform.isLinux {
   testWindowsGuidanceUsesFilteredRules = {
-    expr = map (tree: {
-      inherit (tree) source excludes;
-    }) evaluated.dotfiles.windows.staticResources.guidance.trees;
-    expected = [
+    expr =
+      let
+        guidance = evaluated.dotfiles.windows.staticResources.guidance;
+      in
       {
-        source = "${pkgs.writeTextDir "AGENTS.md" expectedWindowsContext}";
-        excludes = [ ];
-      }
-    ];
+        inherit (guidance) files;
+        trees = map (tree: {
+          inherit (tree) destination source excludes;
+          tracked = builtins.hasContext tree.source;
+        }) guidance.trees;
+      };
+    expected = {
+      files = [ ];
+      trees = [
+        {
+          destination = ".claude/rules";
+          source = "${writeTextDir "AGENTS.md" expectedWindowsContext}";
+          tracked = true;
+          excludes = [ ];
+        }
+      ];
+    };
   };
 }

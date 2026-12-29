@@ -73,22 +73,6 @@ else
         expr = wsl.config.programs.hunk.package == wsl.pkgs.dotfilesPackages.hunk.package;
         expected = true;
       };
-      testWslProfileDeploysClaudeGuidanceAsRules = {
-        expr =
-          let
-            guidance = wsl.config.dotfiles.windows.staticResources.guidance;
-          in
-          {
-            inherit (guidance) files;
-            destinations = map (tree: tree.destination) guidance.trees;
-            tracked = builtins.all (tree: builtins.hasContext tree.source) guidance.trees;
-          };
-        expected = {
-          files = [ ];
-          destinations = [ ".claude/rules" ];
-          tracked = true;
-        };
-      };
       testWslProfilePairsModernWebGuidancePackageAndSkill = {
         expr = {
           installed = builtins.elem wsl.pkgs.dotfilesPackages.modern-web-guidance wsl.config.home.packages;
