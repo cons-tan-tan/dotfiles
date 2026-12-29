@@ -23,7 +23,7 @@ setup() {
 }
 
 run_snapshot() {
-  run uv run --no-project --no-config --no-cache --offline \
+  run env -u SSL_CERT_FILE uv run --no-project --no-config --no-cache --offline \
     --python "$(command -v python3)" "$script"
 }
 
