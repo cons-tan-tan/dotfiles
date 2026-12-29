@@ -108,7 +108,7 @@ fn select_checks(policy: &ShellfirmPolicy, checks: Vec<Check>) -> Result<Vec<Che
     let mut seen_ids = BTreeSet::new();
     let mut categories = BTreeSet::new();
     let mut namespaces = BTreeSet::new();
-    let mut metadata = Vec::with_capacity(checks.len());
+    let mut selected_flags = Vec::with_capacity(checks.len());
 
     for check in &checks {
         if !seen_ids.insert(check.id.as_str()) {
@@ -131,12 +131,15 @@ fn select_checks(policy: &ShellfirmPolicy, checks: Vec<Check>) -> Result<Vec<Che
         }
         categories.insert(check.from.as_str());
         namespaces.insert(namespace);
-        metadata.push(CatalogMeta {
-            id: &check.id,
-            namespace,
-            from: &check.from,
-            severity: check.severity,
-        });
+        if policy.enabled {
+            let meta = CatalogMeta {
+                id: &check.id,
+                namespace,
+                from: &check.from,
+                severity: check.severity,
+            };
+            selected_flags.push(is_selected(policy, meta));
+        }
     }
 
     validate_catalog_selectors(policy, &categories, &namespaces, &seen_ids)?;
@@ -144,11 +147,10 @@ fn select_checks(policy: &ShellfirmPolicy, checks: Vec<Check>) -> Result<Vec<Che
         return Ok(Vec::new());
     }
 
-    let selected = metadata
-        .iter()
-        .enumerate()
-        .filter_map(|(index, meta)| is_selected(policy, *meta).then_some(index))
-        .map(|index| checks[index].clone())
+    let selected = checks
+        .into_iter()
+        .zip(selected_flags)
+        .filter_map(|(check, keep)| keep.then_some(check))
         .collect::<Vec<_>>();
     if selected.is_empty() {
         return Err(GuardError::Policy(
