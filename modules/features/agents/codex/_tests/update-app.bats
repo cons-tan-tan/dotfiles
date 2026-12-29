@@ -105,6 +105,12 @@ assert_archive_rejected() {
   assert_archive_rejected 1 "codex-app: expected one top-level app Info.plist"
 }
 
+@test "Codex app updater rejects a valid bundle with an unexpected app filename" {
+  jq '.appName = "Another.app"' "$pin" >"$pin.tmp"
+  mv "$pin.tmp" "$pin"
+  assert_archive_rejected 1 "codex-app: unexpected app bundle name"
+}
+
 @test "Codex app updater uses CFBundleName for an empty display name" {
   write_archive '<key>CFBundleDisplayName</key><string/>'
   run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
