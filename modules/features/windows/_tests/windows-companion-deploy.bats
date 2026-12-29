@@ -95,12 +95,13 @@ assert_no_stages() {
   assert_no_stages
 }
 
-@test "normalizes read-only source trees for repeatable DrvFS cleanup" {
+@test "normalizes read-only source trees and skips unchanged DrvFS publications" {
   mkdir -p "$ROOT/.local/share/tool" "$SOURCE/tree"
   printf 'obsolete\n' >"$ROOT/.local/share/tool/obsolete"
-  printf 'immutable\n' >"$SOURCE/tree/keep"
+  printf 'immutable\n' >"$SOURCE/immutable"
+  ln -s ../immutable "$SOURCE/tree/keep"
   chmod -R a-w "$ROOT/.local/share/tool"
-  chmod -R a-w "$SOURCE/tree"
+  chmod -R a-w "$SOURCE"
   trees=$(jq -nc --arg source "$SOURCE/tree" \
     '[{source: $source, destination: ".local/share/tool", excludes: []}]')
   write_manifest '[]' "$trees"
@@ -111,6 +112,36 @@ assert_no_stages() {
   [ ! -e "$ROOT/.local/share/tool/obsolete" ]
   [ "$(stat -c '%a' "$ROOT/.local/share/tool")" = 755 ]
   [ "$(stat -c '%a' "$ROOT/.local/share/tool/keep")" = 644 ]
+  assert_no_stages
+
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_STATE="$WORK/repeat-writes"
+  export WINDOWS_COMPANION_DEPLOY_RSYNC_FAIL_AT=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ ! -e "$WINDOWS_COMPANION_DEPLOY_RSYNC_STATE" ]
+  assert_no_stages
+}
+
+@test "repairs same-size edits and removes destination-only files despite matching mtimes" {
+  local target="$ROOT/tool"
+  mkdir -p "$SOURCE/tree" "$target"
+  printf 'good\n' >"$SOURCE/tree/keep"
+  printf 'edit\n' >"$target/keep"
+  touch -r "$SOURCE/tree/keep" "$target/keep"
+  touch -r "$SOURCE/tree" "$target"
+  trees=$(jq -nc --arg source "$SOURCE/tree" \
+    '[{source: $source, destination: "tool"}]')
+  write_manifest '[]' "$trees"
+
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$target/keep")" = good ]
+
+  printf 'stale\n' >"$target/stale"
+  touch -r "$SOURCE/tree" "$target"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  [ ! -e "$target/stale" ]
   assert_no_stages
 }
 

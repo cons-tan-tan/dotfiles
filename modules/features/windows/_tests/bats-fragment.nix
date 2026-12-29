@@ -12,6 +12,10 @@ let
   rsyncFixture = pkgs.writeShellApplication {
     name = "windows-companion-deploy-rsync-fixture";
     text = ''
+      if [[ $1 == --dry-run ]]; then
+        exec ${pkgs.rsync}/bin/rsync "$@"
+      fi
+
       : "''${WINDOWS_COMPANION_DEPLOY_RSYNC_STATE:?}"
       count=0
       if [[ -e $WINDOWS_COMPANION_DEPLOY_RSYNC_STATE ]]; then

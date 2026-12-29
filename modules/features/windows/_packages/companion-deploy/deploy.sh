@@ -107,6 +107,15 @@ ensure_parent() {
   fi
 }
 
+validate_tree_destination() {
+  local target=$1
+  ensure_parent "${target#"$root"/}"
+  if [[ -L $target || (-e $target && ! -d $target) ]]; then
+    echo "windows-companion-deploy: unsafe tree destination: $target" >&2
+    return 1
+  fi
+}
+
 jq --raw-output0 '.directories[] | strings' "$manifest" |
   while IFS= read -r -d '' relative; do
     ensure_directory "$relative"
@@ -140,16 +149,22 @@ jq -c '.trees[]' "$manifest" | while IFS= read -r tree; do
     mapfile -d '' -t excludes
   }
   : "${source:?missing tree source}"
-  ensure_parent "$destination"
   target="$root/$destination"
-  if [[ -L $target || (-e $target && ! -d $target) ]]; then
-    echo "windows-companion-deploy: unsafe tree destination: $target" >&2
-    exit 1
+  validate_tree_destination "$target"
+  tree_options=(-aL --chmod=u+w --delete --delete-excluded "${excludes[@]}")
+  if [[ -d $target ]]; then
+    # Compare the staged view, including dereferenced links and writable modes.
+    if ! changes=$("$rsync_bin" --dry-run --checksum --itemize-changes --out-format=%i \
+      "${tree_options[@]}" -- "$source/" "$target/"); then
+      exit 1
+    fi
+    [[ -n $changes ]] || continue
+    validate_tree_destination "$target"
   fi
   staging_prefix="${target%/*}/.${target##*/}"
   stage=$(mktemp -d "$staging_prefix.new.XXXXXX")
   arm_stage_cleanup
-  if ! "$rsync_bin" -aL --chmod=u+w --delete --delete-excluded "${excludes[@]}" -- "$source/" "$stage/"; then
+  if ! "$rsync_bin" "${tree_options[@]}" -- "$source/" "$stage/"; then
     exit 1
   fi
   if [[ -e $target ]]; then
