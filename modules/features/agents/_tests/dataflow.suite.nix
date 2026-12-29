@@ -73,6 +73,18 @@ else
         expr = wsl.config.programs.hunk.package == wsl.pkgs.dotfilesPackages.hunk.package;
         expected = true;
       };
+      testWslWindowsGuidanceUsesHomeManagerSource = {
+        expr =
+          let
+            file = lib.findFirst (
+              candidate: candidate.destination == ".claude/CLAUDE.md"
+            ) null wsl.config.dotfiles.windows.staticResources.guidance.files;
+          in
+          file != null
+          && file.source == "${wsl.config.home.file.".claude/CLAUDE.md".source}"
+          && builtins.hasContext file.source;
+        expected = true;
+      };
       testWslProfilePairsModernWebGuidancePackageAndSkill = {
         expr = {
           installed = builtins.elem wsl.pkgs.dotfilesPackages.modern-web-guidance wsl.config.home.packages;

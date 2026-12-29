@@ -1,7 +1,3 @@
-_:
-let
-  payload = import ./_interface/payload.nix;
-in
 {
   flake.modules.homeManager.agent-guidance = { config, lib, ... }: {
     key = "modules/features/agents/guidance/default.nix#homeManager.agent-guidance";
@@ -9,7 +5,7 @@ in
       dotfiles.windows.staticResources.guidance = {
         files = [
           {
-            source = "${config.dotfiles.platform.source}/${payload.repositoryRelative.globalContext}";
+            source = "${config.home.file.".claude/CLAUDE.md".source}";
             destination = ".claude/CLAUDE.md";
           }
         ];

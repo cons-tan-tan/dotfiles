@@ -2,8 +2,9 @@
   flake.modules.homeManager.agent-guidance =
     { lib, pkgs, ... }:
     let
-      payload = import ./_interface/payload.nix;
-      inherit (payload) contextRoot globalContext rulesDirectory;
+      contextRoot = ../../../../agents/context;
+      globalContext = contextRoot + "/global.md";
+      rulesDirectory = contextRoot + "/rules";
       ruleEntries = builtins.readDir rulesDirectory;
       ruleNames = builtins.filter (name: ruleEntries.${name} == "regular" && lib.hasSuffix ".md" name) (
         builtins.attrNames ruleEntries
