@@ -49,10 +49,7 @@ impl Workspace {
 
         let snapshot = temporary_path.join("snapshot");
         let work = temporary_path.join("work");
-        fs::create_dir_all(&snapshot)
-            .and_then(|()| fs::create_dir_all(&work))
-            .map_err(|error| format!("could not initialize temporary workspace: {error}"))?;
-        rsync(root, &snapshot, false)?;
+        copy_to_new_directory(root, &snapshot)?;
 
         Ok(Self {
             _temporary: temporary,
@@ -62,7 +59,13 @@ impl Workspace {
     }
 
     pub fn reset(&self) -> Result<(), String> {
-        rsync(&self.snapshot, &self.work, true)
+        // A previous test may have linked files or the work directory to the original tree.
+        if let Err(error) = fs::remove_dir_all(&self.work)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("could not remove previous workspace: {error}"));
+        }
+        copy_to_new_directory(&self.snapshot, &self.work)
     }
 
     pub fn apply(&self, candidate: &Candidate) -> Result<PathBuf, String> {
@@ -257,16 +260,13 @@ pub fn parses_with_nix(path: &Path) -> Result<bool, String> {
         .map_err(|error| format!("could not run nix-instantiate: {error}"))
 }
 
-fn rsync(source: &Path, destination: &Path, delete: bool) -> Result<(), String> {
-    let mut command = Command::new("rsync");
-    command.arg("--archive");
-    if delete {
-        // Mutations can preserve both file size and mtime.
-        command.args(["--delete", "--checksum"]);
-    }
-    command.arg(source.join("."));
-    command.arg(destination.join("."));
-    let status = command
+fn copy_to_new_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir(destination)
+        .map_err(|error| format!("could not initialize temporary workspace: {error}"))?;
+    let status = Command::new("rsync")
+        .arg("--archive")
+        .arg(source.join("."))
+        .arg(destination.join("."))
         .status()
         .map_err(|error| format!("could not run rsync: {error}"))?;
     if !status.success() {

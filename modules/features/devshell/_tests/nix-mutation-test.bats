@@ -114,6 +114,48 @@ run_mutation_test() {
   [ "$(<"$TEST_ROOT/target.nix")" = '(1 == 1) && (2 == 2)' ]
 }
 
+@test "reset breaks a baseline hard link before mutating the target" {
+  write_target true
+  export TMPDIR="$BATS_TEST_TMPDIR"
+  export TEST_ROOT
+
+  run_mutation_test \
+    --operator boolean \
+    --test-command '
+      if [[ $NIX_MUTATION_ID == baseline ]]; then
+        ln -f "$TEST_ROOT/target.nix" target.nix
+      else
+        [[ $(<target.nix) == false ]]
+      fi'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$(<"$TEST_ROOT/target.nix")" = true ]
+}
+
+@test "reset replaces a symlinked workspace without syncing into its destination" {
+  write_target true
+  export TMPDIR="$BATS_TEST_TMPDIR"
+  export OUTSIDE="$BATS_TEST_TMPDIR/outside"
+  mkdir "$OUTSIDE"
+  printf '%s\n' keep >"$OUTSIDE/sentinel"
+
+  run_mutation_test \
+    --operator boolean \
+    --test-command '
+      if [[ $NIX_MUTATION_ID == baseline ]]; then
+        work=$PWD
+        cd .. && mv "$work" "$work.previous" && ln -s "$OUTSIDE" "$work"
+      else
+        [[ $(<target.nix) == false ]]
+      fi'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$(<"$OUTSIDE/sentinel")" = keep ]
+  [ ! -e "$OUTSIDE/target.nix" ]
+}
+
 @test "logical and equality operators are listed independently" {
   write_target '(true && false) == false'
 
