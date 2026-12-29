@@ -111,15 +111,15 @@ fn parse_merge(arguments: &[OsString]) -> Result<Action> {
 }
 
 fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
-    if arguments.iter().any(|argument| is_help(argument)) {
-        return Ok(Action::Help);
-    }
     let mut codex_bin = None;
     let mut manifest = None;
     let mut hooks_json_path = None;
     let mut cwd = None;
     let mut args = arguments.iter();
     while let Some(option) = args.next() {
+        if is_help(option) {
+            return Ok(Action::Help);
+        }
         let value = option_value(&mut args, option)?;
         match option.to_str() {
             Some("--codex-bin") => set_once(&mut codex_bin, PathBuf::from(value), option)?,
@@ -135,11 +135,13 @@ fn parse_generate_hook_state(arguments: &[OsString]) -> Result<Action> {
         codex_bin: required(codex_bin, "--codex-bin")?,
         manifest: required(manifest, "--manifest")?,
         hooks_json_path: required(hooks_json_path, "--hooks-json-path")?,
-        cwd: cwd.unwrap_or(std::env::current_dir().map_err(|error| {
-            AppError::new(format!(
-                "agent-config-helper: cannot resolve current directory: {error}"
-            ))
-        })?),
+        cwd: cwd
+            .map_or_else(std::env::current_dir, Ok)
+            .map_err(|error| {
+                AppError::new(format!(
+                    "agent-config-helper: cannot resolve current directory: {error}"
+                ))
+            })?,
     }))
 }
 
@@ -744,6 +746,24 @@ mod tests {
     fn a_help_flag_used_as_an_option_value_is_literal() {
         assert_eq!(
             parse(&args(&[
+                "generate-managed-hook-state",
+                "--manifest",
+                "--help",
+                "--codex-bin",
+                "codex",
+                "--hooks-json-path",
+                "-h",
+            ]))
+            .unwrap(),
+            Action::Run(Command::GenerateManagedHookState {
+                codex_bin: "codex".into(),
+                manifest: "--help".into(),
+                hooks_json_path: "-h".into(),
+                cwd: std::env::current_dir().unwrap(),
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
                 "codex",
                 "apply-hook-manifest",
                 "hooks",
@@ -776,6 +796,16 @@ mod tests {
     fn help_succeeds_for_the_root_and_subcommands() {
         assert_eq!(parse(&args(&["--help"])).unwrap(), Action::Help);
         assert_eq!(parse(&args(&["merge", "--help"])).unwrap(), Action::Help);
+        assert_eq!(
+            parse(&args(&[
+                "generate-managed-hook-state",
+                "--cwd",
+                "/repo",
+                "--help"
+            ]))
+            .unwrap(),
+            Action::Help
+        );
         assert_eq!(parse(&args(&["claude", "--help"])).unwrap(), Action::Help);
         assert_eq!(
             parse(&args(&["codex", "merge-payloads", "--help"])).unwrap(),
