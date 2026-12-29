@@ -63,7 +63,7 @@ let
     + "\n";
   expectedCombinedContext = expectedContext rules;
   expectedWindowsContext = expectedContext (
-    builtins.removeAttrs rules [
+    removeAttrs rules [
       "nix.md"
       "python.md"
       "tools.md"
