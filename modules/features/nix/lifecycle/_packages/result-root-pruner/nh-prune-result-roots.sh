@@ -38,7 +38,7 @@ owner=$("${NH_ID_BIN:-id}" -u)
 eligible=(-maxdepth 0 -type l -uid "$owner" -mmin "+$keep_minutes")
 link_identity=("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' --)
 
-while IFS= read -r -d '' registration; do
+find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0 | while IFS= read -r -d '' registration; do
   # Command substitution could strip a trailing newline and select another link.
   IFS= read -r -d '' target < <(readlink -z -- "$registration") || continue
 
@@ -95,4 +95,4 @@ while IFS= read -r -d '' registration; do
       printf 'removed %s\n' "$target"
     fi
   fi
-done < <(find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0)
+done

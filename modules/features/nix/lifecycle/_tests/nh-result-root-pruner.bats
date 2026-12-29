@@ -245,3 +245,17 @@ SH
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "fails when find cannot read the gcroot registry" {
+  chmod u-r "$NH_GCROOTS_DIR"
+  if [[ -r $NH_GCROOTS_DIR ]]; then
+    chmod u+r "$NH_GCROOTS_DIR"
+    skip "the current user can still read the registry"
+  fi
+
+  run env LC_ALL=C "$PRUNER"
+  chmod u+r "$NH_GCROOTS_DIR"
+
+  [[ "$output" == *"find:"*"$NH_GCROOTS_DIR"*": Permission denied"* ]]
+  [ "$status" -ne 0 ]
+}
