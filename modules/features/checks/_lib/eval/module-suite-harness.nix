@@ -8,6 +8,7 @@
 }:
 let
   protocol = import ./module-suite-protocol.nix { inherit lib; };
+  failureSource = (import ./failure-case.nix { inherit lib; }).source repoRoot;
   loadEntry =
     path:
     let
@@ -50,9 +51,9 @@ let
             };
           };
         in
-        import ${repoRoot}/${suiteRelativePath} {
+        import ${failureSource}/${suiteRelativePath} {
           inherit caseName inputs lib;
-          repoRoot = ${repoRoot};
+          repoRoot = ${failureSource};
         }
       '';
       runFailureCases = lib.concatMapStringsSep "\n" (

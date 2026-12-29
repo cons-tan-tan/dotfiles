@@ -14,6 +14,15 @@ let
   system = pkgs.stdenv.hostPlatform.system;
   currentTargets = configurationTargets.${system};
   inherit (currentTargets) username;
+  rustCatalog = import ./rust-projects.nix {
+    inherit
+      ciCheck
+      files
+      lib
+      pkgs
+      repoRoot
+      ;
+  };
   testContext = {
     inherit
       ciCheck
@@ -23,6 +32,7 @@ let
       lib
       pkgs
       repoRoot
+      rustCatalog
       username
       ;
     homeManager = inputs.home-manager;
@@ -44,10 +54,10 @@ let
   rustProducer = import ./rust.nix {
     inherit
       ciCheck
-      files
       lib
       pkgs
       repoRoot
+      rustCatalog
       ;
     advisoryDb = inputs.rustsec-advisory-db;
     advisoryDbLastModified = inputs._meta.rustsec-advisory-db.lastModified;

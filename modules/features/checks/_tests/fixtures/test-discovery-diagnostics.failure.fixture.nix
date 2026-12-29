@@ -106,6 +106,16 @@ let
       expectedFragment = "CI check targets contain invalid groups for systems";
     };
 
+    selectedManualArtifactMustBeADerivation = {
+      expression =
+        force
+          (import ./manual-composition.nix {
+            inherit ciCheck lib repoRoot;
+            artifact = "not a derivation";
+          }).checks.package-smoke-tests;
+      expectedFragment = "Manual check descriptors contain invalid artifacts";
+    };
+
     duplicateBatsFile = {
       expression = force (validateBatsCatalog {
         discoveredFiles = [ "bats/a.bats" ];

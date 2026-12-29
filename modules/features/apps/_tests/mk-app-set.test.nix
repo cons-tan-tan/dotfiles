@@ -5,10 +5,6 @@ let
     name = "fixture-app";
     text = "true";
   };
-  secondFixtureScript = pkgs.writeShellApplication {
-    name = "second-fixture-app";
-    text = "true";
-  };
   customValidation = pkgs.writeText "custom-app-validation" "validated";
   customApp = {
     type = "app";
@@ -17,6 +13,14 @@ let
   };
   fixture = appSet.mkAppSet {
     entries = {
+      brokenCustom = {
+        app = customApp;
+        validation = throw "forced an unrelated custom validation";
+      };
+      brokenShell = {
+        description = "Unrelated fixture";
+        script = throw "forced an unrelated shell script";
+      };
       custom = {
         app = customApp;
         validation = customValidation;
@@ -25,55 +29,46 @@ let
         description = "Fixture application";
         script = fixtureScript;
       };
-      second = {
-        description = "Second fixture application";
-        script = secondFixtureScript;
+      lazy = {
+        description = "Lazy fixture";
+        script = {
+          type = "derivation";
+          outPath = throw "listing apps forced a script path";
+        };
       };
     };
   };
-  otherFixture = appSet.mkAppSet {
-    entries.other = {
-      description = "Other fixture application";
-      script = secondFixtureScript;
-    };
-  };
-  mergedFixture = appSet.mergeAppSets [
-    fixture
-    otherFixture
+  expectedNames = [
+    "brokenCustom"
+    "brokenShell"
+    "custom"
+    "fixture"
+    "lazy"
   ];
 in
 {
   testAppsAndValidationsHaveExactNames = {
-    expr = builtins.attrNames fixture.apps == builtins.attrNames fixture.validationsByName;
-    expected = true;
-  };
-
-  testListingAppsLeavesDerivationContentsLazy = {
-    expr =
-      builtins.attrNames
-        (appSet.mkAppSet {
-          entries.lazy = {
-            description = "Lazy fixture";
-            script = {
-              type = "derivation";
-              outPath = throw "listing apps forced a script path";
-            };
-          };
-        }).apps;
-    expected = [ "lazy" ];
+    expr = {
+      apps = builtins.attrNames fixture.apps;
+      validationsByName = builtins.attrNames fixture.validationsByName;
+    };
+    expected = {
+      apps = expectedNames;
+      validationsByName = expectedNames;
+    };
   };
 
   testShellAppDerivesProgramAndDefaultValidation = {
     expr = {
       inherit (fixture.apps.fixture) type;
       inherit (fixture.apps.fixture.meta) description;
-      program = lib.hasSuffix "/bin/fixture-app" fixture.apps.fixture.program;
+      program = fixture.apps.fixture.program;
       validation = fixture.validationsByName.fixture.drvPath;
     };
     expected = {
       type = "app";
       description = "Fixture application";
-      program = true;
+      program = "${fixtureScript}/bin/fixture-app";
       validation = fixtureScript.drvPath;
     };
   };
@@ -88,21 +83,4 @@ in
       validation = customValidation.drvPath;
     };
   };
-
-  testAppSetsMergeExactAppsAndValidations = {
-    expr = {
-      appNames = builtins.attrNames mergedFixture.apps;
-      exact = builtins.attrNames mergedFixture.apps == builtins.attrNames mergedFixture.validationsByName;
-    };
-    expected = {
-      appNames = [
-        "custom"
-        "fixture"
-        "other"
-        "second"
-      ];
-      exact = true;
-    };
-  };
-
 }

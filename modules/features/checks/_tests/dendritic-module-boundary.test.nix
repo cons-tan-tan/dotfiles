@@ -123,8 +123,9 @@ let
           ]
           (sanitizeNixSource contents);
     in
-    # Sanitizing only blanks characters, so an absent key cannot appear later.
+    # Skip allowUnfreePredicate without missing comments attached to the key.
     lib.hasInfix "allowUnfree" contents
+    && builtins.match ".*allowUnfree[[:space:]=#/].*" contents != null
     &&
       builtins.match "^([^[:alnum:]_'-]*|.*[^[:alnum:]_'-])allowUnfree[[:space:]]*=[[:space:]]*(lib[.](mkForce|mkDefault)[[:space:]]+)?true[[:space:]]*;.*$" normalizedContents
       != null;
@@ -169,12 +170,23 @@ in
     expected = [ ];
   };
 
-  testBroadUnfreeDetectionAllowsNarrowOrDisabledPolicies = {
-    expr = map hasBroadUnfreePolicy [
+  testBroadUnfreeDetectionFindsEnabledPolicies = {
+    expr = builtins.filter (input: !(hasBroadUnfreePolicy input)) [
       ("allow" + "Unfree = true;")
       ("nixpkgs.config.allow" + "Unfree = lib.mkForce true;")
       ("config = { allow" + "Unfree = true; };")
       ("allow" + "Unfree =\n  lib.mkDefault true;")
+      "script = ''example''; allowUnfree /* policy */ = true;"
+      "allowUnfreePredicate = _: false;\nallowUnfree=true;"
+      "allowUnfree# policy\n = true;"
+      "allowUnfree/* policy */= true;"
+      "allowUnfree\n= true;"
+    ];
+    expected = [ ];
+  };
+
+  testBroadUnfreeDetectionAllowsNarrowOrDisabledPolicies = {
+    expr = builtins.filter hasBroadUnfreePolicy [
       ("allow" + "Unfree = false;")
       ("# allow" + "Unfree = true;")
       ("option = \"allow" + "Unfree = true;\";")
@@ -182,21 +194,7 @@ in
       ("allow" + "UnfreePredicate = package: package.pname == \"example\";")
       "unrelated = true;"
       "script = ''allowUnfree = true;'';"
-      "script = ''example''; allowUnfree /* policy */ = true;"
     ];
-    expected = [
-      true
-      true
-      true
-      true
-      false
-      false
-      false
-      false
-      false
-      false
-      false
-      true
-    ];
+    expected = [ ];
   };
 }

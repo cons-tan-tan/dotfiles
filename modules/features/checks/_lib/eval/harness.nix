@@ -122,6 +122,7 @@ let
   mkFailureCheck =
     {
       path,
+      sourceFor,
       name ? failureCheckName path,
       suiteStem ? failureStem path,
     }:
@@ -129,9 +130,9 @@ let
       cases = loadFailureSuite path;
       caseNames = validatedFailureNames path cases;
       suiteRelativePath = lib.removePrefix "${toString repoRoot}/" (toString path);
+      failureSource = sourceFor suiteRelativePath;
       nixpkgsArgument = "${pkgs.path}";
-      repoRootArgument = "${repoRoot}";
-      suitePath = "${repoRootArgument}/${suiteRelativePath}";
+      suitePath = "${failureSource}/${suiteRelativePath}";
       runCases = lib.concatMapStringsSep "\n" (
         caseName:
         let
@@ -153,7 +154,7 @@ let
             ${lib.escapeShellArg suitePath} \
             --argstr caseName ${lib.escapeShellArg caseName} \
             --arg nixpkgsPath ${lib.escapeShellArg nixpkgsArgument} \
-            --arg repoRoot ${lib.escapeShellArg repoRootArgument} \
+            --arg repoRoot ${lib.escapeShellArg failureSource} \
             >"$stdout_file" 2>"$stderr_file"; then
             printf 'expected evaluation failure but succeeded: %s\n' "$case_label" >&2
             exit 1
@@ -212,7 +213,13 @@ in
   failureEntries =
     files:
     let
-      entries = map (path: mkFailureCheck { inherit path; }) files;
+      entries = map (
+        path:
+        mkFailureCheck {
+          inherit path;
+          sourceFor = failureCase.featureSource repoRoot;
+        }
+      ) files;
       uniqueness = validateUniqueCheckNames "failure eval suites" (map (entry: entry.name) entries);
     in
     builtins.seq uniqueness (
@@ -227,5 +234,6 @@ in
     }:
     (mkFailureCheck {
       inherit name path suiteStem;
+      sourceFor = _: failureCase.source repoRoot;
     }).value;
 }

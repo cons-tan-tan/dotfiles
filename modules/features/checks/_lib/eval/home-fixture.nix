@@ -1,15 +1,10 @@
 {
   inputs,
   lib,
-  repoRoot,
+  files,
 }:
 {
-  files,
-  modules,
-  pkgs ? inputs.nixpkgs.legacyPackages.x86_64-linux,
-}:
-let
-  registry =
+  hm =
     (lib.evalModules {
       specialArgs = {
         inherit inputs;
@@ -24,19 +19,21 @@ let
           };
         }
       ]
-      ++ map (path: repoRoot + "/modules/features/${path}") files;
+      ++ files;
     }).config.flake.modules.homeManager;
-in
-inputs.home-manager.lib.homeManagerConfiguration {
-  inherit pkgs;
-  modules = [
-    {
-      home = {
-        username = lib.mkDefault "test";
-        homeDirectory = lib.mkDefault "/home/test";
-        stateVersion = "25.11";
-      };
-    }
-  ]
-  ++ modules registry;
+  mkHome =
+    modules:
+    inputs.home-manager.lib.homeManagerConfiguration {
+      pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
+      modules = [
+        {
+          home = {
+            username = lib.mkDefault "test";
+            homeDirectory = lib.mkDefault "/home/test";
+            stateVersion = "25.11";
+          };
+        }
+      ]
+      ++ modules;
+    };
 }

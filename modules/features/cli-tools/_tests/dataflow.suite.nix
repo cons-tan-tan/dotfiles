@@ -2,42 +2,43 @@
   caseName ? null,
   inputs,
   lib,
-  repoRoot ? ../../../..,
+  ...
 }:
 let
-  mkHome = import ../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
+  homes = import ../../checks/_lib/eval/home-fixture.nix {
+    inherit inputs lib;
+    files = [
+      ../../platform/context.nix
+      ../../windows/options.nix
+      ../../windows/base.nix
+      ../options.nix
+      ../default.nix
+      ../winget.nix
+    ];
+  };
+  inherit (homes) hm;
   homeFor =
     entries:
-    mkHome {
-      files = [
-        "platform/context.nix"
-        "windows/options.nix"
-        "windows/base.nix"
-        "cli-tools/options.nix"
-        "cli-tools/default.nix"
-        "cli-tools/winget.nix"
-      ];
-      modules = hm: [
-        hm.platform-context
-        hm.home-base
-        hm.windows-base
-        hm.cli-tools-consumer
-        hm.cli-tools-winget
-        {
-          dotfiles.platform = {
-            environment = "wsl";
-            source = "/source/test";
-            standalone = true;
-            windows = {
-              enable = true;
-              username = "test-win";
-              homedir = "/mnt/c/Users/test-win";
-            };
+    homes.mkHome [
+      hm.platform-context
+      hm.home-base
+      hm.windows-base
+      hm.cli-tools-consumer
+      hm.cli-tools-winget
+      {
+        dotfiles.platform = {
+          environment = "wsl";
+          source = "/source/test";
+          standalone = true;
+          windows = {
+            enable = true;
+            username = "test-win";
+            homedir = "/mnt/c/Users/test-win";
           };
-          dotfiles.cliTools = entries;
-        }
-      ];
-    };
+        };
+        dotfiles.cliTools = entries;
+      }
+    ];
   fixture = homeFor [
     {
       id = "fixture";
@@ -60,8 +61,8 @@ else
   {
     meta = {
       checkName = "cli-tools-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests.testEntryReachesBothConsumersWithoutLeakingAcrossHomes = {
       expr = {

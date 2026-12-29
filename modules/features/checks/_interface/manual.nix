@@ -54,6 +54,7 @@ let
       throw "${toString path} must declare exactly owner, artifacts, and buildEntries"
   ) descriptorFiles;
   artifacts = lib.concatMap (descriptor: descriptor.artifacts) checks;
+  invalidArtifactMessage = "Manual check descriptors contain invalid artifacts";
   invalidArtifacts = builtins.filter (
     artifact:
     !builtins.isAttrs artifact
@@ -64,7 +65,6 @@ let
       ]
     || !builtins.isString artifact.name
     || artifact.name == ""
-    || !lib.isDerivation artifact.path
   ) artifacts;
   duplicates = import ../../../_lib/duplicate-names.nix { inherit lib; };
   duplicateArtifactNames = duplicates (map (artifact: artifact.name) artifacts);
@@ -72,7 +72,7 @@ let
     if descriptorFiles == [ ] then
       throw "No Feature-owned manual checks were discovered"
     else if invalidArtifacts != [ ] then
-      throw "Manual check descriptors contain invalid artifacts"
+      throw invalidArtifactMessage
     else if duplicateArtifactNames != [ ] then
       throw "Manual check artifact names have multiple owners: ${builtins.toJSON duplicateArtifactNames}"
     else
@@ -87,7 +87,10 @@ let
   packageSmokeProducer = ciCheck.mkBuildProducer {
     owner = "Feature-owned package smoke checks";
     entries.package-smoke-tests = ciCheck.buildEntry (ciCheck.targets.both "package-smoke") (
-      pkgs.linkFarm "package-smoke-tests" artifacts
+      if builtins.all (artifact: lib.isDerivation artifact.path) artifacts then
+        pkgs.linkFarm "package-smoke-tests" artifacts
+      else
+        throw invalidArtifactMessage
     );
   };
 in

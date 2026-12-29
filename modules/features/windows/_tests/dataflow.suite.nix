@@ -2,10 +2,19 @@
   caseName ? null,
   inputs,
   lib,
-  repoRoot ? ../../../..,
+  ...
 }:
 let
-  mkHome = import ../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
+  homes = import ../../checks/_lib/eval/home-fixture.nix {
+    inherit inputs lib;
+    files = [
+      ../../platform/context.nix
+      ../options.nix
+      ../base.nix
+      ../../cli-tools/options.nix
+    ];
+  };
+  inherit (homes) hm;
   platform = {
     environment = "linux";
     source = "/source/test";
@@ -18,27 +27,19 @@ let
   };
   homeFor =
     metadata: extraModules:
-    mkHome {
-      files = [
-        "platform/context.nix"
-        "windows/options.nix"
-        "windows/base.nix"
-        "cli-tools/options.nix"
-      ];
-      modules =
-        hm:
-        [
-          hm.platform-context
-          hm.home-base
-          hm.windows-base
-          hm.cli-tools-consumer
-          {
-            home.username = "shared";
-            dotfiles.platform = platform // metadata;
-          }
-        ]
-        ++ extraModules;
-    };
+    homes.mkHome (
+      [
+        hm.platform-context
+        hm.home-base
+        hm.windows-base
+        hm.cli-tools-consumer
+        {
+          home.username = "shared";
+          dotfiles.platform = platform // metadata;
+        }
+      ]
+      ++ extraModules
+    );
   deployment = name: { config, lib, ... }: {
     config = lib.mkIf config.dotfiles.platform.windows.enable {
       dotfiles.windows.deployments.${name}.directories = [ ".config/${name}" ];

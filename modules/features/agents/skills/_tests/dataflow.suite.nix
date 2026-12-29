@@ -5,32 +5,21 @@
   repoRoot ? ../../../../..,
 }:
 let
-  mkHome = import ../../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
+  homes = import ./skills-home.nix { inherit inputs lib; };
   homeFor =
     producers:
-    (mkHome {
-      files = [
-        "platform/context.nix"
-        "windows/options.nix"
-        "agents/skills/options.nix"
-        "agents/skills/default.nix"
-      ];
-      modules =
-        hm:
-        [
-          hm.platform-context
-          hm.home-base
-          hm.agent-skills-consumer
-          {
-            dotfiles.platform = {
-              environment = "linux";
-              source = "/source/test";
-              standalone = true;
-            };
-          }
-        ]
-        ++ producers;
-    }).config;
+    homes.skillsConfig (
+      [
+        {
+          dotfiles.platform = {
+            environment = "linux";
+            source = "/source/test";
+            standalone = true;
+          };
+        }
+      ]
+      ++ producers
+    );
   external = {
     key = "fixture/external";
     dotfiles.agentSkillContributions = [
@@ -74,12 +63,7 @@ let
     }
   ];
   pingu = homeFor [ ];
-  repositorySkills = homeFor [
-    (import ../default.nix {
-      config = { };
-      inherit inputs lib;
-    }).flake.modules.homeManager.agent-skills-local
-  ];
+  repositorySkills = homeFor [ homes.hm.agent-skills-local ];
 in
 if caseName != null then
   throw "agent-skills-dataflow has no failure cases"
@@ -87,8 +71,8 @@ else
   {
     meta = {
       checkName = "agent-skills-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests.testStoredReportSkillIsNotDeployed = {
       expr = {

@@ -198,6 +198,16 @@ in
     expected.lazy = checkTargets;
   };
 
+  testManualRoutesDoNotForceArtifactPaths = {
+    expr =
+      (import ./fixtures/manual-composition.nix {
+        inherit ciCheck lib;
+        repoRoot = ../../../..;
+        artifact = throw "manual artifact path was forced";
+      }).routes.package-smoke-tests;
+    expected = ciCheck.targets.both "package-smoke";
+  };
+
   testBatsCatalogAcceptsExactAssignment = {
     expr = validateBatsCatalog {
       discoveredFiles = [ "bats/a.bats" ];

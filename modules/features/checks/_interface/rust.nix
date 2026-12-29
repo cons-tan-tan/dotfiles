@@ -2,21 +2,12 @@
   advisoryDb,
   advisoryDbLastModified,
   ciCheck,
-  files,
   lib,
   pkgs,
   repoRoot,
+  rustCatalog,
 }:
 let
-  rustCatalog = import ./rust-projects.nix {
-    inherit
-      ciCheck
-      files
-      lib
-      pkgs
-      repoRoot
-      ;
-  };
   rustProjects = rustCatalog.projects;
   applicableRustProjects = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) rustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;
@@ -116,28 +107,48 @@ let
           export CARGO_NET_OFFLINE=true
           mkdir -p "$CARGO_HOME"
 
-          ${lib.concatMapStringsSep "\n" (
-            lock:
+          first_failure=
+          failures=()
+          audit_lock() {
+            local owner=$1 lockfile=$2 status
+            shift 2
+            echo "Auditing $owner: $lockfile"
             # Yanked status requires a crates.io registry index, which is not
             # pinned here, so this reproducible gate excludes it. RustSec
             # vulnerabilities and unsound warnings fail. Unmaintained warnings
             # remain visible without being denied.
-            ''
-              echo "Auditing ${lock.owner}: ${lock.path}"
-              cargo-audit audit \
-                --color never \
-                --db ${advisoryDb} \
-                --deny unsound \
-                --no-fetch \
-                --no-yanked \
-                ${
-                  lib.concatMapStringsSep " " (
-                    advisory: "--ignore ${lib.escapeShellArg advisory.id}"
-                  ) lock.ignoredAdvisories
-                } \
-                --file ${lock.path}
-            '') rustLockfiles}
+            cargo-audit audit \
+              --color never \
+              --db ${advisoryDb} \
+              --deny unsound \
+              --no-fetch \
+              --no-yanked \
+              "$@" --file "$lockfile" || {
+              status=$?
+              first_failure=''${first_failure:-$status}
+              failures+=("$owner (exit $status)")
+            }
+          }
 
+          ${lib.concatMapStringsSep "\n" (
+            lock:
+            lib.escapeShellArgs (
+              [
+                "audit_lock"
+                lock.owner
+                "${lock.path}"
+              ]
+              ++ lib.concatMap (advisory: [
+                "--ignore"
+                advisory.id
+              ]) lock.ignoredAdvisories
+            )
+          ) rustLockfiles}
+
+          if [[ -n $first_failure ]]; then
+            printf 'Rust advisory checks failed for %s\n' "''${failures[*]}" >&2
+            exit "$first_failure"
+          fi
           touch "$out"
         ''
     )

@@ -2,19 +2,19 @@
   caseName ? null,
   inputs,
   lib,
-  repoRoot ? ../../../..,
+  ...
 }:
 let
-  mkHome = import ../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
+  homes = import ../../checks/_lib/eval/home-fixture.nix {
+    inherit inputs lib;
+    files = [
+      ../base/default.nix
+      ../base/options.nix
+    ];
+  };
   policyHome =
     producers:
-    (mkHome {
-      files = [
-        "agents/base/default.nix"
-        "agents/base/options.nix"
-      ];
-      modules = hm: [ hm.agents-base ] ++ producers;
-    }).config.dotfiles.agentCommandPolicy.commands;
+    (homes.mkHome ([ homes.hm.agents-base ] ++ producers)).config.dotfiles.agentCommandPolicy.commands;
   tux = policyHome [
     {
       dotfiles.agentCommandPolicyContributions = [
@@ -42,8 +42,8 @@ else
   {
     meta = {
       checkName = "agent-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests = {
       testCommandPolicyMergesProducersAndKeepsHomesIsolated = {
