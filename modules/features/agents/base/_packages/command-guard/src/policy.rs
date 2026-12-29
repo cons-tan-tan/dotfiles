@@ -138,7 +138,7 @@ impl Policy {
             path: path.to_path_buf(),
             source,
         })?;
-        let policy: Self = serde_json::from_slice(&bytes)?;
+        let policy: Self = serde_json::from_slice(&bytes).map_err(GuardError::PolicyJson)?;
         policy.validate_structure()?;
         Ok(policy)
     }

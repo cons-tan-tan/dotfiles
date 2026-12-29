@@ -293,7 +293,9 @@ pub fn parse(source: &str) -> Result<ParsedShell> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_bash::LANGUAGE.into())
-        .map_err(|error| GuardError::Parser(error.to_string()))?;
+        .map_err(|error| {
+            GuardError::Parser(format!("failed to initialize shell parser: {error}"))
+        })?;
     let tree = parser
         .parse(source, None)
         .ok_or_else(|| GuardError::Parser("tree-sitter returned no parse tree".to_owned()))?;

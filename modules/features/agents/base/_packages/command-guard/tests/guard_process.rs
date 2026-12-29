@@ -836,7 +836,10 @@ fn branching_trap_analysis_has_a_shared_work_limit() {
 fn unknown_or_malformed_execution_fails_closed() {
     let fixture = Fixture::new();
     fs::write(fixture._directory.path().join("existing1"), "content").unwrap();
-    fixture.assert_denied("\"$COMMAND\" argument", "dynamic");
+    fixture.assert_denied(
+        "\"$COMMAND\" argument",
+        "could not safely analyze this command: the executable name is dynamic",
+    );
     fixture.assert_denied("r{m..m} -rf target", "dynamic");
     fixture.assert_denied("r{m,{x}} -rf target", "dynamic");
     fixture.assert_denied("trash-empt{y..y} 7", "dynamic");
@@ -928,7 +931,10 @@ fn unknown_or_malformed_execution_fails_closed() {
         "command command command command command command command command command command rm -rf target",
         "maxDecodeDepth",
     );
-    fixture.assert_denied("rm 'unterminated", "parse error");
+    fixture.assert_denied(
+        "rm 'unterminated",
+        "could not safely analyze this command: shell command contains a parse error",
+    );
 }
 
 #[test]

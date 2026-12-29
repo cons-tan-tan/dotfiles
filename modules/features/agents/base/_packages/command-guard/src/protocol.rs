@@ -36,7 +36,13 @@ impl HookInput {
                 "hook input exceeds {MAX_INPUT_BYTES} bytes"
             )));
         }
-        let input: Self = serde_json::from_slice(&bytes)?;
+        let input: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            GuardError::HookInput(format!(
+                "JSON error at line {} column {}",
+                error.line(),
+                error.column()
+            ))
+        })?;
         input.validate()?;
         Ok(input)
     }
@@ -146,6 +152,15 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn invalid_hook_json_reports_only_the_location() {
+        let error = HookInput::read(br#""private""#.as_slice()).unwrap_err();
+        assert!(matches!(
+            error,
+            GuardError::HookInput(detail) if detail == "JSON error at line 1 column 9"
+        ));
+    }
 
     #[test]
     fn safe_output_is_an_empty_object() {
