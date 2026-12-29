@@ -2,6 +2,7 @@
   config,
   inputs,
   lib,
+  withSystem,
   ...
 }:
 let
@@ -20,7 +21,7 @@ let
   linuxHomedir = "/home/${username}";
   linuxSource = checkout linuxHomedir;
   hm = config.flake.modules.homeManager;
-  inherit (import ./features/nixpkgs/_interface) mkPkgs mkOverlays;
+  inherit (import ./features/nixpkgs/_interface) mkOverlays;
   standaloneModules = {
     linux = hm.linux;
     wsl = hm.standalone-wsl;
@@ -134,7 +135,7 @@ let
   standaloneHome =
     context:
     inputs.home-manager.lib.homeManagerConfiguration {
-      pkgs = mkPkgs { inherit inputs; } context.system;
+      pkgs = withSystem context.system ({ pkgs, ... }: pkgs);
       modules = [
         standaloneModules.${context.environment}
         (homeIdentity context)
