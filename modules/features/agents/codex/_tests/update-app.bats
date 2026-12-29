@@ -54,7 +54,11 @@ run_updater() {
 
 assert_archive_rejected() {
   cp "$pin" "$BATS_TEST_TMPDIR/original.json"
-  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  if [ "$#" -eq 2 ]; then
+    run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  else
+    run_updater "${@:3}"
+  fi
   [ "$status" -eq "$1" ]
   [[ "$output" == *"$2"* ]]
   cmp "$BATS_TEST_TMPDIR/original.json" "$pin"
@@ -76,14 +80,9 @@ assert_archive_rejected() {
 }
 
 @test "Codex app updater rejects ambiguous arm64 enclosures before changing the pin" {
-  local original
-  original=$(<"$pin")
-  run_updater \
+  assert_archive_rejected 1 "expected one darwin arm64 enclosure" \
     '<item><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>' \
     "<enclosure url=\"$url\"/><enclosure url=\"$url\"/></item>"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"expected one darwin arm64 enclosure"* ]]
-  [ "$(<"$pin")" = "$original" ]
 }
 
 @test "Codex app updater rejects a failed ZIP listing even after receiving the plist path" {
@@ -144,12 +143,7 @@ assert_archive_rejected() {
 }
 
 @test "Codex app updater rejects a malformed short version even with a valid title" {
-  local original
-  original=$(<"$pin")
-  run_updater \
+  assert_archive_rejected 1 "invalid appcast version" \
     '<item><title>2.0.0</title><sparkle:shortVersionString>invalid</sparkle:shortVersionString>' \
     "<enclosure url=\"$url\"/></item>"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"invalid appcast version"* ]]
-  [ "$(<"$pin")" = "$original" ]
 }
