@@ -39,12 +39,21 @@
         + "\n";
       combinedContext = renderContext ruleNames;
       claudeRules = pkgs.writeTextDir "AGENTS.md";
+      windows = config.dotfiles.platform.windows;
       windowsRuleNames = lib.subtractLists [
         "nix.md"
         "python.md"
         "tools.md"
         "web-fetch.md"
       ] ruleNames;
+      migrateWindowsGuidance = pkgs.writeShellApplication {
+        name = "migrate-windows-guidance";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.diffutils
+        ];
+        text = builtins.readFile ./_scripts/migrate-windows-guidance.sh;
+      };
     in
     assert lib.assertMsg (
       !(builtins.hasAttr implementationFile ruleEntries)
@@ -59,13 +68,22 @@
         ".pi/agent/AGENTS.md".text = combinedContext;
       };
 
-      dotfiles.windows.staticResources = lib.mkIf config.dotfiles.platform.windows.enable {
+      dotfiles.windows.staticResources = lib.mkIf windows.enable {
         guidance.trees = [
           {
             source = "${claudeRules (renderContext windowsRuleNames)}";
             destination = ".claude/rules";
           }
         ];
+      };
+
+      home.activation = lib.mkIf windows.enable {
+        migrateWindowsGuidance = lib.hm.dag.entryAfter [ "deployWindowsCompanionStatic" ] ''
+          run ${pkgs.coreutils}/bin/env \
+            WINDOWS_HOME=${lib.escapeShellArg windows.homedir} \
+            OLD_GEN_PATH="''${oldGenPath-}" \
+            ${lib.getExe migrateWindowsGuidance}
+        '';
       };
     };
 }
