@@ -10,17 +10,8 @@ let
           { agentCommandPolicy = module; }
         ];
       };
-      policy = evaluated.config.agentCommandPolicy;
     in
-    import ../../_lib/command-policy/compiler.nix {
-      inherit lib;
-      inherit (policy)
-        commandGrammars
-        commands
-        shell
-        shellfirm
-        ;
-    };
+    compileUnchecked evaluated.config.agentCommandPolicy;
 
   compileUnchecked =
     policy: import ../../_lib/command-policy/compiler.nix ({ inherit lib; } // policy);

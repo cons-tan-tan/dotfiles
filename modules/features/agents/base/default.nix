@@ -57,15 +57,7 @@ in
           aggregated = policyInterface.aggregate {
             inherit lib;
           } config.dotfiles.agentCommandPolicyContributions;
-          compiled = policyInterface.compiler {
-            inherit lib;
-            inherit (config.dotfiles.agentCommandPolicy)
-              commandGrammars
-              commands
-              shell
-              shellfirm
-              ;
-          };
+          compiled = policyInterface.compiler (config.dotfiles.agentCommandPolicy // { inherit lib; });
         in
         {
           imports = [

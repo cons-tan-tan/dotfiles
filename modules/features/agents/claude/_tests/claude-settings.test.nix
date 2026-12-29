@@ -13,14 +13,7 @@ let
     ];
   };
   policy = evaluatedPolicy.config.agentCommandPolicy;
-  commandPolicy = commandPolicyInterface.compiler {
-    inherit lib;
-    inherit (policy)
-      commands
-      shell
-      shellfirm
-      ;
-  };
+  commandPolicy = commandPolicyInterface.compiler (policy // { inherit lib; });
   sharedSettings = flake.homeConfigurations."constantan@linux-x86_64".config.dotfiles.claude.settings;
   settingsLib = import ../_lib/settings.nix {
     inherit lib commandPolicy;
