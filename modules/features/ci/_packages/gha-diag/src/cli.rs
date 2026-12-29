@@ -1,11 +1,13 @@
 use crate::discovery::{DocumentKind, resolve_inputs};
-use crate::language_server::{Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect_node};
+use crate::language_server::{
+    Client, MAX_LSP_MESSAGE_BYTES, NodeRuntime, inspect_node, verify_dependency_hash,
+};
 use crate::report::{
     CheckedFileEvidence, Diagnostic, ExperimentalFeaturePolicy, FileEvidence, Hardening,
     LANGUAGE_SERVER_BUNDLE, LanguageServer, LicenseEvidence, Report, Runtime, Severity, Tool,
-    format_text, language_server_metadata, report_path, sanitize_log_text, sha256,
+    format_text, language_server_metadata, sanitize_log_text, sha256,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
@@ -164,31 +166,23 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
 
     let mut diagnostics = Vec::new();
     let mut evidence = Vec::with_capacity(files.len());
-    for input in &files {
-        let file = &input.path;
-        let bytes = fs::read(file).map_err(|error| {
+    for input in files {
+        let bytes = input.read()?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
             format!(
-                "cannot read GitHub Actions file {}: {error}",
-                file.display()
+                "GitHub Actions file is not valid UTF-8: {}",
+                input.path.display()
             )
         })?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| format!("GitHub Actions file is not valid UTF-8: {}", file.display()))?;
+        let hash = sha256(&bytes);
+        diagnostics.extend(client.diagnose(&input, text)?);
         evidence.push(CheckedFileEvidence {
-            path: report_path(&root, file),
-            sha256: sha256(&bytes),
+            path: input.report_path,
+            sha256: hash,
             kind: input.kind,
         });
-        diagnostics.extend(client.diagnose(file, text)?);
     }
-    let mut dependencies = client.finish()?;
-    for file in &evidence {
-        dependencies.remove(&file.path);
-    }
-    let read_dependencies = dependencies
-        .into_iter()
-        .map(|(path, sha256)| FileEvidence { path, sha256 })
-        .collect();
+    let read_dependencies = additional_dependencies(&evidence, client.finish()?)?;
     diagnostics.sort_by(|left, right| {
         left.file
             .cmp(&right.file)
@@ -210,6 +204,21 @@ fn check_files(options: &Options) -> Result<CheckOutcome, String> {
         exit_code: u8::from(blocking_diagnostics > 0),
         blocking_diagnostics,
     })
+}
+
+fn additional_dependencies(
+    files: &[CheckedFileEvidence],
+    mut dependencies: BTreeMap<String, String>,
+) -> Result<Vec<FileEvidence>, String> {
+    for file in files {
+        if let Some(hash) = dependencies.remove(&file.path) {
+            verify_dependency_hash(&file.path, &hash, &file.sha256)?;
+        }
+    }
+    Ok(dependencies
+        .into_iter()
+        .map(|(path, sha256)| FileEvidence { path, sha256 })
+        .collect())
 }
 
 fn print_text_report(outcome: &CheckOutcome, options: &Options) {
@@ -767,6 +776,29 @@ fn parse_positive(value: Option<&OsString>, option: &str) -> Result<u64, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_matching_inputs_are_removed_from_read_dependencies() {
+        let files = [CheckedFileEvidence {
+            path: "action.yml".to_owned(),
+            sha256: sha256(b"input"),
+            kind: DocumentKind::Action,
+        }];
+        let dependencies = BTreeMap::from([
+            (files[0].path.clone(), files[0].sha256.clone()),
+            ("other.yml".to_owned(), sha256(b"other")),
+        ]);
+        let remaining = additional_dependencies(&files, dependencies).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path, "other.yml");
+        assert_eq!(remaining[0].sha256, sha256(b"other"));
+
+        let changed = BTreeMap::from([(files[0].path.clone(), sha256(b"changed"))]);
+        assert_eq!(
+            additional_dependencies(&files, changed).unwrap_err(),
+            "read dependency changed while diagnostics were running: action.yml"
+        );
+    }
 
     #[test]
     fn parses_output_and_runtime_options() {

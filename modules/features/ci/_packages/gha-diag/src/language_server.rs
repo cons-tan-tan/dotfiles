@@ -1,5 +1,7 @@
-use crate::discovery::is_supported_yaml;
-use crate::report::{Diagnostic, Severity, report_path, sanitize_log_text, sha256};
+use crate::discovery::{
+    MAX_DOCUMENT_BYTES, ResolvedInput, is_supported_yaml, read_limited, report_path,
+};
+use crate::report::{Diagnostic, Severity, sanitize_log_text, sha256};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,7 +16,6 @@ use url::Url;
 pub const MAX_LSP_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LSP_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_LSP_HEADER_LINES: usize = 32;
-const MAX_READ_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 const MAX_NODE_INSPECTION_OUTPUT_BYTES: u64 = 1024 * 1024;
 
@@ -192,12 +193,6 @@ fn receive_limited_output(
         .map_err(|error| format!("cannot read {description} {stream}: {error}"))
 }
 
-fn read_limited(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
 pub struct Client {
     child: Child,
     writer: mpsc::SyncSender<(Value, mpsc::Sender<Result<(), String>>)>,
@@ -366,12 +361,16 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }))
     }
 
-    pub fn diagnose(&mut self, file: &Path, text: &str) -> Result<Vec<Diagnostic>, String> {
-        let uri = Url::from_file_path(file)
+    pub fn diagnose(
+        &mut self,
+        input: &ResolvedInput,
+        text: &str,
+    ) -> Result<Vec<Diagnostic>, String> {
+        let uri = Url::from_file_path(&input.path)
             .map_err(|_| {
                 format!(
                     "cannot convert GitHub Actions file path to URI: {}",
-                    file.display()
+                    input.path.display()
                 )
             })?
             .to_string();
@@ -402,7 +401,7 @@ impl Client {
             if params.get("uri").and_then(Value::as_str) != Some(uri.as_str()) {
                 continue;
             }
-            break parse_diagnostics(&self.root, file, params)?;
+            break parse_diagnostics(&input.report_path, params)?;
         };
 
         self.send(json!({
@@ -466,7 +465,7 @@ impl Client {
                     return Err(self.with_stderr("language server reader stopped".to_owned()));
                 }
             };
-            if !self.handle_request(&message)? {
+            if !self.handle_request(&message, deadline)? {
                 return Ok(message);
             }
         }
@@ -474,7 +473,7 @@ impl Client {
         Err(self.with_stderr("language server timed out".to_owned()))
     }
 
-    fn handle_request(&mut self, message: &Value) -> Result<bool, String> {
+    fn handle_request(&mut self, message: &Value, deadline: Instant) -> Result<bool, String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
@@ -489,18 +488,22 @@ impl Client {
                     read_dependency(&self.root, uri, &mut self.read_dependencies)
                 });
             // Reply with null before surfacing a dependency consistency error.
-            self.send(
+            self.send_until(
                 json!({ "jsonrpc": "2.0", "id": id, "result": result.as_ref().unwrap_or(&None) }),
+                deadline,
             )?;
             result?;
         } else if method == "client/registerCapability" || method == "client/unregisterCapability" {
-            self.send(json!({ "jsonrpc": "2.0", "id": id, "result": null }))?;
+            self.send_until(
+                json!({ "jsonrpc": "2.0", "id": id, "result": null }),
+                deadline,
+            )?;
         } else {
-            self.send(json!({
+            self.send_until(json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "error": { "code": -32601, "message": format!("unsupported server request: {method}") }
-            }))?;
+            }), deadline)?;
         }
         Ok(true)
     }
@@ -512,21 +515,30 @@ impl Client {
     }
 
     fn send(&mut self, value: Value) -> Result<(), String> {
+        self.send_until(value, self.deadline()?)
+    }
+
+    fn send_until(&mut self, value: Value, deadline: Instant) -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err(self.write_timeout());
+        }
         let (acknowledge, completed) = mpsc::channel();
         self.writer
             .send((value, acknowledge))
             .map_err(|_| self.with_stderr("language server writer stopped".to_owned()))?;
-        match completed.recv_timeout(self.deadline_duration) {
+        match completed.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(self.with_stderr(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = self.child.kill();
-                Err(self.with_stderr("language server write timed out".to_owned()))
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.write_timeout()),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(self.with_stderr("language server writer stopped".to_owned()))
             }
         }
+    }
+
+    fn write_timeout(&mut self) -> String {
+        let _ = self.child.kill();
+        self.with_stderr("language server write timed out".to_owned())
     }
 
     fn with_stderr(&self, message: String) -> String {
@@ -563,10 +575,10 @@ fn requested_yaml(root: &Path, raw_uri: &str) -> Option<(PathBuf, Vec<u8>)> {
         return None;
     }
     let metadata = fs::metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_READ_FILE_BYTES {
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
         return None;
     }
-    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_READ_FILE_BYTES).ok()?;
+    let bytes = read_limited(fs::File::open(&path).ok()?, MAX_DOCUMENT_BYTES).ok()?;
     Some((path, bytes))
 }
 
@@ -578,28 +590,32 @@ fn read_dependency(
     let Some((path, bytes)) = requested_yaml(root, raw_uri) else {
         return Ok(None);
     };
-    if bytes.len() as u64 > MAX_READ_FILE_BYTES {
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err("requested YAML file grew beyond the size limit while being read".to_owned());
     }
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(None);
     };
-    let display = report_path(root, &path);
+    let display = report_path(root, &path)?;
     let hash = sha256(text.as_bytes());
     if let Some(previous) = dependencies.get(&display) {
-        if previous != &hash {
-            return Err(format!(
-                "read dependency changed while diagnostics were running: {display}"
-            ));
-        }
+        verify_dependency_hash(&display, previous, &hash)?;
     } else {
         dependencies.insert(display, hash);
     }
     Ok(Some(text))
 }
 
-fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Diagnostic>, String> {
-    let display = report_path(root, file);
+pub fn verify_dependency_hash(path: &str, previous: &str, current: &str) -> Result<(), String> {
+    if previous != current {
+        return Err(format!(
+            "read dependency changed while diagnostics were running: {path}"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_diagnostics(display: &str, params: &Value) -> Result<Vec<Diagnostic>, String> {
     let values = params
         .get("diagnostics")
         .and_then(Value::as_array)
@@ -633,7 +649,7 @@ fn parse_diagnostics(root: &Path, file: &Path, params: &Value) -> Result<Vec<Dia
                 other => other.to_string(),
             });
             Ok(Diagnostic {
-                file: display.clone(),
+                file: display.to_owned(),
                 severity,
                 message: value
                     .get("message")
@@ -724,18 +740,36 @@ mod tests {
         assert_eq!(read_limited(&b"abcdef"[..], 3).unwrap(), b"abcd");
     }
 
+    fn echo_client(root: &Path) -> Client {
+        let timeout = Duration::from_secs(5);
+        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
+        let runtime = inspect_node(node.as_deref(), root, timeout).unwrap();
+        let echo = root.join("echo.cjs");
+        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
+        Client::spawn(&runtime, &echo, root, root, timeout, 128).unwrap()
+    }
+
+    #[test]
+    fn file_replies_do_not_restart_an_expired_wait() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let mut client = echo_client(&root);
+        let request = json!({"jsonrpc": "2.0", "id": "read", "method": "actions/readFile"});
+        let (writer, queued) = mpsc::sync_channel(1);
+        client.writer = writer;
+
+        let error = client.handle_request(&request, Instant::now()).unwrap_err();
+        assert_eq!(error, "language server write timed out");
+        assert!(matches!(queued.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+
     #[test]
     fn repeated_reads_reply_with_null_before_reporting_changed_yaml() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let file = root.join("action.YML");
         let uri = Url::from_file_path(&file).unwrap();
-        let timeout = Duration::from_secs(5);
-        let node = std::env::var_os("GHA_DIAG_TEST_NODE").map(PathBuf::from);
-        let runtime = inspect_node(node.as_deref(), &root, timeout).unwrap();
-        let echo = root.join("echo.cjs");
-        fs::write(&echo, "process.stdin.pipe(process.stdout);").unwrap();
-        let mut client = Client::spawn(&runtime, &echo, &root, &root, timeout, 128).unwrap();
+        let mut client = echo_client(&root);
         let request = json!({
             "jsonrpc": "2.0", "id": "read", "method": "actions/readFile",
             "params": {"path": uri.as_str()}
@@ -743,16 +777,18 @@ mod tests {
 
         fs::write(&file, "name: first").unwrap();
         for _ in 0..2 {
-            assert!(client.handle_request(&request).unwrap());
+            let deadline = client.deadline().unwrap();
+            assert!(client.handle_request(&request, deadline).unwrap());
             assert_eq!(
-                client.next_message(client.deadline().unwrap()).unwrap(),
+                client.next_message(deadline).unwrap(),
                 json!({"jsonrpc": "2.0", "id": "read", "result": "name: first"})
             );
         }
         fs::write(&file, "name: other").unwrap();
-        let error = client.handle_request(&request).unwrap_err();
+        let deadline = client.deadline().unwrap();
+        let error = client.handle_request(&request, deadline).unwrap_err();
         assert_eq!(
-            client.next_message(client.deadline().unwrap()).unwrap(),
+            client.next_message(deadline).unwrap(),
             json!({"jsonrpc": "2.0", "id": "read", "result": null})
         );
         assert_eq!(
@@ -763,6 +799,25 @@ mod tests {
             client.read_dependencies,
             BTreeMap::from([("action.YML".to_owned(), sha256(b"name: first"))])
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_dependency_names_are_not_recorded_lossily() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let file = root.join(OsStr::from_bytes(b"\xff.yaml"));
+        fs::write(&file, "name: fixture").unwrap();
+        let uri = Url::from_file_path(file).unwrap();
+        let mut dependencies = BTreeMap::new();
+        assert_eq!(
+            read_dependency(&root, uri.as_str(), &mut dependencies).unwrap_err(),
+            "repository-relative path is not valid UTF-8"
+        );
+        assert!(dependencies.is_empty());
     }
 
     #[test]
@@ -777,7 +832,7 @@ mod tests {
         fs::write(root.join("invalid.yaml"), [0xff]).unwrap();
         fs::File::create(root.join("large.yaml"))
             .unwrap()
-            .set_len(MAX_READ_FILE_BYTES + 1)
+            .set_len(MAX_DOCUMENT_BYTES + 1)
             .unwrap();
         for file in [
             external,

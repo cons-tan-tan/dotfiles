@@ -12,6 +12,8 @@ struct ServerPin {
 
 const GHA_DIAG: &str = env!("CARGO_BIN_EXE_gha-diag");
 const VALID_WORKFLOW: &str = include_str!("fixtures/valid.yaml");
+const INVALID_WORKFLOW: &str = include_str!("fixtures/invalid.yaml");
+const VALID_ACTION: &str = include_str!("fixtures/action.yml");
 
 static SERVER: LazyLock<ServerPin> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../language-server.json")).expect("language server metadata")
@@ -31,11 +33,7 @@ fn repository_with_workflows() -> tempfile::TempDir {
     let workflows = repository.path().join(".github/workflows");
     fs::create_dir_all(&workflows).expect("workflow directory");
     fs::write(workflows.join("valid.yaml"), VALID_WORKFLOW).expect("valid workflow");
-    fs::write(
-        workflows.join("invalid.yaml"),
-        "on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu-latest\n",
-    )
-    .expect("invalid workflow");
+    fs::write(workflows.join("invalid.yaml"), INVALID_WORKFLOW).expect("invalid workflow");
     repository
 }
 
@@ -54,11 +52,7 @@ fn reports_versions_without_starting_node() {
 #[test]
 fn text_output_lists_checked_files_and_a_machine_readable_summary() {
     let repository = repository_with_workflows();
-    fs::write(
-        repository.path().join("action.yml"),
-        "name: Example action\ndescription: Test action discovery\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo ok\n",
-    )
-    .expect("valid action metadata");
+    fs::write(repository.path().join("action.yml"), VALID_ACTION).expect("valid action metadata");
 
     let output = validation_command(&repository)
         .output()
@@ -218,11 +212,12 @@ fn validates_with_the_bundled_language_server() {
     );
     assert_eq!(report["languageServer"]["positionEncoding"], "utf-16");
     assert_eq!(report["hardening"]["nodePermissionModel"], true);
-    assert!(
-        report["diagnostics"]
-            .as_array()
-            .is_some_and(|values| !values.is_empty())
-    );
+    let diagnostics = report["diagnostics"].as_array().expect("diagnostics");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic["file"] == ".github/workflows/invalid.yaml"
+            && diagnostic["severity"] == "error"
+            && diagnostic["message"] == "Value 'missing' is not valid"
+    }));
     assert_eq!(report["files"].as_array().map(Vec::len), Some(2));
     assert!(
         report["files"]
