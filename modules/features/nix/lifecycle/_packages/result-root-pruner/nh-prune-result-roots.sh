@@ -38,6 +38,10 @@ owner=$("${NH_ID_BIN:-id}" -u)
 eligible=(-maxdepth 0 -type l -uid "$owner" -mmin "+$keep_minutes")
 link_identity=("${NH_STAT_BIN:-stat}" --format '%d:%i:%u:%Y' --)
 
+is_direnv_path() {
+  [[ $1 == */.direnv/* || $1 == */direnv/layouts/* ]]
+}
+
 find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0 | while IFS= read -r -d '' registration; do
   # Command substitution could strip a trailing newline and select another link.
   IFS= read -r -d '' target < <(readlink -z -- "$registration") || continue
@@ -46,9 +50,7 @@ find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0 | while IFS= read -r
   # paths so cleanup can never escape via the registry directory.
   [[ $target == /* ]] || continue
 
-  case "$target" in
-  */.direnv/* | */direnv/layouts/*) continue ;;
-  esac
+  is_direnv_path "$target" && continue
 
   case "${target##*/}" in
   result | result-*) ;;
@@ -74,6 +76,10 @@ find "$gcroots_dir" -mindepth 1 -maxdepth 1 -type l -print0 | while IFS= read -r
   identity=$("${link_identity[@]}" "$target") || continue
   inode=${identity#*:}
   inode=${inode%%:*}
+
+  # Resolve parent aliases between identity checks without following the result link.
+  IFS= read -r -d '' parent < <(realpath -ze -- "${target%/*}/") || continue
+  is_direnv_path "$parent/" && continue
 
   # Revalidate the symlink immediately before deletion. The final find also
   # checks the captured inode, owner, type and age to narrow replacement races.
