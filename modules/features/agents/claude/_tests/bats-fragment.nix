@@ -4,7 +4,7 @@ let
     name = "claude";
     derivationArgs.version = "2.1.157";
     text = ''
-      [[ ''${PATH%%:*} == "${pkgs.nodejs}/bin" ]]
+      [[ "$PATH" == "${pkgs.nodejs}/bin:/nonexistent" ]]
       printf '%s\0' "$@" >"''${BATS_TEST_TMPDIR:?}/argv"
     '';
   };
