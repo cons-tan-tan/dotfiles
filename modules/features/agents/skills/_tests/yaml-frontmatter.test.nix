@@ -64,6 +64,27 @@ in
     expected = 23999;
   };
 
+  testSelectionAndReplacementPreserveLongBlock =
+    let
+      block = "description: |\n" + lib.strings.replicate 12000 "  x\n";
+      original = "---\n${block}name: old\n---\nbody\n";
+      selected = fm.selectFrontmatterFields [ "description" ] original;
+    in
+    {
+      expr = {
+        inherit (selected) fields filtered;
+        replaced = fm.setFrontmatterField "name" "new" original;
+      };
+      expected = {
+        fields = [
+          "description"
+          "name"
+        ];
+        filtered = "---\n${block}---\nbody\n";
+        replaced = "---\n${block}name: new\n---\nbody\n";
+      };
+    };
+
   testFoldYamlBlockLines = {
     expr = fm.foldYamlBlockLines [
       "first"
