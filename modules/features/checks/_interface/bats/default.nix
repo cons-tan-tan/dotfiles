@@ -89,15 +89,17 @@ let
   groupShard =
     id: group:
     let
-      members = fragments.${id} or [ ];
+      members = fragments.${id};
       testFiles = lib.concatMap (member: member.testFiles) members;
     in
     group
     // {
       inherit testFiles;
-      check = pkgs.linkFarm group.name (map (member: member.link) members) // {
-        inherit testFiles;
-      };
+      check = (pkgs.linkFarm group.name (map (member: member.link) members)).overrideAttrs (old: {
+        passthru = old.passthru // {
+          inherit testFiles;
+        };
+      });
     };
   defaults.ciTargets = ciCheck.targets.both "rust-and-bats";
   catalog = map (shard: defaults // shard) (
