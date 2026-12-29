@@ -150,7 +150,17 @@ jq --raw-output0 '.files[] | (.source // ""), (.destination // ""), (.mode // "0
     if ! install -m "$mode" -- "$source" "$stage"; then
       exit 1
     fi
-    "$mv_bin" -f -T -- "$stage" "$target"
+    # Windows may deny replacement of an open file even when it is unchanged.
+    metadata_format='%f %u %g %h'
+    if [[ ! -L $target && -f $target ]] &&
+      target_metadata=$(stat -c "$metadata_format" -- "$target" 2>/dev/null) &&
+      stage_metadata=$(stat -c "$metadata_format" -- "$stage" 2>/dev/null) &&
+      [[ $target_metadata == "$stage_metadata" ]] &&
+      cmp -s -- "$stage" "$target"; then
+      rm -f -- "$stage"
+    else
+      "$mv_bin" -f -T -- "$stage" "$target"
+    fi
     disarm_stage_cleanup
   done
 

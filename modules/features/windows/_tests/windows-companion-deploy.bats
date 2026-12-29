@@ -267,17 +267,30 @@ assert_original_tree() {
   assert_no_stages
 }
 
-@test "preserves the original file and removes the staged copy when mv fails" {
-  printf 'existing\n' >"$ROOT/settings"
-  printf 'replacement\n' >"$SOURCE/settings"
+@test "skips identical files and preserves the original when a required mv fails" {
+  printf 'existing\n' >"$SOURCE/settings"
   files=$(jq -nc --arg source "$SOURCE/settings" \
     '[{source: $source, destination: "settings"}]')
   write_manifest "$files"
-  export WINDOWS_COMPANION_DEPLOY_MV_FAIL=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
 
+  export WINDOWS_COMPANION_DEPLOY_MV_FAIL=1
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 0 ]
+  assert_no_stages
+
+  printf 'modified\n' >"$SOURCE/settings"
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -eq 71 ]
   [ "$(cat "$ROOT/settings")" = existing ]
+  assert_no_stages
+
+  printf 'existing\n' >"$SOURCE/settings"
+  chmod 600 "$ROOT/settings"
+  run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
+  [ "$status" -eq 71 ]
+  [ "$(stat -c '%a' "$ROOT/settings")" = 600 ]
   assert_no_stages
 }
 
