@@ -194,11 +194,15 @@ mod tests {
     }
 
     #[test]
-    fn oversized_frame_is_rejected_before_allocation() {
+    fn oversized_frame_is_rejected_before_reading_payload() {
+        let payload = b"sentinel";
         let mut bytes = ((MAX_FRAME_BYTES as u32) + 1).to_be_bytes().to_vec();
-        bytes.extend_from_slice(b"{}");
-        let error = read_frame::<Envelope<Request>>(&mut bytes.as_slice()).unwrap_err();
+        bytes.extend_from_slice(payload);
+        let mut remaining = bytes.as_slice();
+        let error = read_frame::<Envelope<Request>>(&mut remaining).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "protocol frame exceeds 64 KiB");
+        assert_eq!(remaining, payload);
     }
 
     #[test]

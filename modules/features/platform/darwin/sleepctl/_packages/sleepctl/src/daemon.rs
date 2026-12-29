@@ -417,10 +417,7 @@ impl Manager {
     fn heartbeat(&self, lease_id: &str) -> Result<(), String> {
         let _operation = self.operation.lock().map_err(lock_error)?;
         let mut state = self.state.lock().map_err(lock_error)?;
-        if state
-            .leases
-            .heartbeat(lease_id, self.now_ms().saturating_add(HEARTBEAT_TIMEOUT_MS))
-        {
+        if state.leases.heartbeat(lease_id, self.now_ms()) {
             Ok(())
         } else {
             Err("unknown lease".into())
@@ -504,8 +501,7 @@ impl Manager {
             }
         }
 
-        let expiry_now_ms = self.now_ms();
-        let expired = state.take_expired(expiry_now_ms);
+        let expired = state.take_expired(self.now_ms());
         let became_empty = had_leases && state.leases.is_empty();
         drop(state);
 
@@ -517,7 +513,7 @@ impl Manager {
                     lease_id,
                     reason: TripReason::PowerRestoreFailed,
                 }
-            } else if expiry_now_ms >= lease.deadline_ms {
+            } else if lease.deadline_ms <= lease.heartbeat_deadline_ms {
                 Event::LeaseExpired { lease_id }
             } else {
                 Event::LeaseRevoked { lease_id }
@@ -1812,35 +1808,54 @@ mod tests {
     }
 
     #[test]
-    fn deadline_and_heartbeat_timeout_revoke_leases() {
+    fn a_late_heartbeat_preserves_ordinary_expiry() {
         let power = Arc::new(FakePower::new(false, false));
         let clock = Arc::new(ManualClock::default());
         let manager = manager_with_clock(power.clone(), nominal_thermal(), clock.clone());
         let (sink, mut client) = sink_pair();
         let lease_id = manager.acquire(1_000, sink).unwrap();
         assert_lease_accepted(&mut client, &lease_id);
+        clock.set(1_001);
         manager.heartbeat(&lease_id).unwrap();
-        clock.set(1_000);
+        clock.set(HEARTBEAT_TIMEOUT_MS + 1);
         manager.watchdog_tick().unwrap();
+        assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             read_server_message(&mut client),
             ServerMessage::Event(Event::LeaseExpired { lease_id })
         );
         assert!(!power.disabled.load(Ordering::SeqCst));
         assert!(!power.sentinel.load(Ordering::SeqCst));
+    }
 
-        let power = Arc::new(FakePower::new(false, false));
-        let clock = Arc::new(ManualClock::default());
-        let manager = manager_with_clock(power, nominal_thermal(), clock.clone());
-        let (sink, mut client) = sink_pair();
-        let lease_id = manager.acquire(60_000, sink).unwrap();
-        assert_lease_accepted(&mut client, &lease_id);
-        clock.set(HEARTBEAT_TIMEOUT_MS);
-        manager.watchdog_tick().unwrap();
-        assert_eq!(
-            read_server_message(&mut client),
-            ServerMessage::Event(Event::LeaseRevoked { lease_id })
-        );
+    #[test]
+    fn a_late_heartbeat_or_delayed_watchdog_cannot_mask_heartbeat_loss() {
+        for (heartbeat_at, tick_at) in [
+            (Some(HEARTBEAT_TIMEOUT_MS), HEARTBEAT_TIMEOUT_MS),
+            (None, 60_001),
+        ] {
+            let power = Arc::new(FakePower::new(false, false));
+            let clock = Arc::new(ManualClock::default());
+            let manager = manager_with_clock(power.clone(), nominal_thermal(), clock.clone());
+            let (sink, mut client) = sink_pair();
+            let lease_id = manager.acquire(60_000, sink).unwrap();
+            assert_lease_accepted(&mut client, &lease_id);
+
+            if let Some(now_ms) = heartbeat_at {
+                clock.set(now_ms);
+                manager.heartbeat(&lease_id).unwrap();
+            }
+            clock.set(tick_at);
+            manager.watchdog_tick().unwrap();
+            assert_eq!(power.restore_calls.load(Ordering::SeqCst), 1);
+            assert!(!power.disabled.load(Ordering::SeqCst));
+            assert!(!power.sentinel.load(Ordering::SeqCst));
+            assert!(manager.heartbeat(&lease_id).is_err());
+            assert_eq!(
+                read_server_message(&mut client),
+                ServerMessage::Event(Event::LeaseRevoked { lease_id })
+            );
+        }
     }
 
     #[test]
@@ -1857,7 +1872,7 @@ mod tests {
         assert_lease_accepted(&mut expiring, &deadline);
         assert_lease_accepted(&mut silent, &lost);
 
-        clock.set(1);
+        clock.set(HEARTBEAT_TIMEOUT_MS - 1);
         manager.heartbeat(&live).unwrap();
         clock.set(HEARTBEAT_TIMEOUT_MS);
         manager.watchdog_tick().unwrap();
