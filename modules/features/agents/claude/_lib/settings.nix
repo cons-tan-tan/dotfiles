@@ -8,17 +8,17 @@
     {
       forWindows ? false,
       wslUserProfile ? null,
-      guardCommand ? null,
       resumeHook ? null,
     }:
     let
-      commandPermissions =
+      posixPolicy =
         if forWindows then
-          { }
-        else if commandPolicy == null then
+          null
+        else if (commandPolicy.guardHook.command or null) == null then
           throw "Claude settings require the merged agent command policy for non-Windows targets"
         else
-          commandPolicy.mkClaudePermissions { };
+          commandPolicy;
+      commandPermissions = if posixPolicy == null then { } else posixPolicy.mkClaudePermissions { };
       commandHook = command: {
         type = "command";
         inherit command;
@@ -31,9 +31,9 @@
           ])
         )
         // {
-          PreToolUse = lib.optional (!forWindows && guardCommand != null) {
+          PreToolUse = lib.optional (posixPolicy != null) {
             matcher = "Bash";
-            hooks = [ (commandHook guardCommand) ];
+            hooks = [ (commandHook posixPolicy.guardHook.command) ];
           };
         };
     in

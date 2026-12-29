@@ -23,10 +23,10 @@
       };
       herdrHookCommand = herdrSettings.mkSessionHookCommand herdrHookPath;
 
-      commandPolicy = config.dotfiles.agentCommandPolicyCompiled;
       settingsLib = import ./_lib/settings.nix {
+        inherit lib;
         settings = config.dotfiles.claude.settings;
-        inherit lib commandPolicy;
+        commandPolicy = config.dotfiles.agentCommandPolicyCompiled;
       };
       validateSettings = import ./_interface/settings-validator.nix {
         inherit pkgs;
@@ -40,7 +40,6 @@
       baseSettingsFile = jsonFormat.generate "claude-settings-base.json" (
         settingsLib.mkSettings {
           wslUserProfile = if platform.environment == "wsl" then platform.windows.homedir else null;
-          guardCommand = commandPolicy.guardHook.command;
           resumeHook =
             if platform.environment == "wsl" then
               herdrSettings.mkResumeHookCommand config.xdg.dataHome "claude"

@@ -1,20 +1,8 @@
 { lib, flake }:
 let
-  commandPolicyInterface = import ../../base/_interface/command-policy.nix;
-  evaluatedPolicy = lib.evalModules {
-    modules = [
-      commandPolicyInterface.options
-      {
-        agentCommandPolicy.commands = {
-          ax = true;
-          gh.api-get = true;
-        };
-      }
-    ];
-  };
-  policy = evaluatedPolicy.config.agentCommandPolicy;
-  commandPolicy = commandPolicyInterface.compiler (policy // { inherit lib; });
-  sharedSettings = flake.homeConfigurations."constantan@linux-x86_64".config.dotfiles.claude.settings;
+  dotfiles = flake.homeConfigurations."constantan@linux-x86_64".config.dotfiles;
+  commandPolicy = dotfiles.agentCommandPolicyCompiled;
+  sharedSettings = dotfiles.claude.settings;
   settingsLib = import ../_lib/settings.nix {
     inherit lib commandPolicy;
     settings = sharedSettings;
@@ -88,7 +76,14 @@ in
           settings = { inherit permissions; };
         };
       extend =
-        additions: ((withPolicy { mkClaudePermissions = _: additions; }).mkSettings { }).permissions;
+        additions:
+        let
+          fixture = withPolicy {
+            guardHook.command = "guard";
+            mkClaudePermissions = _: additions;
+          };
+        in
+        (fixture.mkSettings { }).permissions;
     in
     {
       expr = {
@@ -128,23 +123,24 @@ in
       shared = lib.genAttrs [ "Stop" "PreToolUse" "SessionStart" "UserPromptSubmit" ] (event: [
         (handler "shared ${event}")
       ]);
+      fixtureGuard = "/store/guard --policy /store/policy";
       fixture = import ../_lib/settings.nix {
-        inherit lib commandPolicy;
+        inherit lib;
+        commandPolicy = commandPolicy // {
+          guardHook.command = fixtureGuard;
+        };
         settings.hooks = shared;
       };
-      guardCommand = "/store/guard --policy /store/policy";
-      hooksFor = options: (fixture.mkSettings ({ inherit guardCommand; } // options)).hooks;
+      hooksFor = options: (fixture.mkSettings options).hooks;
       resumeHook = event: "resume ${event}";
-      guard = (handler guardCommand) // {
-        matcher = "Bash";
-      };
+      guard = command: (handler command) // { matcher = "Bash"; };
       guarded = shared // {
-        PreToolUse = [ guard ] ++ shared.PreToolUse;
+        PreToolUse = [ (guard fixtureGuard) ] ++ shared.PreToolUse;
       };
     in
     {
       expr = {
-        configuredPreToolUse = (settingsLib.mkSettings { inherit guardCommand; }).hooks.PreToolUse;
+        configuredPreToolUse = settings.hooks.PreToolUse;
         posix = hooksFor { };
         wsl = hooksFor {
           inherit resumeHook;
@@ -156,7 +152,10 @@ in
         };
       };
       expected = {
-        configuredPreToolUse = [ guard ] ++ (sharedSettings.hooks.PreToolUse or [ ]);
+        configuredPreToolUse = [
+          (guard commandPolicy.guardHook.command)
+        ]
+        ++ (sharedSettings.hooks.PreToolUse or [ ]);
         posix = guarded;
         wsl = guarded // {
           SessionStart = [ (handler "resume SessionStart") ] ++ shared.SessionStart;
