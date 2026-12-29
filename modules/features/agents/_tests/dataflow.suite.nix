@@ -42,8 +42,8 @@ else
   {
     meta = {
       checkName = "agent-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests = {
       testCommandPolicyMergesProducersAndKeepsHomesIsolated = {

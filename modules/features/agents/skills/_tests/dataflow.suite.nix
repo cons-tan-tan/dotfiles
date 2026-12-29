@@ -87,8 +87,8 @@ else
   {
     meta = {
       checkName = "agent-skills-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests.testStoredReportSkillIsNotDeployed = {
       expr = {

@@ -60,8 +60,8 @@ else
   {
     meta = {
       checkName = "cli-tools-dataflow-tests";
-      execution = "build";
-      hestiaGroup = "eval-tests";
+      execution = "evaluation-complete";
+      hestiaGroup = null;
     };
     tests.testEntryReachesBothConsumersWithoutLeakingAcrossHomes = {
       expr = {
