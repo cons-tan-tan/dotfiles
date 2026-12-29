@@ -241,6 +241,58 @@ fn codex_commands_read_transform_and_emit_compact_json() {
 }
 
 #[test]
+fn invalid_manifests_fail_before_reading_hooks_or_starting_codex() {
+    let directory = tempfile::tempdir().unwrap();
+    let manifest = directory.path().join("manifest.json");
+    let hooks = directory.path().join("missing-hooks.json");
+    let codex = directory.path().join("missing-codex");
+    let invalid_structure = format!(
+        "invalid managed hook manifest JSON in {}: unexpected structure at line 1 column ",
+        manifest.display()
+    );
+    for (contents, expected) in [
+        ("[]", "hook manifest must not be empty"),
+        (
+            concat!(
+                r#"[{"eventName":"sessionStart","handlerType":"command","#,
+                r#""command":"must-not-leak","command":"ok","timeoutSec":10}]"#,
+            ),
+            invalid_structure.as_str(),
+        ),
+        (
+            r#"[{"timeoutSec":"must-not-leak"}]"#,
+            invalid_structure.as_str(),
+        ),
+    ] {
+        fs::write(&manifest, contents).unwrap();
+        for output in [
+            helper([
+                OsStr::new("codex"),
+                OsStr::new("apply-hook-manifest"),
+                OsStr::new("--manifest"),
+                path(&manifest),
+                path(&hooks),
+            ]),
+            helper([
+                OsStr::new("generate-managed-hook-state"),
+                OsStr::new("--manifest"),
+                path(&manifest),
+                OsStr::new("--codex-bin"),
+                path(&codex),
+                OsStr::new("--hooks-json-path"),
+                path(&hooks),
+            ]),
+        ] {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains(expected), "{stderr}");
+            assert!(!stderr.contains("must-not-leak"));
+        }
+    }
+}
+
+#[test]
 fn malformed_json_diagnostic_does_not_echo_input_contents() {
     let directory = tempfile::tempdir().unwrap();
     let settings = directory.path().join("settings.json");

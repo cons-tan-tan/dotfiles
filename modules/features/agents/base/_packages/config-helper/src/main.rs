@@ -9,6 +9,7 @@ use agent_config_helper::app_server;
 use agent_config_helper::cli::{self, Action, Command};
 use agent_config_helper::error::{AppError, Result};
 use agent_config_helper::{hook_state, merge, transforms};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 fn main() -> ExitCode {
@@ -114,20 +115,27 @@ fn run_main() -> Result<u8> {
 }
 
 fn read_hook_manifest(path: &Path) -> Result<Vec<hook_state::HookSpec>> {
-    let manifest = read_json(path, "managed hook manifest")?;
-    serde_json::from_value(manifest).map_err(|error| {
-        AppError::new(format!(
-            "agent-config-helper: invalid managed hook manifest: {error}"
-        ))
-    })
+    let specs: Vec<_> = read_json(path, "managed hook manifest")?;
+    hook_state::validate_specs(&specs)?;
+    Ok(specs)
 }
 
-fn read_json(path: &Path, description: &str) -> Result<Value> {
+fn read_json<T: DeserializeOwned>(path: &Path, description: &str) -> Result<T> {
     let bytes = fs::read(path)
         .map_err(|error| AppError::io(&format!("read {description} JSON"), path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| {
+        // Serde data errors can include the offending value or an unknown field name.
+        let detail = if error.is_data() {
+            format!(
+                "unexpected structure at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        } else {
+            error.to_string()
+        };
         AppError::new(format!(
-            "agent-config-helper: invalid {description} JSON in {}: {error}",
+            "agent-config-helper: invalid {description} JSON in {}: {detail}",
             path.display()
         ))
     })
