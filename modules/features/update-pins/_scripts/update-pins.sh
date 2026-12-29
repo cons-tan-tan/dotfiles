@@ -87,15 +87,6 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
     "${update_command[@]}"
   done
 
-  if $check; then
-    clone_status=$(worktree_status .)
-    [[ -n $clone_status ]] || exit 0
-
-    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
-    git diff -- >&2
-    exit 1
-  fi
-
   git ls-files --others --exclude-standard | mapfile -t untracked
   if ((${#untracked[@]} > 0)); then
     printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
@@ -106,9 +97,16 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
   # GIT_DIFF_OPTS takes precedence over --unified on the command line.
   GIT_DIFF_OPTS=--unified=3 git diff --binary --default-prefix \
     --no-color --no-ext-diff --no-textconv HEAD -- >"$patch_file"
+
+  if $check && [[ -s $patch_file ]]; then
+    clone_status=$(worktree_status .)
+    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
+    cat "$patch_file" >&2
+    exit 1
+  fi
 )
 
-if $check || [[ ! -s $patch_file ]]; then
+if [[ ! -s $patch_file ]]; then
   exit 0
 fi
 

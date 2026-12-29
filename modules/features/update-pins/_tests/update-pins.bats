@@ -17,6 +17,7 @@ commit_pin() {
 
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
+  bats_require_minimum_version 1.5.0
   init_test_repo "$BATS_TEST_TMPDIR/repo"
   export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig"
   cd "$BATS_TEST_TMPDIR/repo" || return
@@ -89,22 +90,31 @@ setup() {
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = $'alpha:fixed\nbeta:two words\nbeta:\nbeta:two\nlines' ]
 }
 
-@test "check mode detects drift without changing the original worktree" {
-  export UPDATE_PINS_TEST_TOUCH=alpha
-  run "$UPDATE_PINS_TEST_BIN" --check alpha
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"managed pins are out of date"* ]]
-  [[ "$output" == *" M managed-pin"* ]]
-  pin_contents baseline | cmp - managed-pin
-  [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
-}
-
-@test "normal mode updates the intended line regardless of Git diff settings" {
+configure_diff_display() {
   git config --global color.ui always
   git config --global diff.noprefix true
   git config --global diff.context 0
+  export GIT_DIFF_OPTS=--unified=0
+}
+
+@test "check mode detects drift without changing the original worktree" {
+  local report=$'update-pins: managed pins are out of date\n M managed-pin\n'
+  configure_diff_display
   export UPDATE_PINS_TEST_TOUCH=alpha
-  run env GIT_DIFF_OPTS=--unified=0 "$UPDATE_PINS_TEST_BIN" alpha
+  run --separate-stderr "$UPDATE_PINS_TEST_BIN" --check alpha
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "$report"* ]]
+  pin_contents baseline | cmp - managed-pin
+  [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
+
+  git apply - <<<"${stderr#"$report"}"
+  pin_contents changed | cmp - managed-pin
+}
+
+@test "normal mode updates the intended line regardless of Git diff settings" {
+  configure_diff_display
+  export UPDATE_PINS_TEST_TOUCH=alpha
+  run "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
   pin_contents changed | cmp - managed-pin
 }
