@@ -31,6 +31,7 @@ pub struct Workspace {
     _temporary: TempDir,
     snapshot: PathBuf,
     work: PathBuf,
+    git_local_vars: String,
 }
 
 impl Workspace {
@@ -47,15 +48,54 @@ impl Workspace {
             return Err("temporary directory must be outside the repository root".to_owned());
         }
 
-        let snapshot = temporary_path.join("snapshot");
-        let work = temporary_path.join("work");
-        copy_to_new_directory(root, &snapshot)?;
+        let vars = Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|error| format!("could not run git rev-parse: {error}"))?;
+        if !vars.status.success() {
+            return Err(format!(
+                "git rev-parse --local-env-vars failed: {}",
+                vars.status
+            ));
+        }
 
-        Ok(Self {
+        let workspace = Self {
             _temporary: temporary,
-            snapshot,
-            work,
-        })
+            snapshot: temporary_path.join("snapshot"),
+            work: temporary_path.join("work"),
+            git_local_vars: String::from_utf8(vars.stdout)
+                .map_err(|error| format!("invalid Git environment variable names: {error}"))?,
+        };
+        create_directory(&workspace.snapshot)?;
+        // A linked worktree's .git file points back to the caller's writable index.
+        if root
+            .join(".git")
+            .try_exists()
+            .map_err(|error| format!("could not inspect .git: {error}"))?
+        {
+            let status = workspace
+                .bash(include_str!("snapshot-git.sh"))
+                .arg("snapshot-git")
+                .arg(root)
+                .arg(&workspace.snapshot)
+                .status()
+                .map_err(|error| format!("could not run Git snapshot: {error}"))?;
+            if !status.success() {
+                return Err(format!("Git snapshot failed: {status}"));
+            }
+        }
+        copy_files(root, &workspace.snapshot, &["--exclude=/.git"])?;
+        Ok(workspace)
+    }
+
+    fn bash(&self, command: &str) -> Command {
+        let mut bash = Command::new("bash");
+        for name in self.git_local_vars.lines() {
+            bash.env_remove(name);
+        }
+        bash.arg("-c").arg(command);
+        bash
     }
 
     pub fn reset(&self) -> Result<(), String> {
@@ -65,7 +105,8 @@ impl Workspace {
         {
             return Err(format!("could not remove previous workspace: {error}"));
         }
-        copy_to_new_directory(&self.snapshot, &self.work)
+        create_directory(&self.work)?;
+        copy_files(&self.snapshot, &self.work, &[])
     }
 
     pub fn apply(&self, candidate: &Candidate) -> Result<PathBuf, String> {
@@ -95,10 +136,8 @@ impl Workspace {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(timeout_seconds))
             .ok_or_else(|| "test command timeout is too large".to_owned())?;
-        let mut command_process = Command::new("bash");
+        let mut command_process = self.bash(command);
         command_process
-            .arg("-c")
-            .arg(command)
             .current_dir(&self.work)
             .env("NIX_MUTATION_ID", mutation_id)
             .env("NIX_MUTATION_KIND", mutation_kind)
@@ -267,13 +306,17 @@ fn nix_parse_result(status: ExitStatus) -> Result<bool, String> {
     }
 }
 
-fn copy_to_new_directory(source: &Path, destination: &Path) -> Result<(), String> {
+fn create_directory(destination: &Path) -> Result<(), String> {
     fs::create_dir(destination)
-        .map_err(|error| format!("could not initialize temporary workspace: {error}"))?;
+        .map_err(|error| format!("could not initialize temporary workspace: {error}"))
+}
+
+fn copy_files(source: &Path, destination: &Path, options: &[&str]) -> Result<(), String> {
     let status = Command::new("rsync")
         .arg("--archive")
         // Reset and cleanup need write access to copied directories to unlink their contents.
         .arg("--chmod=Du+w")
+        .args(options)
         .arg(source.join("."))
         .arg(destination.join("."))
         .status()

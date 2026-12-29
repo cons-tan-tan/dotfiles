@@ -1,5 +1,6 @@
 {
   bash,
+  gitMinimal,
   lib,
   makeWrapper,
   nix,
@@ -25,6 +26,7 @@ crate.build rustPlatform {
       --prefix PATH : ${
         lib.makeBinPath [
           bash
+          gitMinimal
           nix
           rsync
         ]

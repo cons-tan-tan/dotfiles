@@ -102,6 +102,35 @@ run_mutation_test() {
   [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
 }
 
+@test "baseline and mutant can stage changes without modifying a linked worktree" {
+  local primary="$BATS_TEST_TMPDIR/primary" git_dir
+  init_test_repo "$primary"
+  printf 'null\n' >"$primary/target.nix"
+  git -C "$primary" add target.nix
+  git -C "$primary" -c user.email=test@example.invalid -c user.name=test commit --quiet -m initial
+  git -C "$primary" worktree add --quiet --detach "$TEST_ROOT" HEAD
+  write_target 0
+  git -C "$TEST_ROOT" add target.nix
+  write_target true
+  git_dir=$(git -C "$TEST_ROOT" rev-parse --absolute-git-dir)
+
+  GIT_DIR="$git_dir" GIT_INDEX_FILE="$git_dir/index" GIT_WORK_TREE="$TEST_ROOT" run_mutation_test \
+    --operator boolean \
+    --test-command '
+      set -e
+      [[ $(git show :target.nix) == 0 ]]
+      expected=true
+      if [[ $NIX_MUTATION_ID != baseline ]]; then expected=false; fi
+      [[ $(<target.nix) == "$expected" ]]
+      git add target.nix
+      [[ $(git show :target.nix) == "$expected" ]]'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
+  [ "$(git -C "$TEST_ROOT" show :target.nix)" = 0 ]
+  [ "$(<"$TEST_ROOT/target.nix")" = true ]
+}
+
 @test "reset restores equal-size mutations even when their timestamps match the source" {
   write_target '(1 == 1) && (2 == 2)'
 
