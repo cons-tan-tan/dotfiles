@@ -4,12 +4,16 @@
     target:
     let
       inherit (target) config;
-      claude = config.home.activation.claudeHooksDirectoryMigration;
+      inherit (config.home) activation;
+      claude = activation.claudeHooksDirectoryMigration;
       claudeCode = config.programs.claude-code;
       codexPlugin = config.home.file."${claudeCode.configDir}/skills/codex";
-      codex = config.home.activation.codexHooksConfig;
+      codex = activation.codexHooksConfig;
+      guidance = activation.migrateWindowsGuidance;
+      windowsHome = config.dotfiles.platform.windows.homedir;
       dotfilesSource = builtins.unsafeDiscardStringContext (toString config.dotfiles.platform.source);
       oldGenExpansion = "$" + "{oldGenPath-}";
+      passesOldGeneration = lib.hasInfix " OLD_GEN_PATH=\"${oldGenExpansion}\" ";
     in
     {
       claude = {
@@ -21,7 +25,14 @@
         executable = lib.hasInfix "/bin/migrate-claude-hooks-directory" claude.data;
         claudeHome = lib.hasInfix "CLAUDE_HOME=${lib.escapeShellArg "${config.home.homeDirectory}/.claude"}" claude.data;
         dotfilesDir = lib.hasInfix "DOTFILES_DIR=${lib.escapeShellArg dotfilesSource}" claude.data;
-        oldGeneration = lib.hasInfix "OLD_GEN_PATH=\"${oldGenExpansion}\"" claude.data;
+        oldGeneration = passesOldGeneration claude.data;
+      };
+      windowsGuidance = lib.optionalAttrs (activation ? migrateWindowsGuidance) {
+        inherit (guidance) after;
+        dryRunBoundary = lib.hasPrefix "run " guidance.data;
+        executable = lib.hasSuffix "/bin/migrate-windows-guidance" (lib.trim guidance.data);
+        windowsHome = lib.hasInfix " WINDOWS_HOME=${lib.escapeShellArg windowsHome} " guidance.data;
+        oldGeneration = passesOldGeneration guidance.data;
       };
       codex = {
         after = codex.after;
@@ -42,6 +53,13 @@
       executable = true;
       claudeHome = true;
       dotfilesDir = true;
+      oldGeneration = true;
+    };
+    windowsGuidance = lib.optionalAttrs facts.windows.enable {
+      after = [ "deployWindowsCompanionStatic" ];
+      dryRunBoundary = true;
+      executable = true;
+      windowsHome = true;
       oldGeneration = true;
     };
     codex = {
