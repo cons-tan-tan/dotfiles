@@ -40,20 +40,49 @@ in
     };
   };
 
-  testListingAppsLeavesDerivationContentsLazy = {
-    expr =
-      builtins.attrNames
-        (appSet.mkAppSet {
-          entries.lazy = {
+  testListingAppsLeavesDerivationContentsLazy =
+    let
+      mixed = appSet.mkAppSet {
+        entries = {
+          custom = {
+            app = customApp;
+            validation = throw "forced an unrelated custom validation";
+          };
+          good = {
+            description = "Working fixture";
+            script = fixtureScript;
+          };
+          lazy = {
             description = "Lazy fixture";
             script = {
               type = "derivation";
               outPath = throw "listing apps forced a script path";
             };
           };
-        }).apps;
-    expected = [ "lazy" ];
-  };
+          shell = {
+            description = "Unrelated fixture";
+            script = throw "forced an unrelated shell script";
+          };
+        };
+      };
+    in
+    {
+      expr = {
+        names = builtins.attrNames mixed.apps;
+        program = mixed.apps.good.program;
+        validation = mixed.validationsByName.good.drvPath;
+      };
+      expected = {
+        names = [
+          "custom"
+          "good"
+          "lazy"
+          "shell"
+        ];
+        program = lib.getExe fixtureScript;
+        validation = fixtureScript.drvPath;
+      };
+    };
 
   testShellAppDerivesProgramAndDefaultValidation = {
     expr = {

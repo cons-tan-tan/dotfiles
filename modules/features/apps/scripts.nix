@@ -7,30 +7,23 @@ in
 {
   imports = [ ../ci/_interface/options.nix ];
   options.perSystem = flake-parts-lib.mkPerSystemOption {
-    options.dotfiles = {
-      appValidationSets = lib.mkOption {
-        type = lib.types.listOf (lib.types.attrsOf lib.types.package);
-        default = [ ];
-        internal = true;
-        description = "Validation derivations contributed alongside public apps.";
-      };
-      appValidations = lib.mkOption {
-        type = lib.types.attrsOf lib.types.package;
-        readOnly = true;
-        internal = true;
-        description = "Collected public app validations with unique names.";
-      };
+    options.dotfiles.appValidationSets = lib.mkOption {
+      type = lib.types.listOf (lib.types.lazyAttrsOf lib.types.package);
+      default = [ ];
+      internal = true;
+      description = "Validation derivations contributed alongside public apps.";
     };
   };
   config.perSystem =
     { config, pkgs, ... }:
     let
+      validations = mergeValidations config.dotfiles.appValidationSets;
       validationNames = validateNames {
         apps = config.apps;
-        validations = config.dotfiles.appValidations;
+        inherit validations;
       };
-      gate = pkgs.linkFarm "app-scripts" config.dotfiles.appValidations // {
-        paths = builtins.attrValues config.dotfiles.appValidations;
+      gate = pkgs.linkFarm "app-scripts" validations // {
+        paths = builtins.attrValues validations;
         inherit validationNames;
       };
       producer = builtins.seq validationNames (
@@ -44,7 +37,6 @@ in
       );
     in
     {
-      dotfiles.appValidations = mergeValidations config.dotfiles.appValidationSets;
       checks = producer.checks;
       dotfiles.ci.buildRouteProducers = [ { inherit (producer) owner routes; } ];
     };
