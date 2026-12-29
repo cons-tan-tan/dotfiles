@@ -60,7 +60,7 @@ wsl --install --from-file .\nixos.wsl --name NixOS
 | `nix develop -c tack update` | Tack で管理する入力をまとめて更新 |
 | `nix run .#update-pins -- --list` | packageごとのupstream同期対象を表示 |
 | `nix run .#write-flake` | flake の説明やキャッシュ設定を変更した後に `flake.nix` を再生成 |
-| `nix run .#apply-winget` | `switch`後にWindows側のpackage構成を適用（WSLのみ） |
+| `nix run .#apply-winget` | Windows側に配置した設定ファイルを使ってパッケージ構成を適用する（WSLのみ）。初めて使うときや構成を変更したときは先に`nix run .#switch`を実行する。 |
 
 そのほかの公開appは`nix flake show`で確認する。
 
@@ -75,10 +75,10 @@ Tack 本体を更新するには `nix develop -c tack update tack` を実行す�
 ```sh
 nix run .#update-pins
 nix develop -c tack update
-nix flake check
-nix flake check --no-build --all-systems
+nix flake check --all-systems
 ```
 
+`nix flake check --all-systems`はすべてのシステムを評価し、現在のシステム向けのチェックだけをビルドする。
 差分とチェック結果を確認してコミットし、`nix run .#switch`で適用する。
 
 ## ライセンス
