@@ -73,17 +73,21 @@ else
         expr = wsl.config.programs.hunk.package == wsl.pkgs.dotfilesPackages.hunk.package;
         expected = true;
       };
-      testWslWindowsGuidanceUsesHomeManagerSource = {
+      testWslProfileDeploysClaudeGuidanceAsRules = {
         expr =
           let
-            file = lib.findFirst (
-              candidate: candidate.destination == ".claude/CLAUDE.md"
-            ) null wsl.config.dotfiles.windows.staticResources.guidance.files;
+            guidance = wsl.config.dotfiles.windows.staticResources.guidance;
           in
-          file != null
-          && file.source == "${wsl.config.home.file.".claude/CLAUDE.md".source}"
-          && builtins.hasContext file.source;
-        expected = true;
+          {
+            inherit (guidance) files;
+            destinations = map (tree: tree.destination) guidance.trees;
+            tracked = builtins.all (tree: builtins.hasContext tree.source) guidance.trees;
+          };
+        expected = {
+          files = [ ];
+          destinations = [ ".claude/rules" ];
+          tracked = true;
+        };
       };
       testWslProfilePairsModernWebGuidancePackageAndSkill = {
         expr = {

@@ -1,30 +1,71 @@
 {
-  flake.modules.homeManager.agent-guidance = { config, lib, ... }: {
-    key = "modules/features/agents/guidance/default.nix#homeManager.agent-guidance";
-    config = lib.mkIf config.dotfiles.platform.windows.enable {
-      dotfiles.windows.staticResources.guidance = {
-        files = [
-          {
-            source = "${config.home.file.".claude/CLAUDE.md".source}";
-            destination = ".claude/CLAUDE.md";
-          }
+  flake.modules.homeManager.agent-guidance =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      contextRoot = ../../../../agents/context;
+      globalContext = contextRoot + "/global.md";
+      rulesDirectory = contextRoot + "/rules";
+      ruleEntries = builtins.readDir rulesDirectory;
+      ruleNames = builtins.filter (name: ruleEntries.${name} == "regular" && lib.hasSuffix ".md" name) (
+        builtins.attrNames ruleEntries
+      );
+      stripTrailingNewlines =
+        text: if lib.hasSuffix "\n" text then stripTrailingNewlines (lib.removeSuffix "\n" text) else text;
+      readContext = path: stripTrailingNewlines (builtins.readFile path);
+      inherit (import ../skills/_interface/payload.nix) localSkillsRoot;
+      implementationFile = "implementation.md";
+      implementation = import ./_lib/implementation-rule.nix { inherit lib; } (
+        builtins.readFile (localSkillsRoot + "/simplify/SKILL.md")
+      );
+      context = pkgs.symlinkJoin {
+        name = "agent-context";
+        paths = [
+          contextRoot
+          (pkgs.writeTextDir "rules/${implementationFile}" "${implementation}\n")
         ];
-        trees = [
+      };
+      renderContext =
+        names:
+        lib.concatStringsSep "\n\n" (
+          [ (readContext globalContext) ]
+          ++ map (name: readContext (rulesDirectory + "/${name}")) names
+          ++ [ implementation ]
+        )
+        + "\n";
+      combinedContext = renderContext ruleNames;
+      claudeRules = pkgs.writeTextDir "AGENTS.md";
+      windowsRuleNames = lib.subtractLists [
+        "nix.md"
+        "python.md"
+        "tools.md"
+        "web-fetch.md"
+      ] ruleNames;
+    in
+    assert lib.assertMsg (
+      !(builtins.hasAttr implementationFile ruleEntries)
+    ) "agents/context/rules/${implementationFile} is generated from simplify";
+    {
+      key = "modules/features/agents/guidance/default.nix#homeManager.agent-guidance";
+
+      home.file = {
+        ".agents/context".source = context;
+        ".claude/rules".source = claudeRules combinedContext;
+        ".codex/AGENTS.md".text = combinedContext;
+        ".pi/agent/AGENTS.md".text = combinedContext;
+      };
+
+      dotfiles.windows.staticResources = lib.mkIf config.dotfiles.platform.windows.enable {
+        guidance.trees = [
           {
-            source = toString config.home.file.".claude/rules".source;
+            source = "${claudeRules (renderContext windowsRuleNames)}";
             destination = ".claude/rules";
-            excludes = [
-              "nix.md"
-              "nix.md.license"
-              "python.md"
-              "tools.md"
-              "tools.md.license"
-              "web-fetch.md"
-              "web-fetch.md.license"
-            ];
           }
         ];
       };
     };
-  };
 }

@@ -1,20 +1,33 @@
 {
-  homeManager,
+  inputs,
   lib,
   pkgs,
+  repoRoot,
 }:
 let
-  guidanceHome = (import ../home.nix).flake.modules.homeManager.agent-guidance;
+  mkHome = import ../../../checks/_lib/eval/home-fixture.nix { inherit inputs lib repoRoot; };
   evaluated =
-    (homeManager.lib.homeManagerConfiguration {
+    (mkHome {
       inherit pkgs;
-      modules = [
-        guidanceHome
+      files = [
+        "platform/context.nix"
+        "windows/options.nix"
+        "agents/guidance/default.nix"
+      ];
+      modules = hm: [
+        hm.platform-context
+        hm.home-base
+        hm.agent-guidance
         {
-          home = {
-            username = "test";
-            homeDirectory = "/home/test";
-            stateVersion = "24.11";
+          dotfiles.platform = {
+            environment = "wsl";
+            source = "/source/test";
+            standalone = true;
+            windows = {
+              enable = true;
+              username = "test-win";
+              homedir = "/mnt/c/Users/test-win";
+            };
           };
         }
       ];
@@ -28,7 +41,6 @@ let
   );
   managedPaths = [
     ".agents/context"
-    ".claude/CLAUDE.md"
     ".claude/rules"
     ".codex/AGENTS.md"
     ".pi/agent/AGENTS.md"
@@ -41,10 +53,23 @@ let
   implementation = builtins.head (
     builtins.match ".*\n(## Implementation scope\n.+)\n\n## When invoked\n.*" skill
   );
-  ruleFragments = map (name: readFragment (rulesDirectory + "/${name}")) ruleNames ++ [
-    implementation
-  ];
-  expectedCombinedContext = lib.concatStringsSep "\n\n" ([ globalFragment ] ++ ruleFragments) + "\n";
+  rules = lib.genAttrs ruleNames (name: readFragment (rulesDirectory + "/${name}"));
+  ruleFragments = builtins.attrValues rules ++ [ implementation ];
+  expectedContext =
+    selected:
+    lib.concatStringsSep "\n\n" (
+      [ globalFragment ] ++ builtins.attrValues selected ++ [ implementation ]
+    )
+    + "\n";
+  expectedCombinedContext = expectedContext rules;
+  expectedWindowsContext = expectedContext (
+    builtins.removeAttrs rules [
+      "nix.md"
+      "python.md"
+      "tools.md"
+      "web-fetch.md"
+    ]
+  );
   codexText = evaluated.home.file.".codex/AGENTS.md".text;
   piText = evaluated.home.file.".pi/agent/AGENTS.md".text;
   count = needle: haystack: builtins.length (lib.splitString needle haystack) - 1;
@@ -52,10 +77,8 @@ in
 {
   testAgentContextProjectionMatchesDiscoveredFragments = {
     expr = {
-      sourceMappings = {
-        claudeGlobal = toString evaluated.home.file.".claude/CLAUDE.md".source;
-        claudeRules = toString evaluated.home.file.".claude/rules".source;
-      };
+      legacyClaudeFile = evaluated.home.file ? ".claude/CLAUDE.md";
+      claudeRules = toString evaluated.home.file.".claude/rules".source;
       globalStartsAtH1 = lib.hasPrefix "# " globalFragment;
       includesInvocation = lib.hasInfix "## When invoked" codexText;
       rulesStartAtH2 = map (fragment: lib.hasPrefix "## " fragment) ruleFragments;
@@ -65,10 +88,8 @@ in
       forces = map (path: evaluated.home.file.${path}.force) managedPaths;
     };
     expected = {
-      sourceMappings = {
-        claudeGlobal = toString globalContext;
-        claudeRules = "${evaluated.home.file.".agents/context".source}/rules";
-      };
+      legacyClaudeFile = false;
+      claudeRules = toString (pkgs.writeTextDir "AGENTS.md" expectedCombinedContext);
       globalStartsAtH1 = true;
       includesInvocation = false;
       rulesStartAtH2 = map (_: true) ruleFragments;
@@ -77,5 +98,16 @@ in
       ruleOccurrences = map (_: 1) ruleFragments;
       forces = map (_: false) managedPaths;
     };
+  };
+  testWindowsGuidanceUsesFilteredRules = {
+    expr = map (tree: {
+      inherit (tree) source excludes;
+    }) evaluated.dotfiles.windows.staticResources.guidance.trees;
+    expected = [
+      {
+        source = "${pkgs.writeTextDir "AGENTS.md" expectedWindowsContext}";
+        excludes = [ ];
+      }
+    ];
   };
 }
