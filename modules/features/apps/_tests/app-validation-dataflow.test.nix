@@ -21,7 +21,15 @@ let
               meta.description = "${name} validation fixture";
               program = "/bin/true";
             };
-            dotfiles.appValidationSets = [ { ${name} = pkgs.writeText name system; } ];
+            dotfiles.appValidationSets = [
+              {
+                ${name} =
+                  if system == "aarch64-darwin" then
+                    throw "listing checks forced the ${name} validation"
+                  else
+                    pkgs.writeText name system;
+              }
+            ];
           })
           [
             "shared"
@@ -35,6 +43,10 @@ let
   };
 in
 {
+  testListingChecksLeavesValidationPackagesLazy = {
+    expr = builtins.attrNames fixture.checks.aarch64-darwin;
+    expected = [ "app-scripts" ];
+  };
   testMergedProducersReachFinalValidationGate = {
     expr = lib.mapAttrs (_: gate: gate.validationNames) gates;
     expected = {

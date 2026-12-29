@@ -13,6 +13,14 @@ let
   };
   fixture = appSet.mkAppSet {
     entries = {
+      brokenCustom = {
+        app = customApp;
+        validation = throw "forced an unrelated custom validation";
+      };
+      brokenShell = {
+        description = "Unrelated fixture";
+        script = throw "forced an unrelated shell script";
+      };
       custom = {
         app = customApp;
         validation = customValidation;
@@ -21,11 +29,21 @@ let
         description = "Fixture application";
         script = fixtureScript;
       };
+      lazy = {
+        description = "Lazy fixture";
+        script = {
+          type = "derivation";
+          outPath = throw "listing apps forced a script path";
+        };
+      };
     };
   };
   expectedNames = [
+    "brokenCustom"
+    "brokenShell"
     "custom"
     "fixture"
+    "lazy"
   ];
 in
 {
@@ -40,61 +58,17 @@ in
     };
   };
 
-  testListingAppsLeavesDerivationContentsLazy =
-    let
-      mixed = appSet.mkAppSet {
-        entries = {
-          custom = {
-            app = customApp;
-            validation = throw "forced an unrelated custom validation";
-          };
-          good = {
-            description = "Working fixture";
-            script = fixtureScript;
-          };
-          lazy = {
-            description = "Lazy fixture";
-            script = {
-              type = "derivation";
-              outPath = throw "listing apps forced a script path";
-            };
-          };
-          shell = {
-            description = "Unrelated fixture";
-            script = throw "forced an unrelated shell script";
-          };
-        };
-      };
-    in
-    {
-      expr = {
-        names = builtins.attrNames mixed.apps;
-        program = mixed.apps.good.program;
-        validation = mixed.validationsByName.good.drvPath;
-      };
-      expected = {
-        names = [
-          "custom"
-          "good"
-          "lazy"
-          "shell"
-        ];
-        program = lib.getExe fixtureScript;
-        validation = fixtureScript.drvPath;
-      };
-    };
-
   testShellAppDerivesProgramAndDefaultValidation = {
     expr = {
       inherit (fixture.apps.fixture) type;
       inherit (fixture.apps.fixture.meta) description;
-      program = lib.hasSuffix "/bin/fixture-app" fixture.apps.fixture.program;
+      program = fixture.apps.fixture.program;
       validation = fixture.validationsByName.fixture.drvPath;
     };
     expected = {
       type = "app";
       description = "Fixture application";
-      program = true;
+      program = "${fixtureScript}/bin/fixture-app";
       validation = fixtureScript.drvPath;
     };
   };
