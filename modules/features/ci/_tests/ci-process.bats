@@ -7,7 +7,7 @@ setup() {
   unset HESTIA_ORIGINAL_MATRIX "${!MATRIX_OPTIMIZER_@}"
   export PYTHONDONTWRITEBYTECODE=1
   EMPTY_MATRIX='{"include":[]}'
-  LINUX_MATRIX='{"include":[{"drvPath":"/nix/store/linux-a.drv","system":"x86_64-linux","name":"linux-a","os":["ubuntu-latest"],"installables":"/nix/store/linux-a.drv^*"}]}'
+  LINUX_MATRIX=$(optimizer_matrix linux-a)
   CI_SCRIPT_DIR="$DOTFILES_TEST_REPO_ROOT/modules/features/ci/_scripts"
   HESTIA_MATRIX_OPTIMIZER="$CI_SCRIPT_DIR/optimize_hestia_matrix.py"
   HESTIA_MATRIX_VALIDATOR="$CI_SCRIPT_DIR/validate_hestia_matrix.py"
@@ -181,6 +181,21 @@ SH
     [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
     [[ $(<"$MATRIX_SUMMARY") == *"Status: not_needed"* ]]
   done
+}
+
+@test "a single Hestia group cannot publish a malformed extra root" {
+  local matrix
+  matrix=$(optimizer_matrix only | jq -c '.include[0].installables += " /nix/store/extra.drv^*"')
+
+  run_hestia_matrix_optimization "$matrix"
+  [ "$status" -ne 0 ]
+  [[ $output == *"invalid Hestia installables for only"* ]]
+  [ ! -s "$MATRIX_OUTPUT" ]
+
+  run_hestia_matrix_validation "$matrix" 12
+  [ "$status" -ne 0 ]
+  [[ $output == *"invalid Hestia installables for only"* ]]
+  [ ! -s "$MATRIX_OUTPUT" ]
 }
 
 setup_hestia_build() {

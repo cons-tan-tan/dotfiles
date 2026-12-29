@@ -354,6 +354,14 @@ class MatrixBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "representative is not scheduled"):
             matrix_assignments([unscheduled])
 
+    def test_quoted_roots_preserve_all_assignments(self):
+        first, second = drv(1, "first"), drv(2, "second")
+        quoted = row("first", 1) | {"installables": f"'{first}^*' \"{second}^*\""}
+        self.assertEqual(
+            matrix_assignments([quoted]),
+            matrix_assignments([row("first", 1, extra_roots=(second,))]),
+        )
+
     def run_optimizer(self, original, **overrides):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
@@ -370,6 +378,17 @@ class MatrixBoundaryTests(unittest.TestCase):
                 main()
             matrix = json.loads(output.read_text().removeprefix("matrix="))
             return matrix, summary.read_text()
+
+    def test_malformed_roots_fail_before_planning(self):
+        invalid = row("first", 1, extra_roots=("/nix/store/extra.drv",))
+        with (
+            patch(
+                "optimize_hestia_matrix.collect_group_plans", return_value=None
+            ) as collect,
+            self.assertRaisesRegex(ValueError, "invalid Hestia installables for first"),
+        ):
+            self.run_optimizer({"include": [invalid, row("second", 2)]})
+        collect.assert_not_called()
 
     def test_all_plan_failures_return_the_exact_original_rows(self):
         original = {"include": [row("second", 2), row("first", 1)]}

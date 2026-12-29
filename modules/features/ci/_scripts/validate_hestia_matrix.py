@@ -8,6 +8,8 @@ import sys
 from collections.abc import Sequence
 
 UINT64_MAX = 18_446_744_073_709_551_615
+DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
+INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
 RunnerKey = tuple[str, tuple[str, ...]]
 
 
@@ -80,10 +82,18 @@ def runner_key(row: dict[str, object]) -> RunnerKey:
     return str(row["system"]), tuple(sorted(str(label) for label in row["os"]))
 
 
+def installables(row: dict[str, object]) -> list[str]:
+    raw = row["installables"]
+    values = shlex.split(raw) if isinstance(raw, str) else []
+    if not values or not all(INSTALLABLE_PATTERN.fullmatch(value) for value in values):
+        raise ValueError(f"invalid Hestia installables for {row.get('name')}")
+    return values
+
+
 def matrix_assignments(rows: Sequence[dict[str, object]]) -> dict[str, RunnerKey]:
     result: dict[str, RunnerKey] = {}
     for row in rows:
-        values = shlex.split(str(row["installables"]))
+        values = installables(row)
         if len(values) != len(set(values)):
             raise ValueError("matrix row contains duplicate installables")
         if f"{row['drvPath']}^*" not in values:
@@ -123,7 +133,9 @@ def main() -> None:
     system = require_env("SYSTEM")
     rows = validated_rows(require_env("HESTIA_MATRIX"), any_jobs, system)
     original_matrix = os.environ.get("HESTIA_ORIGINAL_MATRIX")
-    if original_matrix is not None:
+    if original_matrix is None:
+        matrix_assignments(rows)
+    else:
         original = validated_rows(original_matrix, any_jobs, system)
         validate_conservation(matrix_assignments(original), rows)
     matrix = encode_matrix(rows)

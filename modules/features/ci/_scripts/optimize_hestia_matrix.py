@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -15,8 +14,10 @@ from itertools import combinations
 from pathlib import Path
 
 from validate_hestia_matrix import (
+    DRV_PATH,
     RunnerKey,
     encode_matrix,
+    installables,
     matrix_assignments,
     require_env,
     runner_key,
@@ -24,8 +25,6 @@ from validate_hestia_matrix import (
     validated_rows,
 )
 
-DRV_PATH = r"/nix/store/[0-9a-z]{32}-[^\s/]+\.drv"
-INSTALLABLE_PATTERN = re.compile(rf"{DRV_PATH}\^\*")
 PLANNED_DERIVATION_PATTERN = re.compile(rf"^  ({DRV_PATH})$", re.MULTILINE)
 
 
@@ -62,14 +61,6 @@ def parse_int(name: str, default: str, *, minimum: int, maximum: int) -> int:
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return value
-
-
-def installables(row: dict[str, object]) -> list[str]:
-    raw = row["installables"]
-    values = shlex.split(raw) if isinstance(raw, str) else []
-    if not values or not all(INSTALLABLE_PATTERN.fullmatch(value) for value in values):
-        raise ValueError(f"invalid Hestia installables for {row.get('name')}")
-    return values
 
 
 def group_installables(rows: Sequence[dict[str, object]]) -> list[str]:
