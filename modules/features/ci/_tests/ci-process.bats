@@ -48,7 +48,6 @@ optimizer_matrix() {
 
 run_hestia_matrix_optimization() {
   local matrix=$1
-  local nix_status=${2:-0}
   local stub_dir="$BATS_TEST_TMPDIR/matrix-optimizer-stubs"
   MATRIX_OUTPUT="$BATS_TEST_TMPDIR/optimized-matrix-output"
   MATRIX_SUMMARY="$BATS_TEST_TMPDIR/matrix-summary"
@@ -57,13 +56,13 @@ run_hestia_matrix_optimization() {
   mkdir -p "$stub_dir"
 
   write_bash_stub "$stub_dir/nix" <<'SH'
-if [[ $OPTIMIZER_BAD_BYTES == dry-run ]]; then
-  printf '\xff' >&2
-fi
-if [[ $OPTIMIZER_NIX_STATUS -ne 0 ]]; then
-  printf 'dry-run failed\n' >&2
-  exit "$OPTIMIZER_NIX_STATUS"
-fi
+case "$OPTIMIZER_FAILURE" in
+  dry-run-failed)
+    printf 'dry-run failed\n' >&2
+    exit 42
+    ;;
+  dry-run-bytes) printf '\xff' >&2 ;;
+esac
 index=0
 for suffix in shared-1 shared-2 config-1 config-2 config-3 config-4 config-5 config-6 config-7 config-8 eval-1 quality-1; do
   index=$((index + 1))
@@ -72,7 +71,7 @@ done
 printf '[]\n'
 SH
   write_bash_stub "$stub_dir/nix-store" <<'SH'
-if [[ $OPTIMIZER_BAD_BYTES == requisites ]]; then
+if [[ $OPTIMIZER_FAILURE == requisites-bytes ]]; then
   printf '\xff'
 fi
 case "$3" in
@@ -99,8 +98,7 @@ SH
     GITHUB_STEP_SUMMARY="$MATRIX_SUMMARY" \
     HESTIA_ANY_JOBS="$(jq -r '.include | length > 0' <<<"$matrix")" \
     HESTIA_MATRIX="$matrix" \
-    OPTIMIZER_NIX_STATUS="$nix_status" \
-    OPTIMIZER_BAD_BYTES="${3:-}" \
+    OPTIMIZER_FAILURE="${2:-}" \
     PATH="$stub_dir:$PATH" \
     SYSTEM=x86_64-linux \
     python3 "$HESTIA_MATRIX_OPTIMIZER"
@@ -168,17 +166,17 @@ SH
 }
 
 @test "system matrix optimization falls back after a dry-run failure or unreadable planning output" {
-  local matrix bad_bytes nix_status
+  local matrix failure reason
   matrix=$(optimizer_matrix configurations eval-tests)
 
-  for bad_bytes in none dry-run requisites; do
-    nix_status=0
-    if [[ $bad_bytes == none ]]; then
-      nix_status=1
+  for failure in dry-run-failed dry-run-bytes requisites-bytes; do
+    reason=0xff
+    if [[ $failure == dry-run-failed ]]; then
+      reason="Nix dry-run failed"
     fi
-    run_hestia_matrix_optimization "$matrix" "$nix_status" "$bad_bytes"
+    run_hestia_matrix_optimization "$matrix" "$failure"
     [ "$status" -eq 0 ]
-    [[ $output == *"::warning::Hestia matrix optimization skipped"* ]]
+    [[ $output == "::warning::Hestia matrix optimization skipped: "*"$reason"* ]]
     [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
     [[ $(<"$MATRIX_SUMMARY") == *"Status: fallback"* ]]
   done
@@ -188,7 +186,7 @@ SH
   local matrix single
   single=$(optimizer_matrix only)
   for matrix in "$EMPTY_MATRIX" "$single"; do
-    run_hestia_matrix_optimization "$matrix" 42
+    run_hestia_matrix_optimization "$matrix" dry-run-failed
     [ "$status" -eq 0 ]
     [[ $output != *"optimization skipped"* ]]
     [ "$(sed -n 's/^matrix=//p' "$MATRIX_OUTPUT")" = "$matrix" ]
@@ -269,6 +267,19 @@ assert_build_trace() {
     } as $calls |
     . == [$ARGS.positional[] | $calls[.]]
   ' -- "$@" <"$BUILD_TRACE"
+}
+
+@test "a single Hestia installable is prefetched and built unchanged" {
+  setup_hestia_build
+  local single='/nix/store/22222222222222222222222222222222-single.drv^*'
+  run_hestia_build INSTALLABLES="$single"
+  [ "$status" -eq 0 ]
+  jq -es --arg single "$single" '
+    . == [
+      ["hestia", "prefetch", $single],
+      ["nix", "build", "--no-link", $single]
+    ]
+  ' "$BUILD_TRACE"
 }
 
 @test "successful prefetch builds directly without checking or re-evaluating derivations" {
