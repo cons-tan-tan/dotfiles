@@ -137,35 +137,60 @@ STUB
   [[ -f "$npm_tmp/old" && -f "$alternate/old/sibling" ]]
 }
 
-@test "rechecks activity after the rename and preserves a replacement at the original name" {
+prepare_recheck() {
   mkdir "$npm_tmp/race"
   touch "$npm_tmp/race/original"
   age "$npm_tmp/race/original" "$npm_tmp/race"
   mkdir "$BATS_TEST_TMPDIR/bin"
   REAL_LSFD=$(command -v lsfd)
-  export REAL_LSFD
+  export REAL_LSFD CACHE_ROOT="$npm_tmp"
   cat >"$BATS_TEST_TMPDIR/bin/lsfd" <<'STUB'
 #!/bin/sh
+set -e
 for staged in .npm-gc-*/race; do
   if [ -d "$staged" ]; then
+    case ${RECREATE:-} in
+      root)
+        mv "$CACHE_ROOT" "$CACHE_ROOT-moved"
+        mkdir "$CACHE_ROOT"
+        printf 'replacement' >"$CACHE_ROOT/race"
+        ;;
+      entry) printf 'replacement' >race ;;
+    esac
     touch "$staged/recent"
-    if [ -n "${RECREATE:-}" ]; then printf 'replacement' >race; fi
   fi
 done
 exec "$REAL_LSFD" "$@"
 STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/lsfd"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+@test "rechecks activity after the rename and preserves a replacement at the original name" {
+  prepare_recheck
   run prune
   [ "$status" -eq 0 ]
   [[ -f "$npm_tmp/race/original" && -f "$npm_tmp/race/recent" ]]
 
   age "$npm_tmp/race/recent" "$npm_tmp/race"
-  export RECREATE=1
+  export RECREATE=entry
   run prune
   [ "$status" -ne 0 ]
   [[ "$output" == *"Could not clean $npm_tmp"* ]]
-  [ "$(cat "$npm_tmp/race")" = replacement ]
+  printf 'replacement' | cmp - "$npm_tmp/race"
   local retained=("$npm_tmp"/.npm-gc-*/race)
   [[ -f "${retained[0]}/original" && -f "${retained[0]}/recent" ]]
+}
+
+@test "restores an active entry under a renamed cache root and leaves the replacement intact" {
+  prepare_recheck
+  export RECREATE=root
+  run prune
+
+  [ "$status" -eq 0 ]
+  local moved="$npm_tmp-moved"
+  [[ -f "$moved/race/original" && -f "$moved/race/recent" ]]
+  printf 'replacement' | cmp - "$npm_tmp/race"
+  run compgen -G "$moved/.npm-gc-*"
+  [ "$status" -eq 1 ]
 }
