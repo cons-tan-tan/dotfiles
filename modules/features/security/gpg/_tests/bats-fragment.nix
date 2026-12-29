@@ -25,5 +25,5 @@ in
 {
   group = "shellWrappers";
   environment.GPG_WSL_AUTH_SOCK_TEST_BIN = lib.getExe testPackage;
-  testFiles = [ "modules/features/security/gpg/_tests/wsl-set-ssh-auth-sock.bats" ];
+  testFiles = [ ./wsl-set-ssh-auth-sock.bats ];
 }

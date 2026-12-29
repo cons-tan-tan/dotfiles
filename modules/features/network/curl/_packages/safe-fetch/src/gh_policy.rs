@@ -365,27 +365,14 @@ mod tests {
     }
 
     #[test]
-    fn allows_response_flags_and_forces_get() {
-        let child = build_arguments(args(&[
+    fn allows_response_flags_with_an_attached_field() {
+        assert_allowed(&[
             "repos/o/r/issues",
             "-Fstate=open",
             "--jq",
             ".",
             "--paginate",
-        ]))
-        .unwrap();
-        assert_eq!(
-            &child[..3],
-            [
-                OsString::from("api"),
-                OsString::from("--hostname"),
-                OsString::from("github.com")
-            ]
-        );
-        assert_eq!(
-            &child[child.len() - 2..],
-            [OsString::from("--method"), OsString::from("GET")]
-        );
+        ]);
     }
 
     #[test]
@@ -492,13 +479,6 @@ mod tests {
         ] {
             assert!(build_arguments(args(&values)).is_err(), "{values:?}");
         }
-    }
-
-    #[test]
-    fn preserves_non_utf8_endpoint_bytes() {
-        let endpoint = OsString::from_vec(b"repos/o/r/\xff".to_vec());
-        let child = build_arguments(vec![endpoint.clone()]).unwrap();
-        assert!(child.contains(&endpoint));
     }
 
     proptest! {

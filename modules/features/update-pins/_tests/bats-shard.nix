@@ -1,4 +1,8 @@
-{ lib, pkgs }:
+{
+  lib,
+  pkgs,
+  repoRoot,
+}:
 let
   alpha = pkgs.writeShellApplication {
     name = "update-alpha-test";
@@ -52,8 +56,8 @@ let
 in
 {
   name = "update-pins-runner";
-  testFiles = [ "modules/features/update-pins/_tests/update-pins.bats" ];
-  sourceFiles = [ "modules/features/checks/_interface/bats/test-helper.bash" ];
+  testFiles = [ ./update-pins.bats ];
+  sourceFiles = [ (repoRoot + "/modules/features/checks/_interface/bats/test-helper.bash") ];
   nativeBuildInputs = [ pkgs.git ];
   environment.UPDATE_PINS_TEST_BIN = lib.getExe runner;
 }

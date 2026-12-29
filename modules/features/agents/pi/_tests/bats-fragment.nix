@@ -21,11 +21,11 @@ in
   group = "shellWrappers";
   environment.PI_WRAPPER_TEST_PACKAGE = testPackage;
   testFiles = [
-    "modules/features/agents/pi/_tests/pi-package-manager.bats"
-    "modules/features/agents/pi/_tests/pi-wrapper.bats"
+    ./pi-package-manager.bats
+    ./pi-wrapper.bats
   ];
   sourceFiles = [
-    "modules/features/agents/pi/_packages/pi/package-manager.sh"
-    "modules/features/agents/pi/_packages/pi/pi-wrapper.sh"
+    ../_packages/pi/package-manager.sh
+    ../_packages/pi/pi-wrapper.sh
   ];
 }

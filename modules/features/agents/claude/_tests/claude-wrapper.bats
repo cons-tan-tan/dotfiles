@@ -4,54 +4,24 @@ DOTFILES_TEST_REPO_ROOT=${DOTFILES_TEST_REPO_ROOT:-${BATS_TEST_DIRNAME%/modules/
 source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-helper.bash"
 
 setup() {
-  SCRIPT="$DOTFILES_TEST_REPO_ROOT/modules/features/agents/claude/_packages/claude-code/claude-wrapper.sh"
-  export TEST_TMPDIR="$BATS_TEST_TMPDIR"
-
-  write_bash_stub "$TEST_TMPDIR/claude" <<'SH'
-printf 'path:%s\n' "$PATH" >"$TEST_TMPDIR/result"
-printf 'arg:%s\n' "$@" >>"$TEST_TMPDIR/result"
-SH
+  require_nix_fixture CLAUDE_WRAPPER_TEST_PACKAGE 'Packaged Claude wrapper'
+  require_nix_fixture CLAUDE_HERDR_PLUGIN_TEST 'Herdr plugin fixture'
 }
 
-run_wrapper() {
-  run env \
-    CLAUDE_BASE="$TEST_TMPDIR/claude" \
-    NODE_BIN=/nix/store/node/bin \
-    HERDR_PLUGIN=/nix/store/herdr-plugin \
-    "$@" \
-    bash "$SCRIPT" user-arg
+assert_claude_args() {
+  local herdr_env=$1
+  shift
+  local -a user_args=('two words' last)
+  run env PATH=/nonexistent HERDR_ENV="$herdr_env" \
+    "$CLAUDE_WRAPPER_TEST_PACKAGE/bin/claude" "${user_args[@]}"
+  [ "$status" -eq 0 ]
+  printf '%s\0' "$@" "${user_args[@]}" | cmp - "$BATS_TEST_TMPDIR/argv"
 }
 
 @test "runs Claude with the default effort without Herdr" {
-  run_wrapper HERDR_ENV=0
-
-  [ "$status" -eq 0 ]
-  grep -F "path:/nix/store/node/bin:" "$TEST_TMPDIR/result"
-  [ "$(grep -c '^arg:' "$TEST_TMPDIR/result")" -eq 3 ]
-  grep -Fx "arg:--effort" "$TEST_TMPDIR/result"
-  grep -Fx "arg:xhigh" "$TEST_TMPDIR/result"
-  grep -Fx "arg:user-arg" "$TEST_TMPDIR/result"
+  assert_claude_args 0 --effort xhigh
 }
 
 @test "adds the Herdr plugin only inside Herdr" {
-  run_wrapper HERDR_ENV=1
-
-  [ "$status" -eq 0 ]
-  [ "$(grep '^arg:' "$TEST_TMPDIR/result")" = $'arg:--effort\narg:xhigh\narg:--plugin-dir\narg:/nix/store/herdr-plugin\narg:user-arg' ]
-}
-
-@test "Nix package pins the Claude child Node path and Herdr plugin" {
-  require_nix_fixture CLAUDE_WRAPPER_TEST_PACKAGE "Claude wrapper"
-
-  run env HERDR_ENV=1 \
-    "$CLAUDE_WRAPPER_TEST_PACKAGE/bin/claude" package-arg
-
-  [ "$status" -eq 0 ]
-  grep -E '^path:/nix/store/.+-nodejs-.+/bin:' "$TEST_TMPDIR/result"
-  grep -Fx "arg:--effort" "$TEST_TMPDIR/result"
-  grep -Fx "arg:xhigh" "$TEST_TMPDIR/result"
-  grep -Fx "arg:--plugin-dir" "$TEST_TMPDIR/result"
-  grep -E '^arg:/nix/store/.+-herdr-plugin-fixture$' "$TEST_TMPDIR/result"
-  grep -Fx "arg:package-arg" "$TEST_TMPDIR/result"
-
+  assert_claude_args 1 --effort xhigh --plugin-dir "$CLAUDE_HERDR_PLUGIN_TEST"
 }

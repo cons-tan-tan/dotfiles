@@ -24,5 +24,5 @@ in
     yq-go
   ];
   environment.DIFIT_UPDATE_TEST_BIN = pkgs.lib.getExe updater;
-  testFiles = [ "modules/features/agents/difit/_tests/update-script.bats" ];
+  testFiles = [ ./update-script.bats ];
 }

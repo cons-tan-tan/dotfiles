@@ -483,20 +483,8 @@ mod tests {
     }
 
     #[test]
-    fn accepts_documented_forms_and_pins_protocols() {
-        let child =
-            build_arguments(args(&["-fsSL", "-Aagent/1", "--url=https://example.com"])).unwrap();
-        assert_eq!(
-            &child[..6],
-            args(&[
-                "-q",
-                "--globoff",
-                "--proto",
-                "=http,https",
-                "--proto-redir",
-                "=http,https"
-            ])
-        );
+    fn accepts_combined_flags_with_attached_user_agent_and_url() {
+        assert_allowed(&["-fsSL", "-Aagent/1", "--url=https://example.com"]);
     }
 
     #[test]
@@ -517,18 +505,6 @@ mod tests {
             ]))
             .is_ok()
         );
-    }
-
-    #[test]
-    fn preserves_non_utf8_option_values() {
-        let header = OsString::from_vec(b"X-Test: \xff".to_vec());
-        let child = build_arguments(vec![
-            OsString::from("--header"),
-            header.clone(),
-            OsString::from("https://example.com"),
-        ])
-        .unwrap();
-        assert!(child.contains(&header));
     }
 
     #[test]

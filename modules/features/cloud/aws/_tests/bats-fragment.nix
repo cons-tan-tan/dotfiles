@@ -17,6 +17,6 @@ in
     AWS_CONFIG_RECONCILE_TEST_PACKAGE = awsConfigReconcileTestPackage;
   };
   testFiles = [
-    "modules/features/cloud/aws/_tests/aws-config-activation.bats"
+    ./aws-config-activation.bats
   ];
 }

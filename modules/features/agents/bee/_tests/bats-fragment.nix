@@ -25,5 +25,5 @@ in
     yq-go
   ];
   environment.BEE_UPDATE_TEST_BIN = pkgs.lib.getExe updater;
-  testFiles = [ "modules/features/agents/bee/_tests/update-script.bats" ];
+  testFiles = [ ./update-script.bats ];
 }

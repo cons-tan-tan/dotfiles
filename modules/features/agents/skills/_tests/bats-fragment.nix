@@ -1,4 +1,4 @@
-{ pkgs }:
+{ pkgs, repoRoot }:
 {
   group = "shellWrappers";
   nativeBuildInputs = [
@@ -7,6 +7,6 @@
     pkgs.python3
     pkgs.uv
   ];
-  testFiles = [ "modules/features/agents/skills/_tests/codex-weekly-limit.bats" ];
-  sourceFiles = [ "agents/skills/codex-weekly-limit/scripts/weekly_limit.py" ];
+  testFiles = [ ./codex-weekly-limit.bats ];
+  sourceFiles = [ (repoRoot + "/agents/skills/codex-weekly-limit/scripts/weekly_limit.py") ];
 }

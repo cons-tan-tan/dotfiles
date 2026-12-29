@@ -2,8 +2,8 @@
 {
   name = "dev-cache-gc-tests";
   ciTargets = ciCheck.targets.linux "rust-and-bats";
-  testFiles = [ "modules/features/development/cache-gc/_tests/dev-cache-gc.bats" ];
-  sourceFiles = [ "modules/features/development/cache-gc/_scripts/dev-cache-gc.py" ];
+  testFiles = [ ./dev-cache-gc.bats ];
+  sourceFiles = [ ../_scripts/dev-cache-gc.py ];
   enabled = pkgs.stdenv.hostPlatform.isLinux;
   nativeBuildInputs = [
     pkgs.coreutils
