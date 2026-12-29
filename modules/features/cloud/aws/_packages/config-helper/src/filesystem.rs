@@ -246,7 +246,7 @@ fn read_regular_file(path: &Path, allow_missing: bool) -> Result<Snapshot> {
     }
     Ok(Snapshot {
         bytes,
-        mode: Some(metadata.mode() & 0o777),
+        mode: Some(metadata.mode() & 0o7777),
     })
 }
 
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(lock.current(), b"old");
         assert!(lock.publish(b"new").unwrap());
         assert_eq!(fs::read(&target).unwrap(), b"new");
-        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, 0o600);
         let inode = fs::metadata(&target).unwrap().ino();
         let lock = TargetLock::acquire(&target).unwrap();
         assert!(!lock.publish(b"new").unwrap());
@@ -352,7 +352,7 @@ mod tests {
         assert!(lock.publish(b"same").unwrap());
 
         let metadata = fs::metadata(&target).unwrap();
-        assert_eq!(metadata.mode() & 0o777, 0o600);
+        assert_eq!(metadata.mode() & 0o7777, 0o600);
         assert_ne!(metadata.ino(), inode);
     }
 
@@ -366,7 +366,7 @@ mod tests {
         lock.publish(b"new").unwrap();
 
         assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, 0o600);
     }
 
     #[test]
@@ -420,7 +420,12 @@ mod tests {
 
     #[test]
     fn private_no_op_rejects_changes_to_content_or_mode() {
-        for (content, mode) in [("external", 0o600), ("same", 0o644)] {
+        for (content, mode) in [
+            ("external", 0o600),
+            ("same", 0o644),
+            #[cfg(target_os = "linux")]
+            ("same", 0o1600),
+        ] {
             let work = tempdir().unwrap();
             let target = work.path().canonicalize().unwrap().join("config");
             fs::write(&target, "same").unwrap();
@@ -433,7 +438,7 @@ mod tests {
 
             assert_conflict(&error, &target);
             assert_eq!(fs::read_to_string(&target).unwrap(), content);
-            assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, mode);
+            assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, mode);
             assert_no_temporary_files(work.path());
         }
     }
