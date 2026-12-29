@@ -37,7 +37,15 @@ SH
 printf 'npm' >>"$UPDATE_CALLS"
 printf ' <%s>' "$@" >>"$UPDATE_CALLS"
 printf '\n' >>"$UPDATE_CALLS"
-exit "${UPDATE_NPM_STATUS:-0}"
+if [[ -n ${UPDATE_NPM_STATUS:-} ]]; then
+  exit "$UPDATE_NPM_STATUS"
+fi
+node_dir=$3
+mkdir -p "$node_dir"
+jq '{dependencies: {"@nulab/bee": .version}}' "$UPDATE_METADATA" >"$node_dir/package.json"
+jq '{lockfileVersion: 3, packages: {
+  "": ., "node_modules/@nulab/bee": {version: .dependencies["@nulab/bee"]}
+}}' "$node_dir/package.json" >"$node_dir/package-lock.json"
 SH
 }
 
@@ -52,6 +60,24 @@ run_updater() {
   [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v2.0.0 ]
   [ "$(yq -r '.inputs.other.url' "$repo/$pins")" = github:nulab/bee/v1.0.0 ]
   [ "$(<"$UPDATE_CALLS")" = $'npm <install> <--prefix> <modules/features/agents/bee/_packages/bee/node> <--package-lock-only> <--ignore-scripts> <--no-audit> <--no-fund> <--save-exact> <@nulab/bee@2.0.0>\ntack <update> <bee-src>' ]
+}
+
+@test "bee updater accepts an npm no-op only for the already pinned release" {
+  run_updater
+  [ "$status" -eq 0 ]
+
+  export UPDATE_NPM_STATUS=0
+  run_updater
+  [ "$status" -eq 0 ]
+
+  : >"$UPDATE_CALLS"
+  jq -n '{version: "3.0.0"}' >"$UPDATE_METADATA"
+  run_updater
+  [ "$status" -eq 1 ]
+  [ "$output" = "bee: npm did not pin @nulab/bee to 3.0.0" ]
+  [ "$(yq -r '.inputs.bee-src.url' "$repo/$pins")" = github:nulab/bee/v2.0.0 ]
+  run rg '^tack' "$UPDATE_CALLS"
+  [ "$status" -eq 1 ]
 }
 
 @test "bee updater rejects invalid release metadata before changing inputs" {

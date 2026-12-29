@@ -20,6 +20,15 @@ new_url="github:nulab/bee/v${version}"
 
 npm install --prefix "$node_dir" --package-lock-only --ignore-scripts \
   --no-audit --no-fund --save-exact "@nulab/bee@${version}"
+if ! jq -es --arg version "$version" '
+  length == 2 and
+  .[0].dependencies["@nulab/bee"] == $version and
+  .[1].packages[""].dependencies["@nulab/bee"] == $version and
+  .[1].packages["node_modules/@nulab/bee"].version == $version
+' "$node_dir/package.json" "$node_dir/package-lock.json" >/dev/null; then
+  printf 'bee: npm did not pin @nulab/bee to %s\n' "$version" >&2
+  exit 1
+fi
 if [[ $old_url != "$new_url" ]]; then
   URL=$new_url yq -i -o toml '.inputs.bee-src.url = strenv(URL)' "$pins_path"
 fi
