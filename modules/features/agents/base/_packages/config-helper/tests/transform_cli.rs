@@ -254,6 +254,13 @@ fn invalid_manifests_fail_before_reading_hooks_or_starting_codex() {
         ("[]", "hook manifest must not be empty"),
         (
             concat!(
+                r#"[{"eventName":"must-not-leak","handlerType":"command","#,
+                r#""matcher":null,"command":"ok","timeoutSec":10}]"#,
+            ),
+            "agent-config-helper: unsupported managed hook event",
+        ),
+        (
+            concat!(
                 r#"[{"eventName":"sessionStart","handlerType":"command","#,
                 r#""command":"must-not-leak","command":"ok","timeoutSec":10}]"#,
             ),

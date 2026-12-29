@@ -136,9 +136,9 @@ fn event_names(event_name: &str) -> Result<(&'static str, &'static str)> {
             return Ok((hooks, state));
         }
     }
-    Err(AppError::new(format!(
-        "agent-config-helper: unsupported managed hook event: {event_name}"
-    )))
+    Err(AppError::new(
+        "agent-config-helper: unsupported managed hook event",
+    ))
 }
 
 pub fn hooks_event_name(event_name: &str) -> Result<&'static str> {
