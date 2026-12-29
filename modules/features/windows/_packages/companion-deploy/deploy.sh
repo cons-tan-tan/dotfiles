@@ -90,14 +90,13 @@ ensure_directory() {
     if [[ -L $current ]]; then
       echo "windows-companion-deploy: destination traverses a symlink: $current" >&2
       return 1
-    fi
-    if [[ -e $current && ! -d $current ]]; then
+    elif [[ -d $current ]]; then
+      continue
+    elif [[ -e $current ]]; then
       echo "windows-companion-deploy: destination component is not a directory: $current" >&2
       return 1
     fi
-    if [[ ! -e $current ]]; then
-      mkdir -- "$current"
-    fi
+    mkdir -- "$current"
   done
 }
 
@@ -106,6 +105,15 @@ ensure_parent() {
   validate_relative "$relative"
   if [[ $relative == */* ]]; then
     ensure_directory "${relative%/*}"
+  fi
+}
+
+validate_file_destination() {
+  local target=$1
+  ensure_parent "${target#"$root"/}"
+  if [[ -L $target || -d $target ]]; then
+    echo "windows-companion-deploy: unsafe file destination: $target" >&2
+    return 1
   fi
 }
 
@@ -124,16 +132,18 @@ jq --raw-output0 '.directories[] | strings' "$manifest" |
     ensure_directory "$relative"
   done
 
+# Check every destination before publishing the first file.
+jq --raw-output0 '.files[] | .destination // ""' "$manifest" |
+  while IFS= read -r -d '' destination; do
+    validate_file_destination "$root/$destination"
+  done
+
 jq --raw-output0 '.files[] | (.source // ""), (.destination // ""), (.mode // "0644")' "$manifest" |
   while IFS= read -r -d '' source; do
     IFS= read -r -d '' destination
     IFS= read -r -d '' mode
-    ensure_parent "$destination"
     target="$root/$destination"
-    if [[ -L $target || -d $target ]]; then
-      echo "windows-companion-deploy: unsafe file destination: $target" >&2
-      exit 1
-    fi
+    validate_file_destination "$target"
     stage=$(mktemp "${target%/*}/.deploy-file.XXXXXX")
     arm_stage_cleanup
     if ! install -m "$mode" -- "$source" "$stage"; then

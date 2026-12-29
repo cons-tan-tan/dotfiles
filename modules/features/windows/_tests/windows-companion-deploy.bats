@@ -330,7 +330,8 @@ assert_original_tree() {
 }
 
 @test "rejects traversal and symlink destination components" {
-  files=$(jq -nc --arg source "$SOURCE/missing" \
+  printf 'contents\n' >"$SOURCE/file"
+  files=$(jq -nc --arg source "$SOURCE/file" \
     '[{source: $source, destination: "../outside", mode: "0644"}]')
   write_manifest "$files" '[]'
 
@@ -339,15 +340,16 @@ assert_original_tree() {
   [[ "$output" == *"unsafe relative path"* ]]
 
   mkdir -p "$WORK/outside"
-  rm -rf "$ROOT/.config"
-  ln -s "$WORK/outside" "$ROOT/.config"
-  files=$(jq -nc --arg source "$SOURCE/missing" \
-    '[{source: $source, destination: ".config/settings", mode: "0644"}]')
+  ln -s "$WORK/outside" "$ROOT/linked"
+  files=$(jq -nc --arg source "$SOURCE/file" \
+    '[{source: $source, destination: "first"},
+      {source: $source, destination: "linked/settings"}]')
   write_manifest "$files" '[]'
 
   run "$WINDOWS_COMPANION_DEPLOY_TEST_BIN" "$MANIFEST"
   [ "$status" -ne 0 ]
   [[ "$output" == *"traverses a symlink"* ]]
+  [ ! -e "$ROOT/first" ]
   [ ! -e "$WORK/outside/settings" ]
 }
 
