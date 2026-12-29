@@ -21,20 +21,16 @@ let
       shellfirm
       ;
   };
+  sharedSettings = flake.homeConfigurations."constantan@linux-x86_64".config.dotfiles.claude.settings;
   settingsLib = import ../_lib/settings.nix {
     inherit lib commandPolicy;
-    settings = flake.homeConfigurations."constantan@linux-x86_64".config.dotfiles.claude.settings;
+    settings = sharedSettings;
   };
   settings = settingsLib.mkSettings { };
   wslSettings = settingsLib.mkSettings {
     wslUserProfile = "/mnt/c/Users/test-user";
   };
   windowsSettings = settingsLib.mkSettings { forWindows = true; };
-  guardedSettings = settingsLib.mkSettings { guardCommand = "/store/guard --policy /store/policy"; };
-  guardedWindowsSettings = settingsLib.mkSettings {
-    forWindows = true;
-    guardCommand = "/store/guard --policy /store/policy";
-  };
 in
 {
   testConfiguredFetchCommandsStayAutoApproved = {
@@ -74,15 +70,14 @@ in
     expected = "/mnt/c/Users/test-user";
   };
 
-  testWindowsDoesNotReceiveCommandPolicy = {
-    expr = {
-      hasBashAllow = lib.any (lib.hasPrefix "Bash(") windowsSettings.permissions.allow;
-      hasCommandPolicyDeny = windowsSettings.permissions ? deny;
-    };
-    expected = {
-      hasBashAllow = false;
-      hasCommandPolicyDeny = false;
-    };
+  testWindowsRetainsOnlySharedPermissions = {
+    expr = windowsSettings.permissions;
+    expected = sharedSettings.permissions;
+  };
+
+  testWindowsDoesNotAutoApproveBash = {
+    expr = lib.any (lib.hasPrefix "Bash(") windowsSettings.permissions.allow;
+    expected = false;
   };
 
   testCommandPermissionsExtendOnlyTheirSharedLists =
@@ -144,10 +139,11 @@ in
         inherit lib commandPolicy;
         settings.hooks = shared;
       };
-      hooksFor = options: (fixture.mkSettings ({ guardCommand = "guard"; } // options)).hooks;
+      guardCommand = "/store/guard --policy /store/policy";
+      hooksFor = options: (fixture.mkSettings ({ inherit guardCommand; } // options)).hooks;
       resumeHook = event: "resume ${event}";
       guarded = shared // {
-        PreToolUse = [ ((handler "guard") // { matcher = "Bash"; }) ] ++ shared.PreToolUse;
+        PreToolUse = [ ((handler guardCommand) // { matcher = "Bash"; }) ] ++ shared.PreToolUse;
       };
     in
     {
@@ -171,26 +167,4 @@ in
         windows = shared;
       };
     };
-
-  testGuardHookIsPosixOnlyAndKeepsTheExactCommand = {
-    expr = {
-      posix = guardedSettings.hooks.PreToolUse;
-      windows = guardedWindowsSettings.hooks.PreToolUse;
-    };
-    expected = {
-      posix = [
-        {
-          matcher = "Bash";
-          hooks = [
-            {
-              type = "command";
-              command = "/store/guard --policy /store/policy";
-              timeout = 10;
-            }
-          ];
-        }
-      ];
-      windows = [ ];
-    };
-  };
 }
