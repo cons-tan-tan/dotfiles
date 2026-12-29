@@ -91,7 +91,7 @@ run_reconcile() {
 }
 
 assert_late_save_preserved() {
-  CODEX_HOOKS_TEST_SAVE_TARGET="$TARGET" run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  CODEX_HOOKS_TEST_SAVE_TARGET="$TARGET" run_reconcile --payload "$1"
   [ "$status" -eq 1 ]
   [[ $output == *'codex-config-reconcile: config changed during reconciliation'* ]]
   [[ $output != *'saved during validation'* ]]
@@ -101,12 +101,25 @@ assert_late_save_preserved() {
 
 @test "a runtime edit during schema validation survives reconciliation" {
   printf 'preserved = "initial"\n' > "$TARGET"
-  assert_late_save_preserved
+  assert_late_save_preserved "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+}
+
+@test "a runtime edit matching the candidate is still reported during reconciliation" {
+  local payload="$BATS_TEST_TMPDIR/payload.json"
+  printf '{"preserved":"saved during validation"}\n' > "$payload"
+  printf 'preserved = "initial"\n' > "$TARGET"
+  run_reconcile --payload "$payload"
+  [ "$status" -eq 0 ]
+  mv "$TARGET" "$BATS_TEST_TMPDIR/candidate.toml"
+
+  printf 'preserved = "initial"\n' > "$TARGET"
+  assert_late_save_preserved "$payload"
+  cmp "$BATS_TEST_TMPDIR/candidate.toml" "$TARGET"
 }
 
 @test "a runtime config created during schema validation survives first activation" {
   [ ! -e "$TARGET" ]
-  assert_late_save_preserved
+  assert_late_save_preserved "$CODEX_HOOK_STATE_TEST_PAYLOAD"
 }
 
 @test "hook inspection failure preserves the target and removes both temporary directories" {
