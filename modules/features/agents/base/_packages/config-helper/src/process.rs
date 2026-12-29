@@ -358,16 +358,18 @@ mod tests {
 
     #[test]
     fn stdout_reader_splits_coalesced_frames() {
-        let (sender, receiver) = mpsc::sync_channel(8);
-        drain_stdout(Cursor::new(b"one\n\ntwo\r\nthree\r"), sender);
+        for input in [b"one\n\ntwo\r\nthree".as_slice(), b"one\n\ntwo\r\nthree\r"] {
+            let (sender, receiver) = mpsc::sync_channel(8);
+            drain_stdout(Cursor::new(input), sender);
 
-        for expected in [b"one".as_slice(), b"", b"two", b"three"] {
-            assert!(matches!(
-                receiver.recv().unwrap(),
-                OutputEvent::Frame(value) if value == expected
-            ));
+            for expected in [b"one".as_slice(), b"", b"two", b"three"] {
+                assert!(matches!(
+                    receiver.recv().unwrap(),
+                    OutputEvent::Frame(value) if value == expected
+                ));
+            }
+            assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
         }
-        assert!(matches!(receiver.recv().unwrap(), OutputEvent::Eof));
     }
 
     #[test]
