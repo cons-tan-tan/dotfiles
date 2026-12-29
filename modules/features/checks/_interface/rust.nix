@@ -2,21 +2,12 @@
   advisoryDb,
   advisoryDbLastModified,
   ciCheck,
-  files,
   lib,
   pkgs,
   repoRoot,
+  rustCatalog,
 }:
 let
-  rustCatalog = import ./rust-projects.nix {
-    inherit
-      ciCheck
-      files
-      lib
-      pkgs
-      repoRoot
-      ;
-  };
   rustProjects = rustCatalog.projects;
   applicableRustProjects = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) rustProjects;
   rustClippyVariants = lib.concatMap (project: project.clippyVariants) applicableRustProjects;

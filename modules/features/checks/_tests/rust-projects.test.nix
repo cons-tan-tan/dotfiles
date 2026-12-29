@@ -1,21 +1,6 @@
-{
-  ciCheck,
-  lib,
-  pkgs,
-  repoRoot,
-  repositoryFiles,
-}:
+{ lib, rustCatalog }:
 let
-  catalog = import ../_interface/rust-projects.nix {
-    inherit
-      ciCheck
-      lib
-      pkgs
-      repoRoot
-      ;
-    files = repositoryFiles;
-  };
-  inherit (catalog) projects;
+  inherit (rustCatalog) projects;
 
   localProjects = builtins.filter (project: !project.advisoryOnly) projects;
   advisoryOnlyProjects = builtins.filter (project: project.advisoryOnly) projects;
@@ -68,7 +53,7 @@ let
 in
 {
   testProjectInventory = {
-    expr = catalog.inventory;
+    expr = rustCatalog.inventory;
     expected = {
       manifests = {
         missing = [ ];
@@ -85,10 +70,10 @@ in
 
   testInventoryDiagnostics = {
     expr = {
-      missing = catalog.inventoryDiff [ "registered/Cargo.toml" ] [ ];
-      stale = catalog.inventoryDiff [ ] [ "stale/Cargo.toml" ];
+      missing = rustCatalog.inventoryDiff [ "registered/Cargo.toml" ] [ ];
+      stale = rustCatalog.inventoryDiff [ ] [ "stale/Cargo.toml" ];
       duplicate =
-        catalog.inventoryDiff
+        rustCatalog.inventoryDiff
           [ "duplicate/Cargo.toml" ]
           [
             "duplicate/Cargo.toml"
@@ -115,7 +100,7 @@ in
   };
 
   testProjectNamesAreUnique = {
-    expr = catalog.duplicates (map (project: project.name) projects);
+    expr = rustCatalog.duplicates (map (project: project.name) projects);
     expected = [ ];
   };
 
@@ -130,12 +115,12 @@ in
   };
 
   testBuildCheckNamesAreUnique = {
-    expr = catalog.duplicates buildCheckNames;
+    expr = rustCatalog.duplicates buildCheckNames;
     expected = [ ];
   };
 
   testClippyCheckNamesAreUnique = {
-    expr = catalog.duplicates clippyCheckNames;
+    expr = rustCatalog.duplicates clippyCheckNames;
     expected = [ ];
   };
 
