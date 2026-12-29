@@ -24,7 +24,11 @@ let
     "bats-fragment.nix"
     "bats-shard.nix"
   ];
+  harness = import ../../_lib/bats/harness.nix {
+    inherit lib pkgs repoRoot;
+  };
   mkFragment =
+    source:
     {
       group,
       testFiles,
@@ -32,14 +36,21 @@ let
       nativeBuildInputs ? [ ],
       environment ? { },
     }:
+    let
+      relative = lib.removePrefix "${toString repoRoot}/modules/features/" (toString source);
+      owner = lib.removeSuffix "/_tests" (dirOf relative);
+    in
     {
-      inherit
-        group
-        testFiles
-        sourceFiles
-        nativeBuildInputs
-        environment
-        ;
+      inherit group testFiles;
+      link = {
+        # Keep the path distinct even when two owners share a flattened name.
+        name = relative;
+        path = harness {
+          name = "bats-" + lib.replaceStrings [ "/" ] [ "-" ] owner;
+          inherit environment nativeBuildInputs testFiles;
+          sourceFiles = sourceFiles ++ [ "modules/features/checks/_interface/bats/test-helper.bash" ];
+        };
+      };
     };
   loadDescriptor =
     source:
@@ -57,8 +68,16 @@ let
         throw "${toString source} must declare a standalone Bats shard"
       else
         descriptor
+        // {
+          check = harness (
+            removeAttrs descriptor [
+              "ciTargets"
+              "enabled"
+            ]
+          );
+        }
     else if builtins.isString (descriptor.group or null) then
-      mkFragment descriptor
+      mkFragment source descriptor
     else
       throw "${toString source} must declare a Bats group";
   descriptors = builtins.partition (descriptor: descriptor ? group) (
@@ -67,29 +86,22 @@ let
   groups = import ../../_data/bats/catalog.nix;
   fragments = builtins.groupBy (entry: entry.group) descriptors.right;
   unknownGroups = lib.subtractLists (builtins.attrNames groups) (builtins.attrNames fragments);
-  duplicates = import ../../../../_lib/duplicate-names.nix { inherit lib; };
-  mergeGroup =
+  groupShard =
     id: group:
     let
       members = fragments.${id} or [ ];
-      environments = map (member: member.environment) members;
-      duplicateEnvironmentNames = duplicates (lib.concatMap builtins.attrNames environments);
+      testFiles = lib.concatMap (member: member.testFiles) members;
     in
-    if duplicateEnvironmentNames != [ ] then
-      throw "Bats fixture environment names have multiple owners: ${builtins.toJSON duplicateEnvironmentNames}"
-    else
-      group
-      // {
-        nativeBuildInputs = lib.concatMap (member: member.nativeBuildInputs) members;
-        environment = lib.mergeAttrsList environments;
-        testFiles = lib.concatMap (member: member.testFiles) members;
-        sourceFiles = lib.concatMap (member: member.sourceFiles) members ++ [
-          "modules/features/checks/_interface/bats/test-helper.bash"
-        ];
+    group
+    // {
+      inherit testFiles;
+      check = pkgs.linkFarm group.name (map (member: member.link) members) // {
+        inherit testFiles;
       };
+    };
   defaults.ciTargets = ciCheck.targets.both "rust-and-bats";
   catalog = map (shard: defaults // shard) (
-    descriptors.wrong ++ lib.mapAttrsToList mergeGroup groups
+    descriptors.wrong ++ lib.mapAttrsToList groupShard groups
   );
   catalogValidation =
     if unknownGroups != [ ] then
@@ -100,21 +112,9 @@ let
         reservedNames = [ "bats-tests" ];
         shards = catalog;
       };
-  harness = import ../../_lib/bats/harness.nix {
-    inherit lib pkgs repoRoot;
-  };
   applicableShards = builtins.filter (ciCheck.isEnabledOn pkgs.stdenv.hostPlatform.system) catalog;
   shardChecks = lib.genAttrs' applicableShards (
-    shard:
-    let
-      check = harness (
-        removeAttrs shard [
-          "ciTargets"
-          "enabled"
-        ]
-      );
-    in
-    lib.nameValuePair shard.name (ciCheck.buildEntry shard.ciTargets check)
+    shard: lib.nameValuePair shard.name (ciCheck.buildEntry shard.ciTargets shard.check)
   );
   # The aggregate contains a Linux-only policy shard; portable shards are
   # already built individually on Darwin, so a fake Darwin aggregate adds no signal.
