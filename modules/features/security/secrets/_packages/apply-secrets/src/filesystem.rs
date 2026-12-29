@@ -8,24 +8,21 @@ use tempfile::NamedTempFile;
 use crate::error::AppError;
 use crate::manifest::{Entry, validate_destination};
 
-pub fn place(entry: &Entry, home: &Path, content: &[u8]) -> Result<(), AppError> {
-    validate_destination(home, Path::new(&entry.relative_destination), 1)?;
+pub fn place(entry: &Entry, home: &Path, content: &[u8], number: usize) -> Result<(), AppError> {
+    let relative = Path::new(&entry.relative_destination);
+    validate_destination(home, relative, number)?;
     let parent = entry.destination.parent().ok_or_else(|| {
         AppError::Manifest(format!(
             "dst '{}' has no parent directory",
             entry.relative_destination
         ))
     })?;
-    create_directories(
-        home,
-        Path::new(&entry.relative_destination),
-        entry.directory_mode,
-    )?;
+    create_directories(home, relative, entry.directory_mode)?;
     // Recheck immediately before placement. Atomic rename never follows a
     // final-component symlink. Replacing a checked parent concurrently would
     // require directory-fd APIs; same-UID path mutation is outside this
     // command's threat model.
-    validate_destination(home, Path::new(&entry.relative_destination), 1)?;
+    validate_destination(home, relative, number)?;
 
     write_atomic(parent, &entry.destination, content, entry.mode)
 }
@@ -172,7 +169,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let home = temp.path();
         let entry = entry(home);
-        place(&entry, home, b"secret").unwrap();
+        place(&entry, home, b"secret", 1).unwrap();
         assert_eq!(fs::read(&entry.destination).unwrap(), b"secret");
         assert_eq!(
             fs::metadata(&entry.destination).unwrap().mode() & 0o777,
@@ -196,7 +193,7 @@ mod tests {
         fs::write(&outside, b"keep").unwrap();
         symlink(&outside, home.join("nested/private")).unwrap();
         let entry = entry(home);
-        assert!(place(&entry, home, b"secret").is_err());
+        assert!(place(&entry, home, b"secret", 1).is_err());
         assert_eq!(fs::read(outside).unwrap(), b"keep");
     }
 

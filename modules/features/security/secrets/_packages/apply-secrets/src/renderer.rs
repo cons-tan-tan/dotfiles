@@ -68,6 +68,9 @@ fn render_host_patterns(object: &Map<String, Value>, output: &mut String) -> Res
     } else {
         return Err("host entries must define host_unencrypted or patterns_unencrypted".to_owned());
     };
+    if values.is_empty() {
+        return Err("patterns_unencrypted must not be empty".to_owned());
+    }
 
     output.push_str("Host ");
     for (index, value) in values.iter().enumerate() {
@@ -223,6 +226,12 @@ Host lab lab.local
         let mut output = String::new();
         render_host(&host, &mut output).unwrap();
         assert_eq!(output, "Host one two\n\n");
+
+        host["patterns_unencrypted"] = serde_json::json!([]);
+        assert_eq!(
+            render_host(&host, &mut String::new()).unwrap_err(),
+            "patterns_unencrypted must not be empty"
+        );
 
         for invalid in [
             serde_json::json!("one"),

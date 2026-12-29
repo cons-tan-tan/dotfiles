@@ -235,6 +235,30 @@ fn dry_run_preflights_without_starting_sops_or_mutating_filesystem() {
 }
 
 #[test]
+fn conflicting_destinations_fail_preflight_in_either_order() {
+    for (first, second, number) in [("file", "file/sub/item", 2), ("file/sub/item", "file", 1)] {
+        let harness = Harness::new();
+        harness.source("raw.enc", b"RAW\nunused output");
+        harness.write_manifest(json!([
+            raw_entry("raw.enc", first),
+            raw_entry("raw.enc", second),
+        ]));
+
+        for arguments in [&["--dry-run"][..], &[]] {
+            let output = harness.run(arguments);
+
+            assert_eq!(output.status.code(), Some(1));
+            assert!(stderr(&output).contains(&format!(
+                "entry {number}: dst 'file/sub/item' conflicts with ancestor dst 'file'"
+            )));
+            assert!(output.stdout.is_empty());
+            assert!(harness.invocations().is_empty());
+            assert!(!harness.home.join("file").exists());
+        }
+    }
+}
+
+#[test]
 fn decryption_and_rendering_failures_are_soft_and_later_entries_continue() {
     let harness = Harness::new();
     let failed = harness.source("failed.enc", b"FAIL\n");
@@ -302,7 +326,7 @@ fn all_successful_entries_exit_zero_without_a_skip_summary() {
     harness.source("two.enc", b"RAW\nsecond output");
     harness.write_manifest(json!([
         raw_entry("one.enc", ".secrets/one"),
-        raw_entry("two.enc", ".secrets/two"),
+        raw_entry("two.enc", ".secrets/one-more/item"),
     ]));
 
     let output = harness.run(&[]);
@@ -313,7 +337,7 @@ fn all_successful_entries_exit_zero_without_a_skip_summary() {
         b"first output"
     );
     assert_eq!(
-        fs::read(harness.home.join(".secrets/two")).unwrap(),
+        fs::read(harness.home.join(".secrets/one-more/item")).unwrap(),
         b"second output"
     );
     assert!(!stderr(&output).contains("skipped"));
@@ -348,7 +372,9 @@ fn filesystem_publish_failure_is_hard_stops_later_entries_and_keeps_prior_succes
     assert!(blocked.is_dir());
     assert!(!harness.home.join("published/later").exists());
     assert_eq!(harness.invocations().len(), 2);
-    assert!(stderr(&output).contains("not a regular file path"));
+    assert!(
+        stderr(&output).contains("entry 2: dst 'published/blocked' is not a regular file path")
+    );
     assert!(!stderr(&output).contains("file(s) skipped"));
     let names = fs::read_dir(harness.home.join("published"))
         .unwrap()

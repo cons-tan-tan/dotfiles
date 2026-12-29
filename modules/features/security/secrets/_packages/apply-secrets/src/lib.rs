@@ -59,7 +59,7 @@ pub fn execute(
     }
 
     let mut decrypt_failures = 0usize;
-    for entry in &entries {
+    for (index, entry) in entries.iter().enumerate() {
         let rendered = match command::decrypt_and_render(&config.sops_bin, entry) {
             Ok(rendered) => rendered,
             Err(error) => {
@@ -74,7 +74,7 @@ pub fn execute(
             }
         };
 
-        filesystem::place(entry, &config.home, &rendered)?;
+        filesystem::place(entry, &config.home, &rendered, index + 1)?;
         writeln!(
             stdout,
             "apply-secrets: wrote {}",
