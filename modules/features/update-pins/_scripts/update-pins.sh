@@ -68,8 +68,8 @@ if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
 fi
-revision=$(git rev-parse --verify HEAD)
-branch=$(git branch --show-current)
+revision=$(git -C "$repo_root" rev-parse --verify HEAD)
+branch=$(git -C "$repo_root" branch --show-current)
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/update-pins.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
@@ -113,8 +113,8 @@ if [[ ! -s $patch_file ]]; then
   exit 0
 fi
 
-current_revision=$(git rev-parse --verify HEAD)
-current_branch=$(git branch --show-current)
+current_revision=$(git -C "$repo_root" rev-parse --verify HEAD)
+current_branch=$(git -C "$repo_root" branch --show-current)
 if [[ $current_revision != "$revision" || $current_branch != "$branch" ]]; then
   printf 'update-pins: checkout changed during update, refusing to apply patch\n' >&2
   exit 1
