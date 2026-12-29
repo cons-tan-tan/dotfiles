@@ -654,6 +654,34 @@ assert_unpublished() {
   assert_unpublished
 }
 
+@test "updater rejects a failed tar listing even after receiving both required paths" {
+  make_update_fixture
+  write_bash_stub "$MOCK_BIN/tar" <<'SH'
+set -euo pipefail
+"$REAL_TAR" "$@"
+if [[ $1 == -tf ]]; then
+  exit 9
+fi
+SH
+
+  run_updater REAL_TAR="$(command -v tar)"
+
+  [ "$status" -eq 9 ]
+  [[ "$output" == *"gha-diag: cannot list the language server archive"* ]]
+  assert_unpublished
+}
+
+@test "updater requires exactly one bundle and one license in the archive" {
+  make_update_fixture
+  tar -czf "$ARCHIVE" -C "$BATS_TEST_TMPDIR/archive" package package/LICENSE
+
+  run_updater
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"expected one language server bundle and one license"* ]]
+  assert_unpublished
+}
+
 @test "updater rejects an oversized bundle before changing outputs" {
   make_update_fixture
   head -c 16777217 /dev/zero \

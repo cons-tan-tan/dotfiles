@@ -72,6 +72,33 @@ run_updater() {
   [ "$(<"$pin")" = "$original" ]
 }
 
+assert_archive_rejected() {
+  cp "$pin" "$BATS_TEST_TMPDIR/original.json"
+  run_updater "<item><title>2.0.0</title><enclosure url=\"$url\"/></item>"
+  [ "$status" -eq "$1" ]
+  [[ "$output" == *"$2"* ]]
+  cmp "$BATS_TEST_TMPDIR/original.json" "$pin"
+}
+
+@test "Codex app updater rejects a failed ZIP listing even after receiving the plist path" {
+  export CODEX_TEST_FAIL_ZIP_LISTING=1
+  assert_archive_rejected 9 "codex-app: cannot list the app archive"
+}
+
+@test "Codex app updater rejects a ZIP without a top-level app plist" {
+  zip -qd "$archive" ChatGPT.app/Contents/Info.plist
+  assert_archive_rejected 1 "codex-app: expected one top-level app Info.plist"
+}
+
+@test "Codex app updater rejects a ZIP with two top-level app plists" {
+  (
+    cd "${archive%/*}" || exit 1
+    cp -R ChatGPT.app Another.app
+    zip -qr "$archive" Another.app
+  )
+  assert_archive_rejected 1 "codex-app: expected one top-level app Info.plist"
+}
+
 @test "Codex app updater uses the title when the short version is missing" {
   run_updater \
     '<item><title>2.0.0</title>' \

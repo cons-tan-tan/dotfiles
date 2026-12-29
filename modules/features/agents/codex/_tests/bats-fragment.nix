@@ -12,6 +12,15 @@ let
     codex = codexFixture;
   };
   updateApp = pkgs.callPackage ../_scripts/update-app.nix {
+    unzip = pkgs.writeShellApplication {
+      name = "unzip";
+      text = ''
+        ${pkgs.lib.getExe' pkgs.unzip "unzip"} "$@"
+        if [[ ''${1-} == -Z1 && ''${CODEX_TEST_FAIL_ZIP_LISTING:-} == 1 ]]; then
+          exit 9
+        fi
+      '';
+    };
     nix = pkgs.writeShellApplication {
       name = "nix";
       runtimeInputs = [ pkgs.jq ];
