@@ -25,7 +25,7 @@ in
       sshcontrol = pkgs.writeText "windows-sshcontrol" (lib.concatStringsSep "\n" sshKeygrips);
     in
     {
-      key = "modules/features/security/gpg/default.nix#homeManager.security-gpg";
+      key = __curPos.file + "#homeManager.security-gpg";
       programs.gpg = {
         enable = true;
         package = pkgs.gnupg;
@@ -71,13 +71,13 @@ in
     };
 
   flake.modules.homeManager.security-gpg-linux = { pkgs, ... }: {
-    key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-linux";
+    key = __curPos.file + "#homeManager.security-gpg-linux";
     imports = [ gpg ];
     services.gpg-agent.pinentry.package = pkgs.pinentry-curses;
   };
 
   flake.modules.homeManager.security-gpg-wsl = { lib, pkgs, ... }: {
-    key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-wsl";
+    key = __curPos.file + "#homeManager.security-gpg-wsl";
     imports = [ gpg ];
     services.gpg-agent = {
       pinentry.package = null;
@@ -91,7 +91,7 @@ in
   };
 
   flake.modules.homeManager.security-gpg-darwin = { pkgs, ... }: {
-    key = "modules/features/security/gpg/default.nix#homeManager.security-gpg-darwin";
+    key = __curPos.file + "#homeManager.security-gpg-darwin";
     imports = [ gpg ];
     services.gpg-agent.pinentry.package = pkgs.pinentry_mac;
   };

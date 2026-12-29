@@ -8,7 +8,7 @@
       ...
     }:
     {
-      key = "modules/features/platform/wsl/base.nix#nixos.platform-wsl";
+      key = __curPos.file + "#nixos.platform-wsl";
 
       # Let WSL own WSLInterop. Enabling wsl.interop.register would activate
       # systemd-binfmt, whose bulk flush conflicts with WSL's protected status.

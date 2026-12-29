@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-hunk = {
-    key = "modules/features/agents/hunk/default.nix#homeManager.agent-hunk";
+    key = __curPos.file + "#homeManager.agent-hunk";
     dotfiles.agentSkillContributions = [
       {
         name = "hunk-review";

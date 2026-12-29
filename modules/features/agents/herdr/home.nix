@@ -11,7 +11,7 @@
       isWsl = config.dotfiles.platform.environment == "wsl";
     in
     {
-      key = "modules/features/agents/herdr/home.nix#homeManager.agent-herdr";
+      key = __curPos.file + "#homeManager.agent-herdr";
 
       home.packages =
         lib.optionals pkgs.stdenv.hostPlatform.isDarwin [

@@ -8,7 +8,7 @@ let
 in
 {
   flake.modules.nixos.platform-wsl = {
-    key = "modules/features/platform/wsl/memory.nix#nixos.platform-wsl";
+    key = __curPos.file + "#nixos.platform-wsl";
     # Kill the pressured cgroup before the WSL VM exhausts its memory limit.
     systemd.oomd = {
       enable = true;

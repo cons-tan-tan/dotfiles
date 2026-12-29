@@ -9,7 +9,7 @@
       hunk = pkgs.dotfilesPackages.hunk;
     in
     {
-      key = "modules/features/agents/hunk/home.nix#homeManager.agent-hunk";
+      key = __curPos.file + "#homeManager.agent-hunk";
 
       imports = [ inputs.hunk.homeManagerModules.hunk ];
 

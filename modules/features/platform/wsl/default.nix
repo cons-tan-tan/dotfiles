@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.homeManager.platform-wsl = {
-    key = "modules/features/platform/wsl/default.nix#homeManager.platform-wsl";
+    key = __curPos.file + "#homeManager.platform-wsl";
     imports = [
       config.flake.modules.homeManager.development-cache-gc
       config.flake.modules.homeManager.development-kache
@@ -13,7 +13,7 @@
   };
 
   flake.modules.nixos.platform-wsl = {
-    key = "modules/features/platform/wsl/default.nix#nixos.platform-wsl";
+    key = __curPos.file + "#nixos.platform-wsl";
     imports = [
       config.flake.modules.nixos.platform-wsl-docker
       config.flake.modules.nixos.nix-settings-wsl

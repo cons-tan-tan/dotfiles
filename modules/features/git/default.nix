@@ -140,7 +140,7 @@ let
 in
 {
   flake.modules.homeManager.git = {
-    key = "modules/features/git/default.nix#homeManager.git";
+    key = __curPos.file + "#homeManager.git";
     imports = [ gitConfig ];
     dotfiles.cliTools = [
       {
@@ -165,7 +165,7 @@ in
   };
 
   flake.modules.homeManager.git-signing-openpgp = {
-    key = "modules/features/git/default.nix#homeManager.git-signing-openpgp";
+    key = __curPos.file + "#homeManager.git-signing-openpgp";
     programs.git.signing = openpgpSigning;
   };
 }

@@ -10,12 +10,12 @@ let
 in
 {
   flake.modules.darwin.platform-integrated-home-manager = {
-    key = "modules/features/platform/home-manager.nix#darwin.platform-integrated-home-manager";
+    key = __curPos.file + "#darwin.platform-integrated-home-manager";
     imports = [ settings ];
   };
 
   flake.modules.nixos.platform-integrated-home-manager = {
-    key = "modules/features/platform/home-manager.nix#nixos.platform-integrated-home-manager";
+    key = __curPos.file + "#nixos.platform-integrated-home-manager";
     imports = [ settings ];
   };
 }

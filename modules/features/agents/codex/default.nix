@@ -53,7 +53,7 @@ in
       ];
     in
     {
-      key = "modules/features/agents/codex/default.nix#homeManager.agent-codex";
+      key = __curPos.file + "#homeManager.agent-codex";
       imports = [
         hm.agents-base
         hm.agent-herdr

@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   flake.modules.homeManager.agent-skills-consumer = {
-    key = "modules/features/agents/skills/options.nix#homeManager.agent-skills-consumer";
+    key = __curPos.file + "#homeManager.agent-skills-consumer";
     options.dotfiles.agentSkillContributions = lib.mkOption {
       type = lib.types.listOf (
         lib.types.submodule {

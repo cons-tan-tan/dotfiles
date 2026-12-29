@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-browser = {
-    key = "modules/features/agents/browser/default.nix#homeManager.agent-browser";
+    key = __curPos.file + "#homeManager.agent-browser";
     imports = [
       ({ pkgs, ... }: {
         home.packages = [ pkgs.dotfilesPackages.agent-browser ];

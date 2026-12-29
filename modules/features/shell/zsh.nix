@@ -4,7 +4,7 @@
 }:
 {
   flake.modules.homeManager.shell-zsh = {
-    key = "modules/features/shell/zsh.nix#homeManager.shell-zsh";
+    key = __curPos.file + "#homeManager.shell-zsh";
     imports = [
       config.flake.modules.homeManager.shell-direnv
       config.flake.modules.homeManager.shell-starship

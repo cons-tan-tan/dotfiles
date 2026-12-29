@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.agent-slack = {
-    key = "modules/features/agents/slack/default.nix#homeManager.agent-slack";
+    key = __curPos.file + "#homeManager.agent-slack";
     imports = [
       ({ pkgs, ... }: {
         home.packages = [ pkgs.dotfilesPackages.agent-slack ];

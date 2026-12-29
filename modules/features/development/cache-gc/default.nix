@@ -10,7 +10,7 @@
       ];
     in
     {
-      key = "modules/features/development/cache-gc/default.nix#homeManager.development-cache-gc";
+      key = __curPos.file + "#homeManager.development-cache-gc";
 
       systemd.user.services.dev-cache-gc = {
         Unit.Description = "Prune old npm temporary files and unused uv cache entries";

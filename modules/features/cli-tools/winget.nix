@@ -55,7 +55,7 @@
       '';
     in
     {
-      key = "modules/features/cli-tools/winget.nix#homeManager.cli-tools-winget";
+      key = __curPos.file + "#homeManager.cli-tools-winget";
       config = lib.mkIf config.dotfiles.platform.windows.enable {
         dotfiles.windows.wingetEnabled = true;
         dotfiles.windows.deployments.winget = {

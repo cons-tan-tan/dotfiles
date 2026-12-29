@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.homeManager.development-default = {
-    key = "modules/features/development/default.nix#homeManager.development-default";
+    key = __curPos.file + "#homeManager.development-default";
     imports = [
       config.flake.modules.homeManager.development-go
       config.flake.modules.homeManager.development-javascript

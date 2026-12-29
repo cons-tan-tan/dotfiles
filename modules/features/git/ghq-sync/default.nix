@@ -6,7 +6,7 @@ let
 in
 {
   flake.modules.homeManager.ghq-sync = {
-    key = "modules/features/git/ghq-sync/default.nix#homeManager.ghq-sync";
+    key = __curPos.file + "#homeManager.ghq-sync";
     dotfiles.cliTools = [
       {
         id = "ghq";
@@ -24,7 +24,7 @@ in
   };
 
   flake.modules.homeManager.ghq-sync-systemd = { lib, pkgs, ... }: {
-    key = "modules/features/git/ghq-sync/default.nix#homeManager.ghq-sync-systemd";
+    key = __curPos.file + "#homeManager.ghq-sync-systemd";
     imports = [ ghqSync ];
 
     systemd.user.services.ghq-fetch = {
@@ -61,7 +61,7 @@ in
       ...
     }:
     {
-      key = "modules/features/git/ghq-sync/default.nix#homeManager.ghq-sync-launchd";
+      key = __curPos.file + "#homeManager.ghq-sync-launchd";
       imports = [ ghqSync ];
 
       launchd.agents.ghq-fetch = {

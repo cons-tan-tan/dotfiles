@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.editors-zed = {
-    key = "modules/features/editors/zed.nix#homeManager.editors-zed";
+    key = __curPos.file + "#homeManager.editors-zed";
     imports = [
       (
         { lib, pkgs, ... }:

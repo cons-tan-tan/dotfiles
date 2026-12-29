@@ -2,7 +2,7 @@
   flake.modules.homeManager.development-mozuku =
     { pkgs, ... }:
     {
-      key = "modules/features/development/mozuku/default.nix#homeManager.development-mozuku";
+      key = __curPos.file + "#homeManager.development-mozuku";
 
       home.packages = [ pkgs.mozuku-lsp ];
     };

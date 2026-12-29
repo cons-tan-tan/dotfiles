@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.nix-registry = { config, ... }: {
-    key = "modules/features/nix/registry.nix#homeManager.nix-registry";
+    key = __curPos.file + "#homeManager.nix-registry";
 
     nix.registry.dotfiles = {
       from = {

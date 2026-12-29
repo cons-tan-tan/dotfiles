@@ -66,7 +66,7 @@ in
     flake.modules.homeManager.ci-tools =
       { pkgs, ... }:
       {
-        key = "modules/features/ci/default.nix#homeManager.ci-tools";
+        key = __curPos.file + "#homeManager.ci-tools";
 
         home.packages = [
           pkgs.pinact

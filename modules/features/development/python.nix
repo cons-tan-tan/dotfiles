@@ -2,7 +2,7 @@
   flake.modules.homeManager.development-python =
     { pkgs, ... }:
     {
-      key = "modules/features/development/python.nix#homeManager.development-python";
+      key = __curPos.file + "#homeManager.development-python";
 
       home.packages = [
         pkgs.uv

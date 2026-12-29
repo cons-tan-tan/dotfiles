@@ -2,7 +2,7 @@
   flake.modules.homeManager.media-ffmpeg =
     { pkgs, ... }:
     {
-      key = "modules/features/media/ffmpeg/default.nix#homeManager.media-ffmpeg";
+      key = __curPos.file + "#homeManager.media-ffmpeg";
 
       home.packages = [ pkgs.ffmpeg ];
     };

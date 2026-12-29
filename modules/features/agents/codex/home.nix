@@ -101,7 +101,7 @@
       '';
     in
     {
-      key = "modules/features/agents/codex/home.nix#homeManager.agent-codex";
+      key = __curPos.file + "#homeManager.agent-codex";
 
       home.packages = [
         codex

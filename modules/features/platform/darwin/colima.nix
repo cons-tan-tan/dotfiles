@@ -1,6 +1,6 @@
 _: {
   flake.modules.homeManager.platform-darwin = { config, pkgs, ... }: {
-    key = "modules/features/platform/darwin/colima.nix#homeManager.platform-darwin";
+    key = __curPos.file + "#homeManager.platform-darwin";
 
     home.packages = [ pkgs.docker-client ];
 

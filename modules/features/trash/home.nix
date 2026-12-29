@@ -15,7 +15,7 @@
       };
     in
     {
-      key = "modules/features/trash/home.nix#homeManager.trash";
+      key = __curPos.file + "#homeManager.trash";
 
       home.packages = [ pkgs.trash-cli ];
 

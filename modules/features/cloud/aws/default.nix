@@ -16,7 +16,7 @@
       };
     in
     {
-      key = "modules/features/cloud/aws/default.nix#homeManager.cloud-aws";
+      key = __curPos.file + "#homeManager.cloud-aws";
 
       home.packages = [ pkgs.awscli2 ];
 

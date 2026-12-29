@@ -1,7 +1,7 @@
 { config, ... }:
 {
   flake.modules.nixos.security-oo7-dpapi = {
-    key = "modules/features/security/oo7/default.nix#nixos.security-oo7-dpapi";
+    key = __curPos.file + "#nixos.security-oo7-dpapi";
     imports = [
       config.flake.modules.nixos.security-dpapi
       (

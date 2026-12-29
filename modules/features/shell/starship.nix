@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.shell-starship = {
-    key = "modules/features/shell/starship.nix#homeManager.shell-starship";
+    key = __curPos.file + "#homeManager.shell-starship";
     imports = [
       {
         programs.starship = {

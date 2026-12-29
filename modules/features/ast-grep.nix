@@ -4,7 +4,7 @@
 }:
 {
   flake.modules.homeManager.ast-grep = {
-    key = "modules/features/ast-grep.nix#homeManager.ast-grep";
+    key = __curPos.file + "#homeManager.ast-grep";
     dotfiles.cliTools = [
       {
         id = "ast-grep";

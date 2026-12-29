@@ -2,7 +2,7 @@ _: {
   flake.modules.darwin.platform-sleepctl =
     { config, pkgs, ... }:
     {
-      key = "modules/features/platform/darwin/sleepctl/default.nix#darwin.platform-sleepctl";
+      key = __curPos.file + "#darwin.platform-sleepctl";
 
       launchd.daemons.sleepctld.serviceConfig = {
         ProgramArguments = [
@@ -20,7 +20,7 @@ _: {
     };
 
   flake.modules.homeManager.platform-sleepctl = { pkgs, ... }: {
-    key = "modules/features/platform/darwin/sleepctl/default.nix#homeManager.platform-sleepctl";
+    key = __curPos.file + "#homeManager.platform-sleepctl";
 
     home.packages = [ pkgs.dotfilesPackages.sleepctl ];
   };
