@@ -58,8 +58,12 @@ else
   done
 fi
 
+worktree_status() {
+  git -C "$1" status --porcelain --untracked-files=normal
+}
+
 repo_root=$(git rev-parse --show-toplevel)
-repo_status=$(git -C "$repo_root" status --short)
+repo_status=$(worktree_status "$repo_root")
 if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
@@ -83,7 +87,7 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
   done
 
   if $check; then
-    clone_status=$(git status --short)
+    clone_status=$(worktree_status .)
     [[ -n $clone_status ]] || exit 0
 
     printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
@@ -98,7 +102,7 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
     exit 1
   fi
 
-  git diff --binary HEAD -- >"$patch_file"
+  git diff --binary --default-prefix --no-color --no-ext-diff --no-textconv HEAD -- >"$patch_file"
 )
 
 if $check || [[ ! -s $patch_file ]]; then

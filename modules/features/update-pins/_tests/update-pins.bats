@@ -6,6 +6,7 @@ source "$DOTFILES_TEST_REPO_ROOT/modules/features/checks/_interface/bats/test-he
 setup() {
   require_nix_fixture UPDATE_PINS_TEST_BIN 'packaged update-pins runner'
   init_test_repo "$BATS_TEST_TMPDIR/repo"
+  export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig"
   cd "$BATS_TEST_TMPDIR/repo" || return
   printf 'baseline\n' >managed-pin
   git add -- managed-pin
@@ -49,6 +50,15 @@ setup() {
   [ ! -s "$UPDATE_PINS_TEST_LOG" ]
 }
 
+@test "runner refuses untracked files even when Git hides them" {
+  git config --global status.showUntrackedFiles no
+  touch untracked
+  run "$UPDATE_PINS_TEST_BIN" alpha
+  [ "$status" -eq 2 ]
+  [ "$output" = "update-pins: updating requires a clean worktree" ]
+  [ ! -s "$UPDATE_PINS_TEST_LOG" ]
+}
+
 @test "runner updates every target in stable name order and preserves argument boundaries" {
   run "$UPDATE_PINS_TEST_BIN"
   [ "$status" -eq 0 ]
@@ -65,11 +75,13 @@ setup() {
   [ "$(<"$UPDATE_PINS_TEST_LOG")" = "alpha:fixed" ]
 }
 
-@test "normal mode applies a successful update" {
+@test "normal mode applies an update even with forced colors and disabled diff prefixes" {
+  git config --global color.ui always
+  git config --global diff.noprefix true
   export UPDATE_PINS_TEST_TOUCH=alpha
   run "$UPDATE_PINS_TEST_BIN" alpha
   [ "$status" -eq 0 ]
-  [ "$(<managed-pin)" = changed ]
+  printf 'changed\n' | cmp - managed-pin
 }
 
 @test "check mode isolates the clone from caller Git paths" {
