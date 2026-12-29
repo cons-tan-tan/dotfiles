@@ -36,7 +36,13 @@ impl HookInput {
                 "hook input exceeds {MAX_INPUT_BYTES} bytes"
             )));
         }
-        let input: Self = serde_json::from_slice(&bytes)?;
+        let input: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            GuardError::HookInput(format!(
+                "JSON error at line {} column {}",
+                error.line(),
+                error.column()
+            ))
+        })?;
         input.validate()?;
         Ok(input)
     }
@@ -148,38 +154,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn invalid_hook_json_reports_only_the_location() {
+        let error = HookInput::read(br#""private""#.as_slice()).unwrap_err();
+        assert!(matches!(
+            error,
+            GuardError::HookInput(detail) if detail == "JSON error at line 1 column 9"
+        ));
+    }
+
+    #[test]
     fn safe_output_is_an_empty_object() {
         assert_eq!(safe_output(), "{}");
     }
 
     #[test]
-    fn deny_output_uses_the_supported_pre_tool_use_shape() {
+    fn deny_output_preserves_the_reason_text() {
         let output: Value = serde_json::from_str(&deny_output("blocked")).unwrap();
-        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(
             output["hookSpecificOutput"]["permissionDecisionReason"],
             "blocked"
         );
-        assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
     }
 
     #[test]
-    fn context_output_adds_guidance_without_a_permission_decision() {
-        let output: Value = serde_json::from_str(&context_output("Use trash.")).unwrap();
+    fn bounded_reason_truncates_at_the_character_limit() {
+        let limit = "界".repeat(MAX_REASON_CHARS);
+        assert_eq!(bounded_reason(&limit), limit);
+        assert_eq!(bounded_reason(&format!("{limit}界")), format!("{limit}..."));
+    }
+
+    #[test]
+    fn bounded_reason_falls_back_for_empty_input() {
         assert_eq!(
-            output["hookSpecificOutput"]["additionalContext"],
-            "Use trash."
-        );
-        assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
-        assert!(
-            output["hookSpecificOutput"]
-                .get("permissionDecision")
-                .is_none()
-        );
-        assert!(
-            output["hookSpecificOutput"]
-                .get("permissionDecisionReason")
-                .is_none()
+            bounded_reason(""),
+            "The shared command policy denied this command without a detailed reason."
         );
     }
 }

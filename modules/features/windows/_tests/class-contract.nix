@@ -77,6 +77,7 @@ let
         );
   };
   claudeSettingsSource = deploymentSource referenceConfig "claude" ".claude/settings.json";
+  sharedClaudePermissions = referenceConfig.dotfiles.claude.settings.permissions;
   gitConfigSource = deploymentSource referenceConfig "git" ".gitconfig";
   gitCommitTemplateSource = deploymentSource referenceConfig "git" ".gitconfig.d/commit-template";
   gitIgnoreSource = deploymentSource referenceConfig "git" ".config/git/ignore";
@@ -124,9 +125,9 @@ pkgs.runCommand "windows-class-contract"
       ;
   }
   ''
-    jq --exit-status '
+    jq --exit-status --argjson sharedPermissions ${lib.escapeShellArg (builtins.toJSON sharedClaudePermissions)} '
       ((.permissions.allow // []) | all(startswith("Bash(") | not))
-      and ((.permissions | has("deny")) | not)
+      and .permissions == $sharedPermissions
     ' "$claudeSettingsSource" >/dev/null
 
     rg --fixed-strings 'signingkey = "6250E02A31E09AFE"' "$gitConfigSource"

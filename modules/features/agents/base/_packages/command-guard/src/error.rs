@@ -8,10 +8,10 @@ pub enum GuardError {
         source: std::io::Error,
     },
     #[error("invalid policy JSON: {0}")]
-    PolicyJson(#[from] serde_json::Error),
+    PolicyJson(#[source] serde_json::Error),
     #[error("invalid command guard policy: {0}")]
     Policy(String),
-    #[error("failed to initialize shell parser: {0}")]
+    #[error("{0}")]
     Parser(String),
     #[error("failed to load Shellfirm catalog: {0}")]
     Shellfirm(String),

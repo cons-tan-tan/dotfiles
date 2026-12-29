@@ -126,11 +126,17 @@ pub fn assess(input: &HookInput, policy: &ValidatedPolicy) -> Decision {
         Ok(findings) => Decision::Context {
             additional_context: render_findings(&findings, FindingKind::Context),
         },
-        Err(error) => Decision::Deny {
-            reason: bounded_reason(&format!(
-                "The shared command policy could not safely analyze this command: {error}. Rewrite it as a simpler static command and try again."
-            )),
-        },
+        Err(error) => {
+            let detail = match error {
+                GuardError::Policy(detail) => detail,
+                other => other.to_string(),
+            };
+            Decision::Deny {
+                reason: bounded_reason(&format!(
+                    "The shared command policy could not safely analyze this command: {detail}"
+                )),
+            }
+        }
     }
 }
 

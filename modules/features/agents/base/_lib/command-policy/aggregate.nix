@@ -49,6 +49,11 @@ let
   leavesByEntry = map (entry: ownedLeaves entry.owner [ ] entry.policy) checked;
   ownership = builtins.concatLists leavesByEntry;
   duplicateOwners = duplicates owners;
+  # A prefix and its descendants agree at any index present in every path.
+  # Single-component leaves can reach aggregation before schema validation.
+  keyIndex = if builtins.all (leaf: builtins.length leaf.path >= 2) ownership then 1 else 0;
+  key = leaf: builtins.elemAt leaf.path keyIndex;
+  candidates = builtins.groupBy key ownership;
   inherit (lib.lists) hasPrefix;
   conflicts = lib.concatMap (
     left:
@@ -64,7 +69,7 @@ let
         builtins.filter (
           right:
           left.owner < right.owner && (hasPrefix left.path right.path || hasPrefix right.path left.path)
-        ) ownership
+        ) candidates.${key left}
       )
   ) ownership;
   formatConflict =

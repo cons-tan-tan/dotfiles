@@ -49,9 +49,7 @@ fn main() -> ExitCode {
                 Ok(Decision::Deny { reason }) => println!("{}", deny_output(&reason)),
                 Err(error) => println!(
                     "{}",
-                    deny_output(&format!(
-                        "The shared command policy failed closed: {error}. Retry with a simpler static command."
-                    ))
+                    deny_output(&format!("The shared command policy failed closed: {error}"))
                 ),
             }
             ExitCode::SUCCESS
