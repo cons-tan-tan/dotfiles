@@ -34,9 +34,23 @@ before=$(codex_config_identity)
 "$config_helper" merge "$config_path" "$merge_payload" "$candidate"
 taplo check "$candidate"
 taplo check --schema "file://$config_schema" "$candidate"
+
+# New files and symlinks still need to be published as regular files.
+cmp_status=1
+if [[ ! -L $config_path && -f $config_path ]]; then
+  cmp_status=0
+  cmp -s -- "$config_path" "$candidate" || cmp_status=$?
+  if ((cmp_status > 1)); then
+    echo "codex-config-reconcile: cannot compare config with candidate" >&2
+    exit "$cmp_status"
+  fi
+fi
+
 after=$(codex_config_identity)
 if [[ $before != "$after" ]]; then
   echo "codex-config-reconcile: config changed during reconciliation" >&2
   exit 1
 fi
-mv -fT -- "$candidate" "$config_path"
+if ((cmp_status == 1)); then
+  mv -fT -- "$candidate" "$config_path"
+fi

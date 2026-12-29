@@ -55,12 +55,30 @@ run_reconcile() {
   cp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
 
   mv "$BATS_TEST_TMPDIR/initial.toml" "$TARGET"
-  for _ in 1 2; do
+  for pass in 1 2; do
+    if ((pass == 2)); then
+      ln "$TARGET" "$BATS_TEST_TMPDIR/linked.toml"
+    fi
     run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
     [ "$status" -eq 0 ]
     cmp "$TARGET" "$BATS_TEST_TMPDIR/runtime.toml"
     [ "$(file_mode "$TARGET")" = 640 ]
   done
+  [[ $TARGET -ef "$BATS_TEST_TMPDIR/linked.toml" ]]
+  assert_cleaned_up
+}
+
+@test "an unchanged symlink is still replaced by a regular config" {
+  local source="$BATS_TEST_TMPDIR/source.toml"
+  run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  [ "$status" -eq 0 ]
+  mv "$TARGET" "$source"
+  ln -s "$source" "$TARGET"
+
+  run_reconcile --payload "$CODEX_HOOK_STATE_TEST_PAYLOAD"
+  [ "$status" -eq 0 ]
+  [[ -f $TARGET && ! -L $TARGET ]]
+  cmp "$source" "$TARGET"
   assert_cleaned_up
 }
 

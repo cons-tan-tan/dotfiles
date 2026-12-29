@@ -4,6 +4,7 @@
   codex,
   codexSchema,
   coreutils,
+  diffutils,
   hooksJson,
   hooksJsonPath,
   lib,
@@ -36,6 +37,7 @@ let
     name = "codex-config-reconcile";
     runtimeInputs = [
       coreutils
+      diffutils
       taplo
     ];
     text = ''
