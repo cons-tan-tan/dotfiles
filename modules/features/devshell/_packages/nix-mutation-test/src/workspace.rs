@@ -265,6 +265,8 @@ fn copy_to_new_directory(source: &Path, destination: &Path) -> Result<(), String
         .map_err(|error| format!("could not initialize temporary workspace: {error}"))?;
     let status = Command::new("rsync")
         .arg("--archive")
+        // Reset and cleanup need write access to copied directories to unlink their contents.
+        .arg("--chmod=Du+w")
         .arg(source.join("."))
         .arg(destination.join("."))
         .status()

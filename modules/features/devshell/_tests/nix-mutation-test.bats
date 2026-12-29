@@ -114,6 +114,31 @@ run_mutation_test() {
   [ "$(<"$TEST_ROOT/target.nix")" = '(1 == 1) && (2 == 2)' ]
 }
 
+@test "reset and cleanup handle a nonempty read-only directory" {
+  write_target true
+  local vendor=$TEST_ROOT/vendor
+  local runner_tmp=$BATS_TEST_TMPDIR/runner
+  mkdir "$runner_tmp" "$vendor"
+  printf '%s\n' keep >"$vendor/data"
+  chmod 444 "$vendor/data"
+  chmod 555 "$vendor"
+
+  TMPDIR="$runner_tmp" run_mutation_test \
+    --operator boolean \
+    --test-command '[[ $(<vendor/data) == keep && ( $NIX_MUTATION_ID == baseline || $(<target.nix) == false ) ]]'
+
+  local vendor_mode
+  vendor_mode=$(file_mode "$vendor")
+  chmod u+w "$vendor"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"MUTANT 1/1 survived boolean-true target.nix:1:1"* ]]
+  [ "$vendor_mode" = 555 ]
+  [ "$(file_mode "$vendor/data")" = 444 ]
+  printf '%s\n' keep | cmp - "$vendor/data"
+  printf '%s\n' true | cmp - "$TEST_ROOT/target.nix"
+  rmdir "$runner_tmp"
+}
+
 @test "reset breaks a baseline hard link before mutating the target" {
   write_target true
   export TMPDIR="$BATS_TEST_TMPDIR"
