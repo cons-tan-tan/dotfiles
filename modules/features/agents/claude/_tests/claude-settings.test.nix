@@ -85,21 +85,91 @@ in
     };
   };
 
-  testWindowsRetainsBasePermissionsWithoutACommandPolicy =
+  testCommandPermissionsExtendOnlyTheirSharedLists =
     let
       permissions = {
         allow = [ "WebSearch" ];
         deny = [ "Read(.env)" ];
         ask = [ "Write(*)" ];
+        defaultMode = "plan";
       };
-      windows = import ../_lib/settings.nix {
-        inherit lib;
-        settings = { inherit permissions; };
+      withPolicy =
+        commandPolicy:
+        import ../_lib/settings.nix {
+          inherit lib commandPolicy;
+          settings = { inherit permissions; };
+        };
+      extend =
+        additions: ((withPolicy { mkClaudePermissions = _: additions; }).mkSettings { }).permissions;
+    in
+    {
+      expr = {
+        windows = ((withPolicy null).mkSettings { forWindows = true; }).permissions;
+        empty = extend {
+          allow = [ ];
+          deny = [ ];
+        };
+        added = extend {
+          allow = [ "Bash(ax *)" ];
+          deny = [ "Bash(rm *)" ];
+          ask = [ "Bash(git *)" ];
+        };
+      };
+      expected = {
+        windows = permissions;
+        empty = permissions;
+        added = permissions // {
+          allow = permissions.allow ++ [ "Bash(ax *)" ];
+          deny = permissions.deny ++ [ "Bash(rm *)" ];
+          ask = permissions.ask ++ [ "Bash(git *)" ];
+        };
+      };
+    };
+
+  testGeneratedHooksPrecedeSharedHandlersAndKeepOtherEvents =
+    let
+      handler = command: {
+        hooks = [
+          {
+            type = "command";
+            inherit command;
+            timeout = 10;
+          }
+        ];
+      };
+      shared = lib.genAttrs [ "Stop" "PreToolUse" "SessionStart" "UserPromptSubmit" ] (event: [
+        (handler "shared ${event}")
+      ]);
+      fixture = import ../_lib/settings.nix {
+        inherit lib commandPolicy;
+        settings.hooks = shared;
+      };
+      hooksFor = options: (fixture.mkSettings ({ guardCommand = "guard"; } // options)).hooks;
+      resumeHook = event: "resume ${event}";
+      guarded = shared // {
+        PreToolUse = [ ((handler "guard") // { matcher = "Bash"; }) ] ++ shared.PreToolUse;
       };
     in
     {
-      expr = (windows.mkSettings { forWindows = true; }).permissions;
-      expected = permissions;
+      expr = {
+        posix = hooksFor { };
+        wsl = hooksFor {
+          inherit resumeHook;
+          wslUserProfile = "/mnt/c/Users/test-user";
+        };
+        windows = hooksFor {
+          inherit resumeHook;
+          forWindows = true;
+        };
+      };
+      expected = {
+        posix = guarded;
+        wsl = guarded // {
+          SessionStart = [ (handler "resume SessionStart") ] ++ shared.SessionStart;
+          UserPromptSubmit = [ (handler "resume UserPromptSubmit") ] ++ shared.UserPromptSubmit;
+        };
+        windows = shared;
+      };
     };
 
   testGuardHookIsPosixOnlyAndKeepsTheExactCommand = {
