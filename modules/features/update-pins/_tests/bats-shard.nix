@@ -5,7 +5,7 @@ let
     text = ''
       printf 'alpha:%s\n' "$*" >>"''${UPDATE_PINS_TEST_LOG:?}"
       if [[ -n ''${UPDATE_PINS_TEST_REVISION:-} ]]; then
-        history=$(git rev-list HEAD)
+        history=$(git rev-list --all)
         tags=$(git tag --list)
         [[ $history == "$UPDATE_PINS_TEST_REVISION" && -z $tags ]]
       fi
