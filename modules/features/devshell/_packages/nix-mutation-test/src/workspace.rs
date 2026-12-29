@@ -28,7 +28,7 @@ pub struct TestOutput {
 }
 
 pub struct Workspace {
-    _temporary: TempDir,
+    temporary: TempDir,
     snapshot: PathBuf,
     work: PathBuf,
     git_local_vars: String,
@@ -61,7 +61,7 @@ impl Workspace {
         }
 
         let workspace = Self {
-            _temporary: temporary,
+            temporary,
             snapshot: temporary_path.join("snapshot"),
             work: temporary_path.join("work"),
             git_local_vars: String::from_utf8(vars.stdout)
@@ -139,6 +139,7 @@ impl Workspace {
         let mut command_process = self.bash(command);
         command_process
             .current_dir(&self.work)
+            .env("GIT_CEILING_DIRECTORIES", self.temporary.path())
             .env("NIX_MUTATION_ID", mutation_id)
             .env("NIX_MUTATION_KIND", mutation_kind)
             .env("NIX_MUTATION_TARGET", target)

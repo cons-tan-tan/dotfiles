@@ -131,6 +131,19 @@ run_mutation_test() {
   [ "$(<"$TEST_ROOT/target.nix")" = true ]
 }
 
+@test "a plain root stays outside Git when the temporary directory is in another checkout" {
+  local outer="$BATS_TEST_TMPDIR/outer"
+  init_test_repo "$outer"
+  write_target true
+
+  TMPDIR="$outer" run_mutation_test \
+    --operator boolean \
+    --test-command '! git rev-parse --is-inside-work-tree'
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"SUMMARY total=1 killed=0 survived=1 invalid=0 timeout=0"* ]]
+}
+
 @test "reset restores equal-size mutations even when their timestamps match the source" {
   write_target '(1 == 1) && (2 == 2)'
 
