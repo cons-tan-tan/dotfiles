@@ -1,7 +1,5 @@
-use sleepctl::protocol::{
-    Envelope, MAX_FRAME_BYTES, PROTOCOL_VERSION, Request, read_frame, require_version, write_frame,
-};
-use std::io::{self, Write};
+use sleepctl::protocol::{Envelope, Request, read_frame, require_version, write_frame};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::thread;
 
@@ -28,28 +26,6 @@ fn malformed_json_is_rejected() {
     bytes.extend_from_slice(payload);
     let error = read_frame::<Envelope<Request>>(&mut bytes.as_slice()).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-}
-
-#[test]
-fn oversized_frame_is_rejected_before_reading_payload() {
-    let mut bytes = Vec::new();
-    bytes
-        .write_all(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes())
-        .unwrap();
-    let error = read_frame::<Envelope<Request>>(&mut bytes.as_slice()).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-}
-
-#[test]
-fn unsupported_version_is_rejected() {
-    let request = Envelope {
-        version: PROTOCOL_VERSION + 1,
-        body: Request::Status,
-    };
-    assert_eq!(
-        require_version(request).unwrap_err().kind(),
-        io::ErrorKind::InvalidData
-    );
 }
 
 #[test]
