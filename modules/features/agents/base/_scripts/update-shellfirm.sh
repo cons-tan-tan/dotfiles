@@ -26,7 +26,15 @@ cp -R "$source_path" "$work_dir/source"
 chmod -R u+w "$work_dir/source"
 patch --directory="$work_dir/source" --strip=1 --input="$repo_root/$package_dir/ratatui-0.30.patch"
 cp "$package_lock" "$work_dir/source/Cargo.lock"
-cargo update --manifest-path "$work_dir/source/Cargo.toml"
+source_manifest="$work_dir/source/Cargo.toml"
+cargo update --manifest-path "$source_manifest"
+if ! cargo metadata --locked --offline --no-deps --format-version 1 --manifest-path "$source_manifest" |
+  jq -e --arg version "$version" '
+    [.packages[] | select(.name == "shellfirm" and .source == null) | .version] == [$version]
+  ' >/dev/null; then
+  printf 'shellfirm: expected one local shellfirm package at version %s\n' "$version" >&2
+  exit 1
+fi
 cp "$work_dir/source/Cargo.lock" "$package_lock"
 
 # nix-update builds the candidate package, so its repository-owned lockfile
