@@ -29,8 +29,7 @@ fn reconcile_target(
     validate(baseline)?;
 
     let lock = TargetLock::acquire(target_path)?;
-    let current_bytes = lock.read()?;
-    let current = utf8(&current_bytes, "target")?;
+    let current = utf8(lock.current(), "target")?;
     let desired = reconcile(baseline, current, managed_sections)?;
     lock.publish(desired.as_bytes())?;
     Ok(0)

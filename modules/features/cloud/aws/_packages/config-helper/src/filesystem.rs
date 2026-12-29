@@ -9,9 +9,15 @@ use crate::error::{AppError, Result};
 
 pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
+struct Snapshot {
+    bytes: Vec<u8>,
+    mode: Option<u32>,
+}
+
 pub struct TargetLock {
     target: PathBuf,
     directory: PathBuf,
+    current: Snapshot,
     _lock: File,
 }
 
@@ -72,38 +78,36 @@ impl TargetLock {
         lock.lock()
             .map_err(|error| AppError::io("lock", &lock_path, error))?;
         validate_target(&target)?;
+        let current = read_regular_file(&target, true)?;
 
         Ok(Self {
             target,
             directory,
+            current,
             _lock: lock,
         })
     }
 
-    pub fn read(&self) -> Result<Vec<u8>> {
-        read_regular_file(&self.target, true)
+    pub fn current(&self) -> &[u8] {
+        &self.current.bytes
     }
 
-    pub fn publish(&self, content: &[u8]) -> Result<bool> {
+    pub fn publish(self, content: &[u8]) -> Result<bool> {
         if content.len() as u64 > MAX_CONFIG_BYTES {
             return Err(AppError::new(format!(
                 "aws-config-helper: completed config exceeds {MAX_CONFIG_BYTES} bytes"
             )));
         }
-        let current = self.read()?;
-        let private_mode = fs::symlink_metadata(&self.target)
-            .ok()
-            .is_some_and(|metadata| metadata.mode() & 0o777 == 0o600);
-        if current == content && private_mode {
+        if self.current.bytes == content && self.current.mode == Some(0o600) {
             return Ok(false);
         }
-        atomic_replace_with_hook(&self.target, &self.directory, content, |_| Ok(()))?;
+        atomic_replace_with_hook(&self, content, |_| Ok(()))?;
         Ok(true)
     }
 }
 
 pub fn read_required(path: &Path) -> Result<Vec<u8>> {
-    read_regular_file(path, false)
+    Ok(read_regular_file(path, false)?.bytes)
 }
 
 fn parent_or_current(path: &Path) -> &Path {
@@ -182,15 +186,18 @@ fn validate_target(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_regular_file(path: &Path, allow_missing: bool) -> Result<Vec<u8>> {
+fn read_regular_file(path: &Path, allow_missing: bool) -> Result<Snapshot> {
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => file,
         Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
+            return Ok(Snapshot {
+                bytes: Vec::new(),
+                mode: None,
+            });
         }
         Err(error) => return Err(AppError::io("open", path, error)),
     };
@@ -219,7 +226,10 @@ fn read_regular_file(path: &Path, allow_missing: bool) -> Result<Vec<u8>> {
             path.display()
         )));
     }
-    Ok(bytes)
+    Ok(Snapshot {
+        bytes,
+        mode: Some(metadata.mode() & 0o777),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -230,15 +240,12 @@ enum PublishStage {
     DirectorySync,
 }
 
-fn atomic_replace_with_hook<F>(
-    target: &Path,
-    directory: &Path,
-    content: &[u8],
-    mut before: F,
-) -> Result<()>
+fn atomic_replace_with_hook<F>(lock: &TargetLock, content: &[u8], mut before: F) -> Result<()>
 where
     F: FnMut(PublishStage) -> io::Result<()>,
 {
+    let target = &lock.target;
+    let directory = &lock.directory;
     let mut temporary = Builder::new()
         .prefix(".aws-config-helper.tmp.")
         .tempfile_in(directory)
@@ -260,6 +267,15 @@ where
         .map_err(|error| AppError::io("sync", temporary.path(), error))?;
     before(PublishStage::Rename)
         .map_err(|error| AppError::io("prepare rename to", target, error))?;
+    // External AWS clients do not take our lock. Recheck just before publishing.
+    validate_target(target)?;
+    let latest = read_regular_file(target, true)?;
+    if latest.mode.is_some() != lock.current.mode.is_some() || latest.bytes != lock.current.bytes {
+        return Err(AppError::new(format!(
+            "aws-config-helper: target changed during reconciliation: {}",
+            target.display()
+        )));
+    }
     temporary
         .persist(target)
         .map_err(|error| AppError::io("rename to", target, error.error))?;
@@ -298,11 +314,12 @@ mod tests {
         fs::write(&target, b"old").unwrap();
 
         let lock = TargetLock::acquire(&target).unwrap();
-        assert_eq!(lock.read().unwrap(), b"old");
+        assert_eq!(lock.current(), b"old");
         assert!(lock.publish(b"new").unwrap());
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
         let inode = fs::metadata(&target).unwrap().ino();
+        let lock = TargetLock::acquire(&target).unwrap();
         assert!(!lock.publish(b"new").unwrap());
         assert_eq!(fs::metadata(&target).unwrap().ino(), inode);
     }
@@ -364,6 +381,57 @@ mod tests {
         assert!(!directory.join(".aws-config-helper.lock").exists());
     }
 
+    fn assert_no_temporary_files(directory: &Path) {
+        assert!(fs::read_dir(directory).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".aws-config-helper.tmp.")
+        }));
+    }
+
+    #[test]
+    fn concurrent_edits_removals_and_creations_abort_publication() {
+        for (initial, external) in [
+            (Some("old"), Some("external")),
+            (Some(""), None),
+            (None, Some("")),
+        ] {
+            let work = tempdir().unwrap();
+            let target = work.path().join("config");
+            if let Some(value) = initial {
+                fs::write(&target, value).unwrap();
+            }
+            let lock = TargetLock::acquire(&target).unwrap();
+
+            let error = atomic_replace_with_hook(&lock, b"new", |stage| {
+                if stage == PublishStage::Rename {
+                    match external {
+                        Some(value) => fs::write(&target, value)?,
+                        None => fs::remove_file(&target)?,
+                    }
+                }
+                Ok(())
+            })
+            .unwrap_err();
+
+            assert!(!error.is_committed());
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "aws-config-helper: target changed during reconciliation: {}",
+                    lock.target.display()
+                )
+            );
+            match external {
+                Some(value) => assert_eq!(fs::read_to_string(&target).unwrap(), value),
+                None => assert!(!target.try_exists().unwrap()),
+            }
+            assert_no_temporary_files(work.path());
+        }
+    }
+
     #[test]
     fn failures_before_rename_preserve_the_target_and_clean_up() {
         for stage in [
@@ -374,8 +442,9 @@ mod tests {
             let work = tempdir().unwrap();
             let target = work.path().join("config");
             fs::write(&target, b"old").unwrap();
+            let lock = TargetLock::acquire(&target).unwrap();
 
-            let result = atomic_replace_with_hook(&target, work.path(), b"new", |current| {
+            let result = atomic_replace_with_hook(&lock, b"new", |current| {
                 if current == stage {
                     Err(io::Error::other("injected failure"))
                 } else {
@@ -386,13 +455,7 @@ mod tests {
             assert!(result.is_err());
             assert!(!result.unwrap_err().is_committed());
             assert_eq!(fs::read(&target).unwrap(), b"old");
-            assert!(fs::read_dir(work.path()).unwrap().all(|entry| {
-                !entry
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(".aws-config-helper.tmp.")
-            }));
+            assert_no_temporary_files(work.path());
         }
     }
 
@@ -401,8 +464,9 @@ mod tests {
         let work = tempdir().unwrap();
         let target = work.path().join("config");
         fs::write(&target, b"old").unwrap();
+        let lock = TargetLock::acquire(&target).unwrap();
 
-        let error = atomic_replace_with_hook(&target, work.path(), b"new", |current| {
+        let error = atomic_replace_with_hook(&lock, b"new", |current| {
             if current == PublishStage::DirectorySync {
                 Err(io::Error::other("injected failure"))
             } else {
