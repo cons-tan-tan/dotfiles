@@ -44,18 +44,25 @@ pub struct HookSpec {
     pub timeout_sec: u64,
 }
 
+pub fn validated_hook_source(path: &Path) -> Result<&str> {
+    match path.to_str() {
+        Some("") => Err(AppError::new(
+            "agent-config-helper: hooks path must not be empty",
+        )),
+        Some(source) => Ok(source),
+        None => Err(AppError::new(
+            "agent-config-helper: hooks path is not valid UTF-8",
+        )),
+    }
+}
+
 pub fn build_payload_for_specs(
     hooks_list: &HooksListResponse,
     specs: &[HookSpec],
     hooks_json_path: &Path,
 ) -> Result<Value> {
     validate_specs(specs)?;
-    let hooks_json_path = hooks_json_path.to_str().ok_or_else(|| {
-        AppError::new(format!(
-            "agent-config-helper: hooks.json path is not valid UTF-8: {}",
-            hooks_json_path.display()
-        ))
-    })?;
+    let hooks_json_path = validated_hook_source(hooks_json_path)?;
     let mut state = Map::new();
     for spec in specs {
         let matching = hooks_list

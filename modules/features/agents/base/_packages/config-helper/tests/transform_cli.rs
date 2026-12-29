@@ -311,6 +311,62 @@ fn invalid_manifests_fail_before_reading_hooks_or_starting_codex() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn invalid_hook_paths_fail_before_starting_codex_or_rekeying() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let codex = directory.path().join("missing-codex");
+    let manifest = write_json(
+        &directory,
+        "manifest.json",
+        &json!([{
+            "eventName": "sessionStart",
+            "handlerType": "command",
+            "command": "fixture",
+            "timeoutSec": 10
+        }]),
+    );
+    let generate = |hooks: &OsStr, cwd: &OsStr| {
+        helper([
+            OsStr::new("generate-managed-hook-state"),
+            OsStr::new("--manifest"),
+            path(&manifest),
+            OsStr::new("--codex-bin"),
+            path(&codex),
+            OsStr::new("--hooks-json-path"),
+            hooks,
+            OsStr::new("--cwd"),
+            cwd,
+        ])
+    };
+    let state = write_json(&directory, "state.json", &json!({"session_start": {}}));
+    let empty = OsStr::new("");
+    let rekey = helper([
+        OsStr::new("codex"),
+        OsStr::new("rekey-hook-state"),
+        OsStr::new("--hooks-path"),
+        empty,
+        path(&state),
+    ]);
+    let invalid = OsStr::from_bytes(b"must-not-leak\xff");
+    let valid = OsStr::new("path: with spaces");
+    for (output, expected) in [
+        (generate(valid, invalid), "cwd is not valid UTF-8"),
+        (generate(invalid, valid), "hooks path is not valid UTF-8"),
+        (generate(empty, valid), "hooks path must not be empty"),
+        (rekey, "hooks path must not be empty"),
+    ] {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!("agent-config-helper: {expected}\n")
+        );
+    }
+}
+
 #[test]
 fn malformed_json_diagnostic_does_not_echo_input_contents() {
     let directory = tempfile::tempdir().unwrap();

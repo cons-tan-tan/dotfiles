@@ -52,6 +52,7 @@ fn run_main() -> Result<u8> {
             cwd,
         } => {
             let specs = read_hook_manifest(&manifest)?;
+            hook_state::validated_hook_source(&hooks_json_path)?;
             let response = app_server::fetch_hooks_list(&codex_bin, &cwd)?;
             hook_state::build_payload_for_specs(&response, &specs, &hooks_json_path)
         }
@@ -75,12 +76,7 @@ fn run_main() -> Result<u8> {
         }
         Command::CodexRekeyHookState { hooks_path, state } => {
             let state = read_json(&state, "Codex hook state")?;
-            let hooks_path = hooks_path.to_str().ok_or_else(|| {
-                AppError::new(format!(
-                    "agent-config-helper: hooks path is not valid UTF-8: {}",
-                    hooks_path.display()
-                ))
-            })?;
+            let hooks_path = hook_state::validated_hook_source(&hooks_path)?;
             transforms::codex_rekey_hook_state(&state, hooks_path)
         }
         Command::CodexApplyHookManifest { manifest, hooks } => {
