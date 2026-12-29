@@ -68,6 +68,8 @@ if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
 fi
+revision=$(git rev-parse --verify HEAD)
+branch=$(git branch --show-current)
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/update-pins.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
@@ -78,7 +80,8 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
   git rev-parse --local-env-vars | mapfile -t git_vars
   unset "${git_vars[@]}"
   # Git ignores --depth when it uses the local copy optimization.
-  git clone --quiet --no-local --depth=1 --no-tags "$repo_root" "$work_dir/repo"
+  git -c advice.detachedHead=false clone --quiet --no-local --depth=1 --no-tags \
+    --revision="$revision" "$repo_root" "$work_dir/repo"
   cd "$work_dir/repo"
   for target in "${targets[@]}"; do
     jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \
@@ -96,7 +99,7 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
 
   # GIT_DIFF_OPTS takes precedence over --unified on the command line.
   GIT_DIFF_OPTS=--unified=3 git diff --binary --default-prefix \
-    --no-color --no-ext-diff --no-textconv HEAD -- >"$patch_file"
+    --no-color --no-ext-diff --no-textconv "$revision" -- >"$patch_file"
 
   if $check && [[ -s $patch_file ]]; then
     clone_status=$(worktree_status .)
@@ -110,7 +113,11 @@ if [[ ! -s $patch_file ]]; then
   exit 0
 fi
 
-# Checking before applying keeps the clean source tree untouched if the patch
-# cannot be transferred back from the disposable clone.
-git -C "$repo_root" apply --check "$patch_file"
+current_revision=$(git rev-parse --verify HEAD)
+current_branch=$(git branch --show-current)
+if [[ $current_revision != "$revision" || $current_branch != "$branch" ]]; then
+  printf 'update-pins: checkout changed during update, refusing to apply patch\n' >&2
+  exit 1
+fi
+
 git -C "$repo_root" apply "$patch_file"

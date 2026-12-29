@@ -13,6 +13,9 @@ let
         root=$(git rev-parse --show-toplevel)
         printf 'header\nchanged\nbaseline\n' >"$root/managed-pin"
       fi
+      if [[ -n ''${UPDATE_PINS_TEST_SWITCH_REPO:-} ]]; then
+        git -C "$UPDATE_PINS_TEST_SWITCH_REPO" switch --quiet -c other
+      fi
     '';
   };
   beta = pkgs.writeShellApplication {

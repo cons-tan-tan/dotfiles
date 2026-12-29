@@ -59,6 +59,15 @@ setup() {
   pin_contents baseline | cmp - "$primary/managed-pin"
 }
 
+@test "runner refuses to apply changes after a branch switch at the same commit" {
+  run --separate-stderr env UPDATE_PINS_TEST_SWITCH_REPO="$BATS_TEST_TMPDIR/repo" UPDATE_PINS_TEST_TOUCH=alpha \
+    "$UPDATE_PINS_TEST_BIN" alpha
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"checkout changed during update"* ]]
+  [ "$(git branch --show-current)" = other ]
+  pin_contents baseline | cmp - managed-pin
+}
+
 @test "runner rejects all unknown targets before starting an update" {
   run "$UPDATE_PINS_TEST_BIN" alpha missing
   [ "$status" -eq 2 ]
