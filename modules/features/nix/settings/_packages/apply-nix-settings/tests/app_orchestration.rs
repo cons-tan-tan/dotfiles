@@ -84,8 +84,7 @@ fn fixture() -> (TempDir, Config) {
     fs::write(&snippet, b"managed = new\n").unwrap();
     let config = Config {
         target: work.path().join("nix.custom.conf"),
-        nix_conf: work.path().join("unused-nix.conf"),
-        nix_conf_explicit: false,
+        nix_conf: None,
         snippet,
         sudo: PathBuf::from("/test/sudo"),
         elevated: false,
@@ -153,6 +152,22 @@ fn check_and_dry_run_do_not_write_lock_or_elevate() {
         assert!(!missing_parent.exists());
         assert!(runtime.exec_call.is_none());
     }
+}
+
+#[test]
+fn include_is_rechecked_after_locking() {
+    let (work, mut config) = fixture();
+    let nix_conf = work.path().join("nix.conf");
+    fs::write(&nix_conf, b"include nix.custom.conf\n").unwrap();
+    config.nix_conf = Some(nix_conf.clone());
+    let mut runtime = FakeRuntime {
+        before_lock: Some(Box::new(move || fs::write(&nix_conf, b"").unwrap())),
+        ..FakeRuntime::default()
+    };
+
+    let (result, _, _) = run(&config, &[], &mut runtime);
+    assert!(result.unwrap_err().to_string().contains("does not include"));
+    assert!(!config.target.exists());
 }
 
 #[test]

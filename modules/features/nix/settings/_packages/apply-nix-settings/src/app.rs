@@ -136,8 +136,8 @@ pub fn execute(
 
 fn pending_change(config: &Config, target: &Path) -> Result<Option<Change>> {
     let snippet = filesystem::read_snippet(&config.snippet)?;
-    if config.include_required() {
-        include::validate(&config.nix_conf, target)?;
+    if let Some(nix_conf) = &config.nix_conf {
+        include::validate(nix_conf, target)?;
     }
     let current = filesystem::read_target(target)?;
     let desired = managed_block::render_desired(&current, &snippet).map_err(|error| {
