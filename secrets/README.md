@@ -7,13 +7,13 @@ sops + GPGで暗号化したsecretsを置くディレクトリ。平文はコミ
 - リポジトリにコミットする宣言的secrets(sshの秘匿ホスト断片など)には**sops**を使う。
 - リポジトリ外で対話的に管理するパスワードには**gopass**を使う。
 
-## 使い方
+## 既存の secret の編集と適用
 
 ```shell
-# 作成・編集(.sops.yaml の GPG recipient で自動暗号化される)
+# 編集(.sops.yaml の GPG recipient で自動暗号化される)
 sops edit secrets/<name>
 
-# 書き込み先の一覧確認のみ(実環境を触らない)
+# 書き込み先とファイルの権限を確認(復号も書き込みもしない)
 nix run .#apply-secrets -- --dry-run
 
 # 適用(復号して配置先に書き込む)
@@ -26,14 +26,26 @@ GPG秘密鍵が未導入のデバイスでは`apply-secrets`は警告だけ出�
 
 ## 新しい secret の追加手順
 
-1. `sops edit secrets/<name>`で作成(`.sops.yaml`により自動暗号化される)
-2. `modules/features/security/secrets/_data/manifest.nix`にエントリを追加:
+1. `sops edit secrets/<name>`でファイルを作成する。保存時にsopsが`.sops.yaml`の設定に従って暗号化する。
+   `sops filestatus secrets/<name>`の出力が`{"encrypted":true}`の場合だけ
+   `git add -- secrets/<name>`でステージする。
+   Gitで追跡していないファイルはflakeに含まれない。適用前のコミットは不要。
+2. `modules/features/security/secrets/_data/manifest.nix`にエントリを追加する。
+   `dst`にはホームディレクトリからの相対パスを指定する。
+   `dirMode`は書き込み先の直上のディレクトリが既にあっても適用される。
+   次の例では`.example`の権限を`700`に変更してよいか確認する。
 
    ```nix
-   { src = "secrets/<name>"; dst = "<home-relative-path>"; mode = "600"; dirMode = "700"; }
+   { src = "secrets/<name>"; dst = ".example/<name>"; mode = "600"; dirMode = "700"; }
    ```
 
-3. `nix run .#apply-secrets -- --dry-run`でdstを確認してから実適用
+3. `nix run .#apply-secrets -- --dry-run`でmanifest全体を検査する。
+   追加したファイルの`would write`行で書き込み先と権限が`dst`と`mode`の指定どおりか確認する。
+   `--dry-run`では復号も書き込みもせず、`dirMode`は表示されない。
+
+   `nix run .#apply-secrets`でmanifest全体を適用する。
+   復号やレンダリングに失敗してファイルをスキップしても、終了コードが`0`になることがある。
+   `wrote`の後に`--dry-run`と同じ書き込み先が表示されることを確認する。
 
 ## SSH config secret
 
