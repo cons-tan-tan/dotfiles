@@ -58,12 +58,18 @@ else
   done
 fi
 
+worktree_status() {
+  git -C "$1" status --porcelain --untracked-files=normal
+}
+
 repo_root=$(git rev-parse --show-toplevel)
-repo_status=$(git -C "$repo_root" status --short)
+repo_status=$(worktree_status "$repo_root")
 if [[ -n $repo_status ]]; then
   printf 'update-pins: updating requires a clean worktree\n' >&2
   exit 2
 fi
+revision=$(git -C "$repo_root" rev-parse --verify HEAD)
+branch=$(git -C "$repo_root" branch --show-current)
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/update-pins.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
@@ -73,7 +79,9 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
   # Git hooks can export paths belonging to the caller's worktree.
   git rev-parse --local-env-vars | mapfile -t git_vars
   unset "${git_vars[@]}"
-  git clone --quiet --no-hardlinks "$repo_root" "$work_dir/repo"
+  # Git ignores --depth when it uses the local copy optimization.
+  git -c advice.detachedHead=false clone --quiet --no-local --depth=1 --no-tags \
+    --revision="$revision" "$repo_root" "$work_dir/repo"
   cd "$work_dir/repo"
   for target in "${targets[@]}"; do
     jq -e --raw-output0 --arg target "$target" '.[$target].command[]' \
@@ -82,15 +90,6 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
     "${update_command[@]}"
   done
 
-  if $check; then
-    clone_status=$(git status --short)
-    [[ -n $clone_status ]] || exit 0
-
-    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
-    git diff -- >&2
-    exit 1
-  fi
-
   git ls-files --others --exclude-standard | mapfile -t untracked
   if ((${#untracked[@]} > 0)); then
     printf 'update-pins: update scripts created unsupported untracked files:\n' >&2
@@ -98,14 +97,27 @@ patch_file=$(realpath -m -- "$work_dir/update.patch")
     exit 1
   fi
 
-  git diff --binary HEAD -- >"$patch_file"
+  # GIT_DIFF_OPTS takes precedence over --unified on the command line.
+  GIT_DIFF_OPTS=--unified=3 git diff --binary --default-prefix \
+    --no-color --no-ext-diff --no-textconv "$revision" -- >"$patch_file"
+
+  if $check && [[ -s $patch_file ]]; then
+    clone_status=$(worktree_status .)
+    printf 'update-pins: managed pins are out of date\n%s\n' "$clone_status" >&2
+    cat "$patch_file" >&2
+    exit 1
+  fi
 )
 
-if $check || [[ ! -s $patch_file ]]; then
+if [[ ! -s $patch_file ]]; then
   exit 0
 fi
 
-# Checking before applying keeps the clean source tree untouched if the patch
-# cannot be transferred back from the disposable clone.
-git -C "$repo_root" apply --check "$patch_file"
+current_revision=$(git -C "$repo_root" rev-parse --verify HEAD)
+current_branch=$(git -C "$repo_root" branch --show-current)
+if [[ $current_revision != "$revision" || $current_branch != "$branch" ]]; then
+  printf 'update-pins: checkout changed during update, refusing to apply patch\n' >&2
+  exit 1
+fi
+
 git -C "$repo_root" apply "$patch_file"
